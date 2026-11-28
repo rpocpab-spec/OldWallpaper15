@@ -6,7 +6,7 @@ INSTALL_TARGET_PROCESSES = Preferences
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = OldWallpaper15
-OldWallpaper15_FILES = Tweak.x
+OldWallpaper15_FILES = Tweak.x Diag.x
 OldWallpaper15_CFLAGS = -fobjc-arc -Wno-deprecated-declarations
 OldWallpaper15_FRAMEWORKS = UIKit PhotosUI
 
