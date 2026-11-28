@@ -1,0 +1,9 @@
+Package: com.local.oldwallpaper15
+Name: OldWallpaper15
+Version: 0.1.0
+Architecture: iphoneos-arm64
+Description: Экран «Обои» в стиле iOS 15 для iOS 17 (экспериментальная версия)
+Maintainer: local
+Author: local
+Section: Tweaks
+Depends: mobilesubstrate, firmware (>= 17.0), firmware (<< 18.0)
