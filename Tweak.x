@@ -8,16 +8,6 @@
 static NSString *const kStillsDir = @"/var/jb/Library/OldWallpaper15/Stills";
 
 // ---------- Приватные интерфейсы (проверяются во время работы) ----------
-@interface PSSpecifier : NSObject
-@property (nonatomic, retain) NSString *identifier;
-@end
-
-@interface PSListController : UIViewController
-- (NSInteger)indexForIndexPath:(NSIndexPath *)indexPath;
-- (PSSpecifier *)specifierAtIndex:(NSInteger)index;
-- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath;
-@end
-
 @interface SBSUIWallpaperPreviewViewController : UIViewController
 - (instancetype)initWithImage:(UIImage *)image video:(id)video variant:(NSInteger)variant
                       options:(id)options disableSegmentedControl:(BOOL)a
@@ -37,6 +27,77 @@ static void OWAlert(UIViewController *host, NSString *title, NSString *message) 
                                                         preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
     [host presentViewController:a animated:YES completion:nil];
+}
+
+// ---------- Язык, картинки и накладки ----------
+static NSString *L(NSString *en, NSString *ru) {
+    return [NSLocale.preferredLanguages.firstObject hasPrefix:@"ru"] ? ru : en;
+}
+
+// Собственные градиенты и «пузыри» (картинки Apple в твик не входят)
+static UIImage *OWArt(NSInteger index, BOOL bubbles, CGSize size) {
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:size];
+    return [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        CGFloat hue = fmod(0.58 + index * 0.113, 1.0);
+        UIColor *top = [UIColor colorWithHue:hue saturation:0.75 brightness:bubbles ? 0.25 : 0.95 alpha:1];
+        UIColor *bottom = [UIColor colorWithHue:fmod(hue + 0.18, 1.0) saturation:0.9 brightness:bubbles ? 0.08 : 0.35 alpha:1];
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        NSArray *colors = @[(__bridge id)top.CGColor, (__bridge id)bottom.CGColor];
+        CGGradientRef g = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, NULL);
+        CGContextDrawLinearGradient(ctx.CGContext, g, CGPointZero, CGPointMake(size.width, size.height), 0);
+        CGGradientRelease(g);
+        CGColorSpaceRelease(space);
+        if (!bubbles) return;
+        for (NSInteger i = 0; i < 14; i++) {
+            CGFloat d = size.width * (0.12 + (i * 37 % 23) / 70.0);
+            CGFloat x = (i * 61 % 97) / 97.0 * size.width - d / 2;
+            CGFloat y = (i * 43 % 89) / 89.0 * size.height - d / 2;
+            [[UIColor colorWithHue:fmod(hue + (i % 4) * 0.05, 1.0) saturation:0.7 brightness:1 alpha:0.35] setFill];
+            [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(x, y, d, d)] fill];
+        }
+    }];
+}
+
+static UILabel *OWLabel(NSString *text, UIFont *font, CGRect frame) {
+    UILabel *l = [[UILabel alloc] initWithFrame:frame];
+    l.text = text;
+    l.font = font;
+    l.textColor = UIColor.whiteColor;
+    l.textAlignment = NSTextAlignmentCenter;
+    return l;
+}
+
+// Часы экрана блокировки или значки экрана «Домой» поверх картинки
+static UIView *OWOverlay(BOOL lock, CGSize size) {
+    UIView *v = [[UIView alloc] initWithFrame:CGRectMake(0, 0, size.width, size.height)];
+    v.userInteractionEnabled = NO;
+    CGFloat k = size.width / 375.0;
+    if (lock) {
+        NSDateFormatter *f = [NSDateFormatter new];
+        f.timeStyle = NSDateFormatterShortStyle;
+        NSString *time = [[f stringFromDate:NSDate.date] componentsSeparatedByCharactersInSet:NSCharacterSet.letterCharacterSet].firstObject;
+        f.timeStyle = NSDateFormatterNoStyle;
+        [f setLocalizedDateFormatFromTemplate:@"EEEEdMMMM"];
+        [v addSubview:OWLabel(time, [UIFont systemFontOfSize:82 * k weight:UIFontWeightThin], CGRectMake(0, 38 * k, size.width, 96 * k))];
+        [v addSubview:OWLabel([f stringFromDate:NSDate.date], [UIFont systemFontOfSize:22 * k], CGRectMake(0, 132 * k, size.width, 28 * k))];
+        return v;
+    }
+    for (NSInteger i = 0; i < 20; i++) {
+        UIView *icon = [[UIView alloc] initWithFrame:CGRectMake((27 + (i % 4) * 87) * k, (30 + (i / 4) * 96) * k, 60 * k, 60 * k)];
+        icon.backgroundColor = [UIColor colorWithWhite:1 alpha:0.45];
+        icon.layer.cornerRadius = 13 * k;
+        [v addSubview:icon];
+    }
+    UIView *dock = [[UIView alloc] initWithFrame:CGRectMake(0, size.height - 96 * k, size.width, 96 * k)];
+    dock.backgroundColor = [UIColor colorWithWhite:1 alpha:0.25];
+    [v addSubview:dock];
+    for (NSInteger i = 0; i < 4; i++) {
+        UIView *icon = [[UIView alloc] initWithFrame:CGRectMake((27 + i * 87) * k, 18 * k, 60 * k, 60 * k)];
+        icon.backgroundColor = [UIColor colorWithWhite:1 alpha:0.6];
+        icon.layer.cornerRadius = 13 * k;
+        [dock addSubview:icon];
+    }
+    return v;
 }
 
 // ---------- Предпросмотр: перемещение, масштаб, «Установить» ----------
@@ -65,19 +126,35 @@ static void OWAlert(UIViewController *host, NSString *title, NSString *message) 
     self.imageView = [[UIImageView alloc] initWithImage:self.image];
     [self.scroll addSubview:self.imageView];
 
-    UIButton *cancel = [self buttonWithTitle:@"Отменить" action:@selector(cancel)];
-    self.setButton = [self buttonWithTitle:@"Установить" action:@selector(chooseLocation)];
-    UIStackView *bar = [[UIStackView alloc] initWithArrangedSubviews:@[cancel, self.setButton]];
-    bar.distribution = UIStackViewDistributionFillEqually;
-    bar.spacing = 16;
+    [self.view addSubview:OWOverlay(YES, UIScreen.mainScreen.bounds.size)];
+
+    UIVisualEffectView *bar = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark]];
     bar.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:bar];
+    UIButton *cancel = [self buttonWithTitle:L(@"Cancel", @"Отменить") action:@selector(cancel)];
+    self.setButton = [self buttonWithTitle:L(@"Set", @"Установить") action:@selector(chooseLocation)];
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[cancel, self.setButton]];
+    row.distribution = UIStackViewDistributionFillEqually;
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    [bar.contentView addSubview:row];
+    UIView *line = [UIView new];
+    line.backgroundColor = [UIColor colorWithWhite:1 alpha:0.25];
+    line.translatesAutoresizingMaskIntoConstraints = NO;
+    [bar.contentView addSubview:line];
     UILayoutGuide *g = self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
-        [bar.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:16],
-        [bar.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-16],
-        [bar.bottomAnchor constraintEqualToAnchor:g.bottomAnchor constant:-16],
-        [bar.heightAnchor constraintEqualToConstant:44],
+        [bar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [bar.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [bar.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        [bar.topAnchor constraintEqualToAnchor:g.bottomAnchor constant:-56],
+        [row.leadingAnchor constraintEqualToAnchor:bar.contentView.leadingAnchor],
+        [row.trailingAnchor constraintEqualToAnchor:bar.contentView.trailingAnchor],
+        [row.topAnchor constraintEqualToAnchor:bar.contentView.topAnchor],
+        [row.heightAnchor constraintEqualToConstant:56],
+        [line.centerXAnchor constraintEqualToAnchor:bar.contentView.centerXAnchor],
+        [line.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+        [line.widthAnchor constraintEqualToConstant:0.5],
+        [line.heightAnchor constraintEqualToConstant:36],
     ]];
 }
 
@@ -85,8 +162,7 @@ static void OWAlert(UIViewController *host, NSString *title, NSString *message) 
     UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
     [b setTitle:title forState:UIControlStateNormal];
     [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    b.backgroundColor = [UIColor colorWithWhite:0 alpha:0.55];
-    b.layer.cornerRadius = 12;
+    b.titleLabel.font = [UIFont systemFontOfSize:18];
     [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     return b;
 }
@@ -126,12 +202,12 @@ static void OWAlert(UIViewController *host, NSString *title, NSString *message) 
 - (void)chooseLocation {
     UIAlertController *s = [UIAlertController alertControllerWithTitle:nil message:nil
                                                         preferredStyle:UIAlertControllerStyleActionSheet];
-    NSArray *titles = @[@"Экран блокировки", @"Экран «Домой»", @"Оба экрана"];
+    NSArray *titles = @[L(@"Set Lock Screen", @"Экран блокировки"), L(@"Set Home Screen", @"Экран «Домой»"), L(@"Set Both", @"Оба экрана")];
     for (NSInteger i = 0; i < 3; i++) {
         [s addAction:[UIAlertAction actionWithTitle:titles[i] style:UIAlertActionStyleDefault
                                             handler:^(UIAlertAction *a) { [self apply:i + 1]; }]];
     }
-    [s addAction:[UIAlertAction actionWithTitle:@"Отменить" style:UIAlertActionStyleCancel handler:nil]];
+    [s addAction:[UIAlertAction actionWithTitle:L(@"Cancel", @"Отменить") style:UIAlertActionStyleCancel handler:nil]];
     s.popoverPresentationController.sourceView = self.setButton;
     [self presentViewController:s animated:YES completion:nil];
 }
@@ -146,7 +222,7 @@ static void OWAlert(UIViewController *host, NSString *title, NSString *message) 
     BOOL hasSet = [cls instancesRespondToSelector:setSel];
     OWLog(@"class=%@ init=%d set=%d", cls, hasInit, hasSet);
     if (!cls || !hasInit || !hasSet) {
-        OWAlert(self, @"Не поддерживается",
+        OWAlert(self, L(@"Not Supported", @"Не поддерживается"),
                 [NSString stringWithFormat:@"Нет нужного API.\nclass=%d init=%d set=%d", cls != nil, hasInit, hasSet]);
         return;
     }
@@ -179,67 +255,144 @@ static void OWAlert(UIViewController *host, NSString *title, NSString *message) 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         if (finished || !self.view.window) return;
         self.setButton.enabled = YES;
-        OWAlert(self, @"Нет ответа", @"Система не подтвердила установку обоев за 8 секунд.");
+        OWAlert(self, L(@"No Response", @"Нет ответа"), @"Система не подтвердила установку обоев за 8 секунд.");
     });
 }
 @end
 
-// ---------- «Выбрать новые обои» ----------
-@interface OWChooserController : UITableViewController <PHPickerViewControllerDelegate>
-@property (nonatomic, strong) NSArray<NSString *> *stills;
+// ---------- Сетка: Dynamic / Stills / Live ----------
+@interface OWGridController : UICollectionViewController
+@property (nonatomic, assign) NSInteger kind;
+@property (nonatomic, strong) NSArray *items;
 @end
 
-@implementation OWChooserController
+@implementation OWGridController
 
-- (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
+- (instancetype)initWithKind:(NSInteger)kind {
+    UICollectionViewFlowLayout *layout = [UICollectionViewFlowLayout new];
+    CGSize screen = UIScreen.mainScreen.bounds.size;
+    CGFloat w = floor((screen.width - 32) / 3);
+    layout.itemSize = CGSizeMake(w, floor(w * screen.height / screen.width));
+    layout.minimumInteritemSpacing = 8;
+    layout.minimumLineSpacing = 8;
+    layout.sectionInset = UIEdgeInsetsMake(8, 8, 8, 8);
+    if ((self = [super initWithCollectionViewLayout:layout])) _kind = kind;
+    return self;
+}
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"Выбор";
+    self.title = @[L(@"Dynamic", @"Динамические"), L(@"Stills", @"Снимки"), @"Live"][self.kind];
+    self.collectionView.backgroundColor = UIColor.systemBackgroundColor;
+    [self.collectionView registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"ow"];
     NSMutableArray *found = [NSMutableArray array];
-    NSArray *all = [NSFileManager.defaultManager contentsOfDirectoryAtPath:kStillsDir error:nil];
-    for (NSString *n in [all sortedArrayUsingSelector:@selector(localizedStandardCompare:)]) {
-        if ([@[@"jpg", @"jpeg", @"png", @"heic"] containsObject:n.pathExtension.lowercaseString]) [found addObject:n];
+    if (self.kind == 1) {
+        NSArray *all = [NSFileManager.defaultManager contentsOfDirectoryAtPath:kStillsDir error:nil];
+        for (NSString *n in [all sortedArrayUsingSelector:@selector(localizedStandardCompare:)]) {
+            if ([@[@"jpg", @"jpeg", @"png", @"heic"] containsObject:n.pathExtension.lowercaseString])
+                [found addObject:[kStillsDir stringByAppendingPathComponent:n]];
+        }
     }
-    self.stills = found;
+    if (self.kind != 2) for (NSInteger i = 0; i < 9; i++) [found addObject:@(i)];
+    self.items = found;
+    if (!found.count) {
+        UILabel *empty = [UILabel new];
+        empty.text = L(@"No Live wallpapers", @"Нет Live-обоев");
+        empty.textColor = UIColor.secondaryLabelColor;
+        empty.textAlignment = NSTextAlignmentCenter;
+        self.collectionView.backgroundView = empty;
+    }
 }
 
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 ? self.stills.count : 1; }
-- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return s == 0 ? @"Снимки" : @"Фото"; }
-- (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
-    if (s == 0 && !self.stills.count) return [@"Положите картинки в " stringByAppendingString:kStillsDir];
-    return nil;
+- (UIImage *)imageForItem:(id)item size:(CGSize)size {
+    if ([item isKindOfClass:NSString.class]) return [UIImage imageWithContentsOfFile:item];
+    return OWArt([item integerValue], self.kind == 0, size);
 }
 
-- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
-    UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-    c.textLabel.text = ip.section == 0 ? self.stills[ip.row].stringByDeletingPathExtension : @"Все фото";
-    c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-    return c;
+- (NSInteger)collectionView:(UICollectionView *)c numberOfItemsInSection:(NSInteger)s { return self.items.count; }
+
+- (UICollectionViewCell *)collectionView:(UICollectionView *)c cellForItemAtIndexPath:(NSIndexPath *)ip {
+    UICollectionViewCell *cell = [c dequeueReusableCellWithReuseIdentifier:@"ow" forIndexPath:ip];
+    UIImageView *v = [[UIImageView alloc] initWithImage:[self imageForItem:self.items[ip.item] size:cell.bounds.size]];
+    v.contentMode = UIViewContentModeScaleAspectFill;
+    v.clipsToBounds = YES;
+    cell.backgroundView = v;
+    return cell;
 }
 
-- (void)showImage:(UIImage *)image {
-    if (!image) { OWAlert(self, @"Ошибка", @"Не удалось открыть изображение."); return; }
+- (void)collectionView:(UICollectionView *)c didSelectItemAtIndexPath:(NSIndexPath *)ip {
+    UIImage *image = [self imageForItem:self.items[ip.item] size:UIScreen.mainScreen.bounds.size];
+    if (!image) return;
     OWPreviewController *p = [OWPreviewController new];
     p.image = image;
     p.modalPresentationStyle = UIModalPresentationFullScreen;
     [self presentViewController:p animated:YES completion:nil];
 }
+@end
+
+// ---------- «Выбрать новые обои» ----------
+@interface OWChooserController : UITableViewController <PHPickerViewControllerDelegate>
+@end
+
+@implementation OWChooserController
+
+- (instancetype)init { return [super initWithStyle:UITableViewStyleGrouped]; }
+- (void)viewDidLoad { [super viewDidLoad]; self.title = L(@"Choose", @"Выбор"); }
+
+- (CGFloat)tileWidth { return floor((UIScreen.mainScreen.bounds.size.width - 64) / 3); }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return 1; }
+- (CGFloat)tableView:(UITableView *)t heightForRowAtIndexPath:(NSIndexPath *)ip {
+    return ip.section == 0 ? floor([self tileWidth] * 1.78) + 52 : 60;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
+    UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    if (ip.section == 1) {
+        c.textLabel.text = L(@"All Photos", @"Все фото");
+        c.imageView.image = [UIImage systemImageNamed:@"photo.on.rectangle"];
+        c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        return c;
+    }
+    c.selectionStyle = UITableViewCellSelectionStyleNone;
+    NSArray *names = @[L(@"Dynamic", @"Динамические"), L(@"Stills", @"Снимки"), @"Live"];
+    CGFloat w = [self tileWidth], h = floor(w * 1.78);
+    for (NSInteger i = 0; i < 3; i++) {
+        CGFloat x = 16 + i * (w + 16);
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+        b.frame = CGRectMake(x, 14, w, h);
+        b.tag = i;
+        [b setBackgroundImage:OWArt(i == 0 ? 2 : i * 3, i == 0, CGSizeMake(w, h)) forState:UIControlStateNormal];
+        [b addTarget:self action:@selector(openKind:) forControlEvents:UIControlEventTouchUpInside];
+        [c.contentView addSubview:b];
+        UILabel *l = OWLabel(names[i], [UIFont systemFontOfSize:15], CGRectMake(x - 8, h + 20, w + 16, 22));
+        l.textColor = UIColor.labelColor;
+        [c.contentView addSubview:l];
+    }
+    return c;
+}
+
+- (void)openKind:(UIButton *)sender {
+    [self.navigationController pushViewController:[[OWGridController alloc] initWithKind:sender.tag] animated:YES];
+}
 
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [t deselectRowAtIndexPath:ip animated:YES];
-    if (ip.section == 0) {
-        NSString *path = [kStillsDir stringByAppendingPathComponent:self.stills[ip.row]];
-        [self showImage:[UIImage imageWithContentsOfFile:path]];
-        return;
-    }
+    if (ip.section != 1) return;
     PHPickerConfiguration *cfg = [PHPickerConfiguration new];
     cfg.filter = [PHPickerFilter imagesFilter];
     cfg.selectionLimit = 1;
     PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:cfg];
     picker.delegate = self;
     [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)showImage:(UIImage *)image {
+    if (!image) { OWAlert(self, L(@"Error", @"Ошибка"), L(@"Could not open the image.", @"Не удалось открыть изображение.")); return; }
+    OWPreviewController *p = [OWPreviewController new];
+    p.image = image;
+    p.modalPresentationStyle = UIModalPresentationFullScreen;
+    [self presentViewController:p animated:YES completion:nil];
 }
 
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
@@ -259,64 +412,50 @@ static void OWAlert(UIViewController *host, NSString *title, NSString *message) 
 
 @implementation OWRootController
 
-- (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
-- (void)viewDidLoad { [super viewDidLoad]; self.title = @"Обои"; }
+- (instancetype)init { return [super initWithStyle:UITableViewStyleGrouped]; }
 - (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self.tableView reloadData]; }
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return 2; }
-- (CGFloat)tableView:(UITableView *)t heightForRowAtIndexPath:(NSIndexPath *)ip { return ip.row == 0 ? 44 : 290; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 ? 2 : 1; }
+- (CGFloat)tableView:(UITableView *)t heightForRowAtIndexPath:(NSIndexPath *)ip {
+    return ip.section == 0 && ip.row == 1 ? 292 : 44;
+}
 
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    if (ip.section == 1) {
+        c.textLabel.text = L(@"Dark Appearance Dims Wallpaper", @"Затемнять обои в тёмном режиме");
+        c.textLabel.adjustsFontSizeToFitWidth = YES;
+        UISwitch *toggle = [UISwitch new];
+        toggle.enabled = NO;   // пока не реализовано
+        c.accessoryView = toggle;
+        c.selectionStyle = UITableViewCellSelectionStyleNone;
+        return c;
+    }
     if (ip.row == 0) {
-        c.textLabel.text = @"Выбрать новые обои";
-        c.textLabel.textColor = c.tintColor;
+        c.textLabel.text = L(@"Choose a New Wallpaper", @"Выбрать новые обои");
+        c.textLabel.textColor = UIColor.systemBlueColor;
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         return c;
     }
     c.selectionStyle = UITableViewCellSelectionStyleNone;
-    NSMutableArray *views = [NSMutableArray array];
+    CGSize screen = UIScreen.mainScreen.bounds.size;
+    CGSize size = CGSizeMake(floor(260 * screen.width / screen.height), 260);
+    CGFloat x = floor((screen.width - size.width * 2 - 20) / 2);
     for (NSInteger loc = 1; loc <= 2; loc++) {
-        UIImageView *v = [[UIImageView alloc] initWithImage:[UIImage imageWithContentsOfFile:OWPreviewPath(loc)]];
+        UIImageView *v = [[UIImageView alloc] initWithFrame:CGRectMake(x + (loc - 1) * (size.width + 20), 16, size.width, size.height)];
+        v.image = [UIImage imageWithContentsOfFile:OWPreviewPath(loc)];
         v.contentMode = UIViewContentModeScaleAspectFill;
         v.clipsToBounds = YES;
-        v.layer.cornerRadius = 14;
-        v.backgroundColor = UIColor.systemGray4Color;
-        [v.widthAnchor constraintEqualToConstant:146].active = YES;
-        [v.heightAnchor constraintEqualToConstant:260].active = YES;
-        [views addObject:v];
+        v.layer.cornerRadius = 4;
+        v.backgroundColor = UIColor.systemGray3Color;
+        [v addSubview:OWOverlay(loc == 1, size)];
+        [c.contentView addSubview:v];
     }
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:views];
-    stack.spacing = 12;
-    stack.translatesAutoresizingMaskIntoConstraints = NO;
-    [c.contentView addSubview:stack];
-    [stack.centerXAnchor constraintEqualToAnchor:c.contentView.centerXAnchor].active = YES;
-    [stack.centerYAnchor constraintEqualToAnchor:c.contentView.centerYAnchor].active = YES;
     return c;
 }
 
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [t deselectRowAtIndexPath:ip animated:YES];
-    if (ip.row == 0) [self.navigationController pushViewController:[OWChooserController new] animated:YES];
+    if (ip.section == 0 && ip.row == 0) [self.navigationController pushViewController:[OWChooserController new] animated:YES];
 }
 @end
-
-// ---------- Подмена пункта «Обои» ----------
-%hook PSListController
-
-- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    if ([self respondsToSelector:@selector(indexForIndexPath:)] &&
-        [self respondsToSelector:@selector(specifierAtIndex:)]) {
-        NSInteger index = [self indexForIndexPath:indexPath];
-        PSSpecifier *spec = index >= 0 && index != NSNotFound ? [self specifierAtIndex:index] : nil;
-        NSString *ident = spec.identifier;
-        OWLog(@"selected %@ in %@", ident, NSStringFromClass([self class]));
-        if (ident && [ident caseInsensitiveCompare:@"Wallpaper"] == NSOrderedSame && self.navigationController) {
-            [tableView deselectRowAtIndexPath:indexPath animated:YES];
-            [self.navigationController pushViewController:[OWRootController new] animated:YES];
-            return;
-        }
-    }
-    %orig;
-}
-
-%end
