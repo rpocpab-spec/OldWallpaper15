@@ -82,8 +82,8 @@ static UIView *OWOverlay(BOOL lock, CGSize size) {
         [v addSubview:OWLabel([f stringFromDate:NSDate.date], [UIFont systemFontOfSize:22 * k], CGRectMake(0, 132 * k, size.width, 28 * k))];
         return v;
     }
-    for (NSInteger i = 0; i < 20; i++) {
-        UIView *icon = [[UIView alloc] initWithFrame:CGRectMake((27 + (i % 4) * 87) * k, (30 + (i / 4) * 96) * k, 60 * k, 60 * k)];
+    for (NSInteger i = 0; i < 24; i++) {
+        UIView *icon = [[UIView alloc] initWithFrame:CGRectMake((27 + (i % 4) * 87) * k, (28 + (i / 4) * 88) * k, 60 * k, 60 * k)];
         icon.backgroundColor = [UIColor colorWithWhite:1 alpha:0.45];
         icon.layer.cornerRadius = 13 * k;
         [v addSubview:icon];
@@ -343,33 +343,37 @@ static UIView *OWOverlay(BOOL lock, CGSize size) {
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return 1; }
 - (CGFloat)tableView:(UITableView *)t heightForRowAtIndexPath:(NSIndexPath *)ip {
-    return ip.section == 0 ? floor([self tileWidth] * 1.78) + 52 : 60;
+    return ip.section == 0 ? floor([self tileWidth] * 667 / 375) + 56 : 76;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     if (ip.section == 1) {
         c.textLabel.text = L(@"All Photos", @"Все фото");
-        c.imageView.image = [UIImage systemImageNamed:@"photo.on.rectangle"];
+        c.imageView.image = OWArt(5, NO, CGSizeMake(60, 60));   // квадратная миниатюра альбома
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         return c;
     }
     c.selectionStyle = UITableViewCellSelectionStyleNone;
     NSArray *names = @[L(@"Dynamic", @"Динамические"), L(@"Stills", @"Снимки"), @"Live"];
-    CGFloat w = [self tileWidth], h = floor(w * 1.78);
+    CGFloat w = [self tileWidth], h = floor(w * 667 / 375);
     for (NSInteger i = 0; i < 3; i++) {
         CGFloat x = 16 + i * (w + 16);
         UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
-        b.frame = CGRectMake(x, 14, w, h);
+        b.frame = CGRectMake(x, 16, w, h);
         b.tag = i;
         [b setBackgroundImage:OWArt(i == 0 ? 2 : i * 3, i == 0, CGSizeMake(w, h)) forState:UIControlStateNormal];
         [b addTarget:self action:@selector(openKind:) forControlEvents:UIControlEventTouchUpInside];
         [c.contentView addSubview:b];
-        UILabel *l = OWLabel(names[i], [UIFont systemFontOfSize:15], CGRectMake(x - 8, h + 20, w + 16, 22));
+        UILabel *l = OWLabel(names[i], [UIFont systemFontOfSize:17], CGRectMake(x - 8, h + 24, w + 16, 22));
         l.textColor = UIColor.labelColor;
         [c.contentView addSubview:l];
     }
     return c;
+}
+
+- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
+    return s == 1 ? L(@"Photos", @"Фото") : nil;
 }
 
 - (void)openKind:(UIButton *)sender {
@@ -446,7 +450,7 @@ static UIView *OWOverlay(BOOL lock, CGSize size) {
         v.image = [UIImage imageWithContentsOfFile:OWPreviewPath(loc)];
         v.contentMode = UIViewContentModeScaleAspectFill;
         v.clipsToBounds = YES;
-        v.layer.cornerRadius = 4;
+        v.layer.cornerRadius = 0;
         v.backgroundColor = UIColor.systemGray3Color;
         [v addSubview:OWOverlay(loc == 1, size)];
         [c.contentView addSubview:v];
