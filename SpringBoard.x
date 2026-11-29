@@ -24,6 +24,7 @@ static NSDictionary *sOWLockBokeh = nil, *sOWHomeBokeh = nil;
 static BOOL sOWNight = NO;
 static BOOL sOWLockTilt = NO, sOWHomeTilt = NO;
 static NSInteger sOWIcons = 0;
+static BOOL sOWReady = NO;   // значки запрашиваются только у полностью запущенного SpringBoard
 
 static BOOL OWSystemDark(void) { return UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark; }
 
@@ -259,7 +260,7 @@ static void OWCopyIcons(BOOL force) {
     BOOL same = old && [data isEqualToData:old];
     [data writeToFile:copy atomically:YES];
     // Значки перерисовываются только после изменения раскладки
-    if (!force && same && sOWIcons > 0) return;
+    if (!sOWReady || (!force && same && sOWIcons > 0)) return;
     id state = [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:NULL error:NULL];
     if ([state isKindOfClass:NSDictionary.class]) sOWIcons = OWExportIcons(state);
 }
@@ -273,6 +274,7 @@ static void OWDumpView(UIView *view, NSInteger depth, NSMutableString *out) {
 }
 
 static void OWWriteReport(void) {
+    sOWReady = YES;
     OWCopyIcons(YES);
     NSMutableString *out = [NSMutableString string];
     [out appendFormat:@"OW15 1.2 SB, iOS %@\n", UIDevice.currentDevice.systemVersion];
@@ -342,7 +344,10 @@ static void OWReportRequested(CFNotificationCenterRef center, void *observer, CF
 
 static void OWIconsRequested(CFNotificationCenterRef center, void *observer, CFStringRef name,
                              const void *object, CFDictionaryRef userInfo) {
-    dispatch_async(dispatch_get_main_queue(), ^{ OWCopyIcons(NO); });
+    dispatch_async(dispatch_get_main_queue(), ^{
+        sOWReady = YES;
+        OWCopyIcons(NO);
+    });
 }
 
 static void OWWindowLaidOut(UIWindow *window) {
@@ -355,7 +360,10 @@ static void OWWindowLaidOut(UIWindow *window) {
 static void OWShow(BOOL lock) {
     if (sOWLockShown == lock) return;
     sOWLockShown = lock;
-    if (!lock) OWCopyIcons(NO);
+    if (!lock) {
+        sOWReady = YES;
+        OWCopyIcons(NO);
+    }
     [NSNotificationCenter.defaultCenter postNotificationName:kOWUpdate object:nil];
 }
 
