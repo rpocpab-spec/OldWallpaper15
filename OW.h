@@ -18,3 +18,4 @@ NSDictionary *OWBubbleSpec(UIImage *thumb);
 - (void)start;
 - (void)rewind;
 @end
+void OWSetPerspective(UIView *view, BOOL on);
