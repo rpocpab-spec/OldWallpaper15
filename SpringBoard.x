@@ -404,7 +404,17 @@ static void OWShow(BOOL lock) {
 @end
 
 // Удержание пальца на экране блокировки
+// Сбрасывает таймер гашения экрана блокировки
+static void OWResetIdle(void) {
+    Class cls = NSClassFromString(@"SBIdleTimerGlobalCoordinator");
+    SEL shared = NSSelectorFromString(@"sharedInstance"), reset = NSSelectorFromString(@"resetIdleTimerForReason:");
+    if (![cls respondsToSelector:shared]) return;
+    id coordinator = ((id (*)(id, SEL))objc_msgSend)(cls, shared);
+    if ([coordinator respondsToSelector:reset]) ((void (*)(id, SEL, id))objc_msgSend)(coordinator, reset, @"OldWallpaper15");
+}
+
 @interface OWPressTarget : NSObject <UIGestureRecognizerDelegate>
+@property (nonatomic, strong) NSTimer *awake;
 @property (nonatomic, strong) NSMutableArray *held;
 @end
 @implementation OWPressTarget
@@ -434,6 +444,21 @@ static void OWShow(BOOL lock) {
     }
     self.held = nil;
 }
+// Экран не гаснет, пока палец удерживается и пока ролик не отмотался назад
+- (void)keepAwake {
+    OWResetIdle();
+    if (self.awake) return;
+    self.awake = [NSTimer timerWithTimeInterval:0.5 target:self selector:@selector(awakeTick) userInfo:nil repeats:YES];
+    [NSRunLoop.mainRunLoop addTimer:self.awake forMode:NSRunLoopCommonModes];
+}
+- (void)awakeTick {
+    if (sOWLockShown && OWMoviesBusy()) {
+        OWResetIdle();
+        return;
+    }
+    [self.awake invalidate];
+    self.awake = nil;
+}
 - (void)press:(UILongPressGestureRecognizer *)press {
     if (press.state == UIGestureRecognizerStateChanged) return;
     BOOL play = press.state == UIGestureRecognizerStateBegan;
@@ -443,6 +468,7 @@ static void OWShow(BOOL lock) {
         [self hold:(press.view.window ?: press.view) except:press];
     }
     [NSNotificationCenter.defaultCenter postNotificationName:kOWPlay object:@(play)];
+    [self keepAwake];
 }
 // Только на экране блокировки с Live-обоями; иначе всё работает как обычно
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
