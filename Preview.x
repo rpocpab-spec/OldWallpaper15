@@ -284,6 +284,13 @@ UIView *OWStatusOverlay(CGSize size, BOOL home) {
         NSDateFormatter *f = [NSDateFormatter new];
         f.timeStyle = NSDateFormatterShortStyle;
         [page addSubview:OWText([f stringFromDate:NSDate.date], 12, UIFontWeightSemibold, CGRectMake(screen.width / 2 - 45, 3, 90, 15))];
+    } else {
+        // точка страницы и значок камеры внизу экрана блокировки
+        UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(screen.width / 2 - 13, screen.height - 14, 7, 7)];
+        dot.backgroundColor = UIColor.whiteColor;
+        dot.layer.cornerRadius = 3.5;
+        [page addSubview:dot];
+        OWSymbol(page, @"camera.fill", CGRectMake(screen.width / 2 + 2, screen.height - 18, 18, 14));
     }
     return box;
 }
