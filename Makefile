@@ -1,13 +1,13 @@
 export TARGET = iphone:clang:latest:16.0
 export ARCHS = arm64 arm64e
 export THEOS_PACKAGE_SCHEME = rootless
-INSTALL_TARGET_PROCESSES = Preferences
+INSTALL_TARGET_PROCESSES = SpringBoard Preferences
 
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = OldWallpaper15
-OldWallpaper15_FILES = Tweak.x Diag.x
+OldWallpaper15_FILES = Tweak.x Diag.x SpringBoard.x
 OldWallpaper15_CFLAGS = -fobjc-arc -Wno-deprecated-declarations
-OldWallpaper15_FRAMEWORKS = UIKit PhotosUI CoreGraphics Photos
+OldWallpaper15_FRAMEWORKS = UIKit PhotosUI CoreGraphics Photos CoreText QuartzCore
 
 include $(THEOS_MAKE_PATH)/tweak.mk
