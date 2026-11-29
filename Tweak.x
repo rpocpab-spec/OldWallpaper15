@@ -4,6 +4,7 @@
 #import <Photos/Photos.h>
 #import <CoreText/CoreText.h>
 #import <dlfcn.h>
+#import "OW.h"
 
 #define OWLog(fmt, ...) NSLog(@"[OldWallpaper15] " fmt, ##__VA_ARGS__)
 
@@ -146,27 +147,11 @@ static void OWAddClock(UIView *parent, CGFloat k) {
 static UIView *OWOverlay(BOOL lock, CGSize size) {
     UIView *v = [[UIView alloc] initWithFrame:CGRectMake(0, 0, size.width, size.height)];
     v.userInteractionEnabled = NO;
-    CGFloat k = size.width / 375.0;
     if (lock) {
         OWAddClock(v, size.width / UIScreen.mainScreen.bounds.size.width);
         return v;
     }
-    for (NSInteger i = 0; i < 24; i++) {
-        UIView *icon = [[UIView alloc] initWithFrame:CGRectMake((27 + (i % 4) * 87) * k, (28 + (i / 4) * 88) * k, 60 * k, 60 * k)];
-        icon.backgroundColor = [UIColor colorWithWhite:1 alpha:0.45];
-        icon.layer.cornerRadius = 13 * k;
-        [v addSubview:icon];
-    }
-    UIView *dock = [[UIView alloc] initWithFrame:CGRectMake(0, size.height - 96 * k, size.width, 96 * k)];
-    dock.backgroundColor = [UIColor colorWithWhite:1 alpha:0.25];
-    [v addSubview:dock];
-    for (NSInteger i = 0; i < 4; i++) {
-        UIView *icon = [[UIView alloc] initWithFrame:CGRectMake((27 + i * 87) * k, 18 * k, 60 * k, 60 * k)];
-        icon.backgroundColor = [UIColor colorWithWhite:1 alpha:0.6];
-        icon.layer.cornerRadius = 13 * k;
-        [dock addSubview:icon];
-    }
-    return v;
+    return OWHomeOverlay(size);
 }
 
 // ---------- Настоящие «пузыри» Apple ----------
@@ -378,8 +363,7 @@ static UIView *OWMakeBokeh(NSString *variant, CGRect frame) {
 }
 
 - (void)chooseLocation {
-    NSString *note = self.liveView ? @"Анимацию пока установить нельзя: будет установлен неподвижный кадр." : nil;
-    UIAlertController *s = [UIAlertController alertControllerWithTitle:nil message:note
+    UIAlertController *s = [UIAlertController alertControllerWithTitle:nil message:nil
                                                         preferredStyle:UIAlertControllerStyleActionSheet];
     NSArray *titles = @[L(@"Set Lock Screen", @"Экран блокировки"), L(@"Set Home Screen", @"Экран «Домой»"), L(@"Set Both", @"Оба экрана")];
     for (NSInteger i = 0; i < 3; i++) {
@@ -402,6 +386,12 @@ static UIView *OWMakeBokeh(NSString *variant, CGRect frame) {
     if (!ok) {
         OWAlert(self, L(@"Error", @"Ошибка"), error.localizedDescription ?: @"Не удалось сохранить картинку.");
         return;
+    }
+    for (NSInteger loc = 1; loc <= 2; loc++) {
+        if (!(locations & loc)) continue;
+        NSString *mark = [kSharedDir stringByAppendingPathComponent:loc == 1 ? @"Lock.bokeh" : @"Home.bokeh"];
+        if (self.bokeh) [self.bokeh writeToFile:mark atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        else [NSFileManager.defaultManager removeItemAtPath:mark error:nil];
     }
     OWNotify(CFSTR("com.local.oldwallpaper15/wallpaper"));
     [self dismissViewControllerAnimated:YES completion:nil];
@@ -449,7 +439,7 @@ static void OWPresentPreview(UIViewController *host, UIImage *image) {
     UICollectionViewFlowLayout *layout = [UICollectionViewFlowLayout new];
     layout.itemSize = OWCanonicalSize(UIScreen.mainScreen.bounds.size.width);
     layout.minimumInteritemSpacing = OWGap();
-    layout.minimumLineSpacing = 15;
+    layout.minimumLineSpacing = OWGap();
     layout.sectionInset = UIEdgeInsetsMake(15, 15, 15, 15);
     if ((self = [super initWithCollectionViewLayout:layout])) _kind = kind;
     return self;
@@ -457,6 +447,7 @@ static void OWPresentPreview(UIViewController *host, UIImage *image) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    OWBarStyle(self);
     self.title = @[L(@"Dynamic", @"Динамические"), L(@"Stills", @"Снимки"), @"Live"][self.kind];
     self.collectionView.backgroundColor = UIColor.systemGroupedBackgroundColor;
     self.collectionView.alwaysBounceVertical = YES;
@@ -557,6 +548,7 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    OWBarStyle(self);
     self.collectionView.backgroundColor = UIColor.systemBackgroundColor;
     self.collectionView.alwaysBounceVertical = YES;
     [self.collectionView registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"owa"];
@@ -617,6 +609,9 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = L(@"Choose", @"Выбор");
+    OWBarStyle(self);
+    self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
+    self.tableView.sectionHeaderTopPadding = 0;
     self.tableView.backgroundColor = UIColor.systemGroupedBackgroundColor;
     PHAuthorizationStatus status = [PHPhotoLibrary authorizationStatusForAccessLevel:PHAccessLevelReadWrite];
     if (status == PHAuthorizationStatusAuthorized || status == PHAuthorizationStatusLimited) {
@@ -662,8 +657,9 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
     // 15 пт сверху и снизу + 30 пт на подпись, как в оригинале
     return ip.section == 0 ? OWCanonicalSize(UIScreen.mainScreen.bounds.size.width).height + 60 : 76;
 }
-- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
-    return s == 0 ? L(@"Apple Wallpaper", @"Обои Apple") : L(@"Photos", @"Фото");
+- (CGFloat)tableView:(UITableView *)t heightForHeaderInSection:(NSInteger)s { return CGFLOAT_MIN; }
+- (CGFloat)tableView:(UITableView *)t heightForFooterInSection:(NSInteger)s {
+    return s == 1 && !self.albums.count ? UITableViewAutomaticDimension : CGFLOAT_MIN;
 }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
     if (s != 1 || self.albums.count) return nil;
@@ -757,44 +753,50 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
 }
 @end
 
-// ---------- Главный экран «Обои» ----------
+// ---------- Главный экран «Обои» (вид iOS 13) ----------
 @interface OWRootController : UITableViewController
 @end
 
 @implementation OWRootController
 
 - (instancetype)init { return [super initWithStyle:UITableViewStyleGrouped]; }
-- (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self.tableView reloadData]; }
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 3; }
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 1 ? 1 : 2; }
-- (CGFloat)tableView:(UITableView *)t heightForRowAtIndexPath:(NSIndexPath *)ip {
-    return ip.section == 0 && ip.row == 1 ? 292 : 44;
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.tableView.sectionHeaderTopPadding = 0;
+}
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    OWBarStyle(self.parentViewController ?: self);
+    [self.tableView reloadData];
+}
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return 3; }
+- (CGFloat)tableView:(UITableView *)t heightForRowAtIndexPath:(NSIndexPath *)ip { return ip.row == 1 ? 292 : 44; }
+- (CGFloat)tableView:(UITableView *)t heightForHeaderInSection:(NSInteger)s { return 35; }
+- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return L(@"Wallpaper", @"Обои"); }
+- (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
+    return L(@"When Dark Appearance is on, iPhone will dim your wallpaper depending on your ambient light.\n\nDynamic wallpaper and perspective zoom are disabled when Low Power Mode is on.",
+             @"В тёмном оформлении iPhone будет затемнять обои в зависимости от освещения.\n\nДинамические обои и увеличение перспективы отключены в режиме энергосбережения.");
 }
 
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-    if (ip.section == 1) {
-        c.textLabel.text = L(@"Dark Appearance Dims Wallpaper", @"Затемнять обои в тёмном режиме");
-        c.textLabel.adjustsFontSizeToFitWidth = YES;
-        UISwitch *toggle = [UISwitch new];
-        toggle.enabled = NO;   // пока не реализовано
-        c.accessoryView = toggle;
-        c.selectionStyle = UITableViewCellSelectionStyleNone;
-        return c;
-    }
-    if (ip.section == 2) {
-        c.textLabel.text = ip.row == 0 ? L(@"Use System Wallpaper", @"Вернуть системные обои")
-                                       : L(@"Copy Diagnostic Report", @"Скопировать отчёт");
-        c.textLabel.textColor = UIColor.systemBlueColor;
-        return c;
-    }
     if (ip.row == 0) {
         c.textLabel.text = L(@"Choose a New Wallpaper", @"Выбрать новые обои");
-        c.textLabel.textColor = UIColor.systemBlueColor;
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        c.separatorInset = UIEdgeInsetsMake(0, 16, 0, 0);
         return c;
     }
     c.selectionStyle = UITableViewCellSelectionStyleNone;
+    if (ip.row == 2) {
+        c.textLabel.text = L(@"Dark Appearance Dims Wallpaper", @"Затемнять обои в тёмном режиме");
+        c.textLabel.adjustsFontSizeToFitWidth = YES;
+        UISwitch *toggle = [UISwitch new];
+        toggle.on = [NSFileManager.defaultManager fileExistsAtPath:[kSharedDir stringByAppendingPathComponent:@"Dim"]];
+        [toggle addTarget:self action:@selector(dimChanged:) forControlEvents:UIControlEventValueChanged];
+        c.accessoryView = toggle;
+        return c;
+    }
+    c.separatorInset = UIEdgeInsetsMake(0, 59, 0, 0);
     CGSize screen = UIScreen.mainScreen.bounds.size;
     CGSize size = CGSizeMake(floor(260 * screen.width / screen.height), 260);
     CGFloat x = floor((screen.width - size.width * 2 - 20) / 2);
@@ -804,10 +806,42 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
         v.contentMode = UIViewContentModeScaleAspectFill;
         v.clipsToBounds = YES;
         v.backgroundColor = UIColor.systemGray3Color;
+        v.userInteractionEnabled = YES;
+        // Служебное меню спрятано под долгим нажатием, чтобы экран выглядел как оригинал
+        [v addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(tools:)]];
         [v addSubview:OWOverlay(loc == 1, size)];
+        [v addSubview:OWStatusOverlay(size, loc == 2)];
         [c.contentView addSubview:v];
     }
     return c;
+}
+
+- (void)dimChanged:(UISwitch *)toggle {
+    NSString *path = [kSharedDir stringByAppendingPathComponent:@"Dim"];
+    [NSFileManager.defaultManager createDirectoryAtPath:kSharedDir withIntermediateDirectories:YES attributes:nil error:nil];
+    if (toggle.on) [NSData.data writeToFile:path atomically:YES];
+    else [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+    OWNotify(CFSTR("com.local.oldwallpaper15/wallpaper"));
+}
+
+- (void)tools:(UILongPressGestureRecognizer *)press {
+    if (press.state != UIGestureRecognizerStateBegan || self.presentedViewController) return;
+    UIAlertController *s = [UIAlertController alertControllerWithTitle:@"OldWallpaper15" message:nil
+                                                        preferredStyle:UIAlertControllerStyleActionSheet];
+    [s addAction:[UIAlertAction actionWithTitle:L(@"Use System Wallpaper", @"Вернуть системные обои")
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self reset]; }]];
+    [s addAction:[UIAlertAction actionWithTitle:L(@"Copy Diagnostic Report", @"Скопировать отчёт")
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self copyReport]; }]];
+    [s addAction:[UIAlertAction actionWithTitle:L(@"Cancel", @"Отменить") style:UIAlertActionStyleCancel handler:nil]];
+    s.popoverPresentationController.sourceView = press.view;
+    [self presentViewController:s animated:YES completion:nil];
+}
+
+- (void)reset {
+    for (NSString *name in @[@"Lock.jpg", @"Home.jpg", @"Lock.bokeh", @"Home.bokeh"])
+        [NSFileManager.defaultManager removeItemAtPath:[kSharedDir stringByAppendingPathComponent:name] error:nil];
+    OWNotify(CFSTR("com.local.oldwallpaper15/wallpaper"));
+    [self.tableView reloadData];
 }
 
 - (void)copyReport {
@@ -817,7 +851,7 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
     OWNotify(CFSTR("com.local.oldwallpaper15/report"));
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         NSString *report = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
-        if (report) UIPasteboard.generalPasteboard.string = report;
+        if (report) UIPasteboard.generalPasteboard.string = [NSString stringWithFormat:@"%@\n%@\n%@", OWIconSummary(), owBokehStatus, report];
         OWAlert(self, report ? L(@"Report Copied", @"Отчёт скопирован") : L(@"No Report", @"Нет отчёта"),
                 report ? L(@"Paste it into the chat.", @"Вставьте его в чат.")
                        : L(@"SpringBoard did not answer. Respring and try again.", @"SpringBoard не ответил. Сделайте респринг и повторите."));
@@ -826,12 +860,6 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
 
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [t deselectRowAtIndexPath:ip animated:YES];
-    if (ip.section == 0 && ip.row == 0) [self.navigationController pushViewController:[OWChooserController new] animated:YES];
-    if (ip.section != 2) return;
-    if (ip.row == 1) { [self copyReport]; return; }
-    [NSFileManager.defaultManager removeItemAtPath:OWPreviewPath(1) error:nil];
-    [NSFileManager.defaultManager removeItemAtPath:OWPreviewPath(2) error:nil];
-    OWNotify(CFSTR("com.local.oldwallpaper15/wallpaper"));
-    [t reloadData];
+    if (ip.row == 0) [self.navigationController pushViewController:[OWChooserController new] animated:YES];
 }
 @end
