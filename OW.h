@@ -9,6 +9,8 @@ NSString *OWIconSummary(void);
 NSDictionary *OWBubbleSpec(UIImage *thumb);
 @interface OWBubblesView : UIView
 - (instancetype)initWithFrame:(CGRect)frame spec:(NSDictionary *)spec;
+// миниатюра в настройках: пузыри видны сразу, без плавного появления
+@property (nonatomic) BOOL settled;
 @end
 
 // Ролик Live-обоев
