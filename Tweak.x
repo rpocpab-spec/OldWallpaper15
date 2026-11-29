@@ -333,8 +333,8 @@ static UIColor *OWAccent(UIImage *image) {
     }
 
     CGSize full = UIScreen.mainScreen.bounds.size;
-    [self.view addSubview:OWOverlay(self.location != 2, full)];
-    if (self.location == 2) [self.view addSubview:OWStatusOverlay(full, YES)];
+    // предпросмотр экрана «Домой» показывает только обои, без значков
+    if (self.location != 2) [self.view addSubview:OWOverlay(YES, full)];
 
     UIVisualEffectView *bar = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialLight]];
     bar.translatesAutoresizingMaskIntoConstraints = NO;
@@ -939,6 +939,17 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
         [v addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(openCurrent:)]];
         // Служебное меню спрятано под долгим нажатием, чтобы экран выглядел как оригинал
         [v addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(tools:)]];
+        // Dynamic: миниатюра живая, как на iOS 12–13
+        NSString *marker = [kSharedDir stringByAppendingPathComponent:loc == 1 ? @"Lock.bokeh" : @"Home.bokeh"];
+        NSDictionary *spec = [NSDictionary dictionaryWithContentsOfFile:marker];
+        if (spec) {
+            OWBubblesView *bubbles = [[OWBubblesView alloc] initWithFrame:UIScreen.mainScreen.bounds spec:spec];
+            bubbles.settled = YES;
+            CGFloat k = size.width / screen.width;
+            bubbles.transform = CGAffineTransformMakeScale(k, k);
+            bubbles.center = CGPointMake(size.width / 2, size.height / 2);
+            [v addSubview:bubbles];
+        }
         if (OWDarkNow() && [NSFileManager.defaultManager fileExistsAtPath:[kSharedDir stringByAppendingPathComponent:@"Dim"]]) {
             UIView *dim = [[UIView alloc] initWithFrame:v.bounds];
             dim.backgroundColor = [UIColor colorWithWhite:0 alpha:0.35];
