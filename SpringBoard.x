@@ -4,6 +4,7 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
+#import <dlfcn.h>
 
 static NSString *const kOWDir = @"/var/mobile/Library/OldWallpaper15";
 static NSString *const kOWUpdate = @"OW15Update";
@@ -13,11 +14,89 @@ static UIImage *sOWLock = nil;
 static UIImage *sOWHome = nil;
 static NSInteger sOWWindowLayouts = 0, sOWCovers = 0, sOWCaptures = 0, sOWAppear = 0, sOWDisappear = 0;
 
+static BOOL sOWDim = NO;
+static NSString *sOWLockBokeh = nil, *sOWHomeBokeh = nil, *sOWBokehStatus = @"-";
+
 static char kOWWindowKey, kOWCoverKey, kOWCaptureKey;
 
-// role 0: окно обоев (картинка зависит от экрана), role 1: всегда экран блокировки
+static NSBundle *OWProcBundle(void) {
+    dlopen("/System/Library/PrivateFrameworks/PaperBoardUI.framework/PaperBoardUI", RTLD_NOW);
+    NSBundle *bundle = [NSBundle bundleWithPath:@"/System/Library/ProceduralWallpaper/ProceduralWallpapers.bundle"];
+    [bundle load];
+    return bundle;
+}
+
+// «Пузыри» Apple (способ запуска из LockScreenRestore)
+static UIView *OWAppleBokeh(NSString *variant, CGRect frame) {
+    NSBundle *bundle = OWProcBundle();
+    Class configClass = NSClassFromString(@"PBUIWallpaperConfiguration");
+    Class viewClass = NSClassFromString(@"PBUIBokehWallpaperView");
+    SEL configInit = NSSelectorFromString(@"initWithVariant:type:");
+    SEL setInfo = NSSelectorFromString(@"setProceduralWallpaperInfo:");
+    SEL viewInit = NSSelectorFromString(@"initWithFrame:configuration:variant:cacheGroup:delegate:options:");
+    if (!bundle || ![configClass instancesRespondToSelector:configInit] || ![configClass instancesRespondToSelector:setInfo]
+        || ![viewClass instancesRespondToSelector:viewInit]) {
+        sOWBokehStatus = @"no api";
+        return nil;
+    }
+    @try {
+        id config = ((id (*)(id, SEL, long long, long long))objc_msgSend)([configClass alloc], configInit, 0, 2);
+        ((void (*)(id, SEL, id))objc_msgSend)(config, setInfo, @{
+            @"kSBUIMagicWallpaperIdentifierKey": @"Bokeh",
+            @"kSBUIMagicWallpaperPresetOptionsKey": @{@"bokehVariant": variant},
+        });
+        UIView *view = ((id (*)(id, SEL, CGRect, id, long long, id, id, unsigned long long))objc_msgSend)
+            ([viewClass alloc], viewInit, frame, config, 0, @"OldWallpaper15", nil, 0);
+        for (NSString *name in @[@"setAnimationEnabled:", @"setWallpaperAnimationEnabled:"]) {
+            SEL animate = NSSelectorFromString(name);
+            if ([view respondsToSelector:animate]) ((void (*)(id, SEL, BOOL))objc_msgSend)(view, animate, YES);
+        }
+        sOWBokehStatus = view ? NSStringFromClass([view class]) : @"nil";
+        return view;
+    } @catch (NSException *e) {
+        sOWBokehStatus = e.reason ?: e.name;
+        return nil;
+    }
+}
+
+// Запасные «пузыри», если вид Apple не создаётся
+@interface OWBubblesView : UIView
+@end
+@implementation OWBubblesView
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (!self.window) return;
+    self.backgroundColor = UIColor.blackColor;
+    self.clipsToBounds = YES;
+    [[self.layer.sublayers copy] makeObjectsPerformSelector:@selector(removeFromSuperlayer)];
+    CGSize s = self.bounds.size;
+    for (NSInteger i = 0; i < 18; i++) {
+        CGFloat d = s.width * (0.08 + arc4random_uniform(30) / 100.0);
+        CALayer *circle = [CALayer layer];
+        circle.bounds = CGRectMake(0, 0, d, d);
+        circle.cornerRadius = d / 2;
+        circle.position = CGPointMake(arc4random_uniform((uint32_t)s.width + 1), arc4random_uniform((uint32_t)s.height + 1));
+        circle.backgroundColor = [UIColor colorWithHue:(i % 6) / 6.0 saturation:0.85 brightness:1
+                                                 alpha:0.2 + arc4random_uniform(50) / 100.0].CGColor;
+        [self.layer addSublayer:circle];
+        CABasicAnimation *move = [CABasicAnimation animationWithKeyPath:@"position"];
+        move.toValue = [NSValue valueWithCGPoint:CGPointMake(circle.position.x + (CGFloat)arc4random_uniform(160) - 80,
+                                                             circle.position.y + (CGFloat)arc4random_uniform(160) - 80)];
+        move.duration = 5 + arc4random_uniform(7);
+        move.autoreverses = YES;
+        move.repeatCount = HUGE_VALF;
+        move.removedOnCompletion = NO;
+        [circle addAnimation:move forKey:@"drift"];
+    }
+}
+@end
+
+// role 0: окно обоев, 1: всегда экран блокировки, 2: копия для дока (без анимации)
 @interface OWWallView : UIImageView
 @property (nonatomic) NSInteger role;
+@property (nonatomic, strong) UIView *bubbles;
+@property (nonatomic, copy) NSString *variant;
+@property (nonatomic, strong) UIView *dim;
 - (void)reload;
 @end
 
@@ -31,16 +110,37 @@ static char kOWWindowKey, kOWCoverKey, kOWCaptureKey;
         self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         // Порядок соседних видов не меняем: два твика, поднимающие свой вид наверх, зациклят разметку.
         self.layer.zPosition = 1000;
+        _dim = [[UIView alloc] initWithFrame:self.bounds];
+        _dim.autoresizingMask = self.autoresizingMask;
+        _dim.backgroundColor = [UIColor colorWithWhite:0 alpha:0.25];
+        _dim.layer.zPosition = 10;
+        [self addSubview:_dim];
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(reload) name:kOWUpdate object:nil];
         [self reload];
     }
     return self;
 }
 - (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    [self reload];
+}
 - (void)reload {
-    UIImage *image = (self.role == 1 || sOWLockShown) ? sOWLock : sOWHome;
+    BOOL lock = self.role == 1 || sOWLockShown;
+    UIImage *image = lock ? sOWLock : sOWHome;
     self.image = image;
     self.hidden = image == nil;
+    self.dim.hidden = !(sOWDim && self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+    NSString *wanted = (self.role != 2 && image) ? (lock ? sOWLockBokeh : sOWHomeBokeh) : nil;
+    if (wanted == self.variant || [wanted isEqualToString:self.variant]) return;
+    if (wanted && CGRectIsEmpty(self.bounds)) return;
+    [self.bubbles removeFromSuperview];
+    self.bubbles = nil;
+    self.variant = wanted;
+    if (!wanted) return;
+    self.bubbles = OWAppleBokeh(wanted, self.bounds) ?: [[OWBubblesView alloc] initWithFrame:self.bounds];
+    self.bubbles.autoresizingMask = self.autoresizingMask;
+    [self addSubview:self.bubbles];
 }
 @end
 
@@ -72,7 +172,7 @@ static void OWCoverCaptures(UIView *view, NSInteger depth) {
         if (!parent) return;
         UIView *copy = objc_getAssociatedObject(view, &kOWCaptureKey);
         if (!copy) {
-            copy = [[OWWallView alloc] initWithFrame:parent.bounds role:0];
+            copy = [[OWWallView alloc] initWithFrame:parent.bounds role:2];
             copy.layer.zPosition = 0;
             objc_setAssociatedObject(view, &kOWCaptureKey, copy, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             sOWCaptures++;
@@ -114,6 +214,14 @@ static void OWCoverEffect(UIView *effect) {
     if (!CGRectEqualToRect(view.frame, host.bounds)) view.frame = host.bounds;
 }
 
+// Копия раскладки значков для миниатюры в «Настройках»
+static void OWCopyIcons(void) {
+    NSData *data = [NSData dataWithContentsOfFile:@"/var/mobile/Library/SpringBoard/IconState.plist"];
+    if (!data) return;
+    [NSFileManager.defaultManager createDirectoryAtPath:kOWDir withIntermediateDirectories:YES attributes:nil error:nil];
+    [data writeToFile:[kOWDir stringByAppendingPathComponent:@"IconState.plist"] atomically:YES];
+}
+
 // ---------- Отчёт: что на самом деле есть в SpringBoard ----------
 static void OWDumpView(UIView *view, NSInteger depth, NSMutableString *out) {
     if (out.length > 14000 || depth > 6) return;
@@ -123,9 +231,11 @@ static void OWDumpView(UIView *view, NSInteger depth, NSMutableString *out) {
 }
 
 static void OWWriteReport(void) {
+    OWCopyIcons();
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"OW15 0.9 SB, iOS %@\n", UIDevice.currentDevice.systemVersion];
+    [out appendFormat:@"OW15 1.0 SB, iOS %@\n", UIDevice.currentDevice.systemVersion];
     [out appendFormat:@"lockImg=%d homeImg=%d lockShown=%d\n", sOWLock != nil, sOWHome != nil, sOWLockShown];
+    [out appendFormat:@"dim=%d bokehLock=%@ bokehHome=%@ bokeh=%@\n", sOWDim, sOWLockBokeh, sOWHomeBokeh, sOWBokehStatus];
     [out appendFormat:@"winLayouts=%ld covers=%ld captures=%ld appear=%ld disappear=%ld\n",
         (long)sOWWindowLayouts, (long)sOWCovers, (long)sOWCaptures, (long)sOWAppear, (long)sOWDisappear];
     for (NSString *name in @[@"_SBWallpaperSecureWindow", @"_SBWallpaperWindow", @"SBCoverSheetWindow",
@@ -147,7 +257,15 @@ static void OWWriteReport(void) {
             encoding:NSUTF8StringEncoding error:nil];
 }
 
+static NSString *OWReadText(NSString *name) {
+    return [NSString stringWithContentsOfFile:[kOWDir stringByAppendingPathComponent:name] encoding:NSUTF8StringEncoding error:nil];
+}
+
 static void OWReload(void) {
+    OWCopyIcons();
+    sOWDim = [NSFileManager.defaultManager fileExistsAtPath:[kOWDir stringByAppendingPathComponent:@"Dim"]];
+    sOWLockBokeh = OWReadText(@"Lock.bokeh");
+    sOWHomeBokeh = OWReadText(@"Home.bokeh");
     sOWLock = [UIImage imageWithContentsOfFile:[kOWDir stringByAppendingPathComponent:@"Lock.jpg"]];
     sOWHome = [UIImage imageWithContentsOfFile:[kOWDir stringByAppendingPathComponent:@"Home.jpg"]];
     [NSNotificationCenter.defaultCenter postNotificationName:kOWUpdate object:nil];
@@ -181,6 +299,7 @@ static void OWWindowLaidOut(UIWindow *window) {
 static void OWShow(BOOL lock) {
     if (sOWLockShown == lock) return;
     sOWLockShown = lock;
+    if (!lock) OWCopyIcons();
     [NSNotificationCenter.defaultCenter postNotificationName:kOWUpdate object:nil];
 }
 
