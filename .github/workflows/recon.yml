@@ -1,0 +1,70 @@
+name: recon
+on: workflow_dispatch
+jobs:
+  recon:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - name: Install ipsw
+        run: brew install blacktop/tap/ipsw && ipsw version
+      - name: Analyze
+        run: |
+          set -u
+          mkdir -p out work && cd work
+          IMG=/System/Library/PrivateFrameworks/Settings/WallpaperSettings.framework/WallpaperSettings
+          fetch() {
+            echo "== fetch $1 $2 =="
+            URL=$(ipsw download ipsw --device "$1" --version "$2" --urls | grep -Eo 'https://[^ "]+\.ipsw' | head -1)
+            echo "$URL"
+            mkdir -p "$3"
+            ipsw extract --dyld --dyld-arch arm64e --remote "$URL" --output "$3" 2>&1 | tail -15
+            find "$3" -name 'dyld_shared_cache_arm64e*' | head -3
+            df -h . | tail -1
+          }
+          fetch iPad11,1 16.6 ios16
+          fetch iPhone12,8 17.4.1 ios17
+          D16=$(find ios16 -name dyld_shared_cache_arm64e | head -1)
+          D17=$(find ios17 -name dyld_shared_cache_arm64e | head -1)
+          echo "D16=$D16 D17=$D17"
+          test -n "$D16" && test -n "$D17"
+
+          echo "== load commands =="
+          ipsw dyld macho "$D16" "$IMG" --loads --no-color > ../out/loads16.txt 2>&1 || tail -20 ../out/loads16.txt
+          grep -E 'LC_(LOAD|LOAD_WEAK|REEXPORT|LOAD_UPWARD)_DYLIB' ../out/loads16.txt | grep -Eo '/(System|usr)/[^ ]+' | sort -u > ../out/deps.txt
+          wc -l ../out/deps.txt
+          ipsw dyld info "$D17" --dylibs --no-color > ../out/images17.txt 2>&1 || head -20 ../out/images17.txt
+          wc -l ../out/images17.txt
+          echo "== dependencies missing on 17 =="
+          while read -r dep; do grep -qF "$dep" ../out/images17.txt || echo "MISSING $dep"; done < ../out/deps.txt | tee ../out/missing-libs.txt
+          echo "total deps: $(wc -l < ../out/deps.txt), missing: $(wc -l < ../out/missing-libs.txt)"
+
+          echo "== extract =="
+          ipsw dyld extract "$D16" "$IMG" --objc --stubs --slide --output ext --force 2>&1 | tail -15
+          BIN=$(find ext -type f -name WallpaperSettings | head -1)
+          echo "BIN=$BIN"
+          if [ -n "$BIN" ]; then
+            ls -l "$BIN"; file "$BIN"
+            nm -u "$BIN" | awk '{print $NF}' | sort -u > ../out/imports16.txt
+            wc -l ../out/imports16.txt
+            : > exports17.txt
+            while read -r dep; do
+              ipsw dyld macho "$D17" "$dep" --symbols --no-color 2>/dev/null | grep -Eo '_[A-Za-z0-9_$.]+' >> exports17.txt || true
+            done < ../out/deps.txt
+            sort -u -o exports17.txt exports17.txt
+            wc -l exports17.txt
+            comm -23 ../out/imports16.txt exports17.txt > ../out/missing-symbols.txt
+            echo "imports: $(wc -l < ../out/imports16.txt), not found on 17: $(wc -l < ../out/missing-symbols.txt)"
+            head -150 ../out/missing-symbols.txt
+            echo "== try dlopen-style check on the runner =="
+            otool -hv "$BIN" | tail -3
+            codesign -dv "$BIN" 2>&1 | head -5
+          fi
+
+          echo "== classes of the old picker =="
+          ipsw dyld macho "$D16" "$IMG" --objc --no-color > ../out/objc16.txt 2>&1 || true
+          grep -E '^@interface' ../out/objc16.txt | head -80
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: recon-report
+          path: out
