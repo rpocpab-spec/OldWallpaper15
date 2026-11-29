@@ -23,6 +23,8 @@ static char kOWPressKey;
 static NSDictionary *sOWLockBokeh = nil, *sOWHomeBokeh = nil;
 static BOOL sOWNight = NO;
 static BOOL sOWLockTilt = NO, sOWHomeTilt = NO;
+// картинки с запасом по краям, которые двигает перспектива
+static UIImage *sOWLockFull = nil, *sOWHomeFull = nil, *sOWLockDarkFull = nil, *sOWHomeDarkFull = nil;
 static NSInteger sOWIcons = 0;
 static BOOL sOWReady = NO;   // значки запрашиваются только у полностью запущенного SpringBoard
 
@@ -38,6 +40,7 @@ static char kOWWindowKey, kOWCoverKey, kOWCaptureKey;
 @property (nonatomic, strong) UIView *dim;
 @property (nonatomic, strong) OWMovieView *movie;
 @property (nonatomic, strong) UIImageView *photo;   // картинка с перспективой
+@property (nonatomic) CGSize canvas;                // её размер в точках, 0 = от размера экрана
 - (void)reload;
 @end
 
@@ -65,7 +68,9 @@ static char kOWWindowKey, kOWCoverKey, kOWCaptureKey;
 - (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
 - (void)layoutSubviews {
     [super layoutSubviews];
-    self.photo.bounds = self.bounds;
+    // без картинки с запасом (обои, поставленные старой версией) приходится немного приблизить
+    self.photo.bounds = self.canvas.width > 0 ? CGRectMake(0, 0, self.canvas.width, self.canvas.height)
+        : CGRectMake(0, 0, self.bounds.size.width * 1.192, self.bounds.size.height * 1.192);
     self.photo.center = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
 }
 // Live-обои: вперёд, пока палец удерживается, и обратной перемоткой после отпускания
@@ -79,17 +84,24 @@ static char kOWWindowKey, kOWCoverKey, kOWCaptureKey;
     BOOL night = OWSystemDark();
     UIImage *image = lock ? sOWLock : sOWHome;
     UIImage *darkImage = lock ? sOWLockDark : sOWHomeDark;
-    if (image && night && darkImage) image = darkImage;
+    UIImage *full = lock ? sOWLockFull : sOWHomeFull;
+    if (image && night && darkImage) {
+        image = darkImage;
+        full = lock ? sOWLockDarkFull : sOWHomeDarkFull;
+    }
     BOOL tilt = image != nil && (lock ? sOWLockTilt : sOWHomeTilt) && !NSProcessInfo.processInfo.lowPowerModeEnabled;
-    self.image = tilt ? nil : image;
+    self.image = image;
     if (tilt && !self.photo) {
         self.photo = [[UIImageView alloc] initWithFrame:self.bounds];
         self.photo.contentMode = UIViewContentModeScaleAspectFill;
         self.photo.clipsToBounds = YES;
         [self insertSubview:self.photo atIndex:0];
     }
-    self.photo.image = tilt ? image : nil;
+    self.photo.image = tilt ? (full ?: image) : nil;
     self.photo.hidden = !tilt;
+    CGFloat pixels = UIScreen.mainScreen.scale;
+    self.canvas = tilt && full ? CGSizeMake(full.size.width * full.scale / pixels, full.size.height * full.scale / pixels) : CGSizeZero;
+    [self setNeedsLayout];
     OWSetPerspective(self.photo, tilt, !lock);
     BOOL dimmed = sOWDim && night;
     self.dim.hidden = !dimmed;
@@ -347,6 +359,10 @@ static void OWReload(void) {
     sOWHomeLive = OWReadText(@"Home.live");
     sOWLockBokeh = [NSDictionary dictionaryWithContentsOfFile:[kOWDir stringByAppendingPathComponent:@"Lock.bokeh"]];
     sOWHomeBokeh = [NSDictionary dictionaryWithContentsOfFile:[kOWDir stringByAppendingPathComponent:@"Home.bokeh"]];
+    sOWLockFull = [UIImage imageWithContentsOfFile:[kOWDir stringByAppendingPathComponent:@"Lock.full.jpg"]];
+    sOWHomeFull = [UIImage imageWithContentsOfFile:[kOWDir stringByAppendingPathComponent:@"Home.full.jpg"]];
+    sOWLockDarkFull = [UIImage imageWithContentsOfFile:[kOWDir stringByAppendingPathComponent:@"LockDark.full.jpg"]];
+    sOWHomeDarkFull = [UIImage imageWithContentsOfFile:[kOWDir stringByAppendingPathComponent:@"HomeDark.full.jpg"]];
     sOWNight = OWSystemDark();
     sOWLock = [UIImage imageWithContentsOfFile:[kOWDir stringByAppendingPathComponent:@"Lock.jpg"]];
     sOWHome = [UIImage imageWithContentsOfFile:[kOWDir stringByAppendingPathComponent:@"Home.jpg"]];
