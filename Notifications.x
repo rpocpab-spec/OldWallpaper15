@@ -3,6 +3,9 @@
 #import <objc/runtime.h>
 #import <notify.h>
 
+BOOL OWUILocked(void);
+NSString *OWShadeReport(void);
+
 @interface NCNotificationShortLookView : UIView
 - (NSString *)primaryText;
 - (NSString *)primarySubtitleText;
@@ -26,6 +29,8 @@
 @interface NCNotificationListCell : UIView
 @end
 @interface NCNotificationGroupList : NSObject
+@end
+@interface SBLockScreenManager : NSObject
 @end
 @interface PLPlatterActionButton : UIControl
 - (UILabel *)titleLabel;
@@ -96,7 +101,7 @@ static NSHashTable *sCards;
     UIVisualEffectView *_blur;
     UIImageView *_icon, *_thumb;
     UILabel *_app, *_when, *_title, *_subtitle, *_body, *_footer;
-    UIView *_shade;
+    UIView *_shade, *_grabber;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -130,6 +135,12 @@ static NSHashTable *sCards;
         _shade.backgroundColor = [UIColor colorWithWhite:0 alpha:0.12];
         _shade.hidden = YES;
         [_blur.contentView addSubview:_shade];
+        // полоска снизу у всплывающего уведомления
+        _grabber = [UIView new];
+        _grabber.backgroundColor = [UIColor.labelColor colorWithAlphaComponent:0.22];
+        _grabber.layer.cornerRadius = 1.75;
+        _grabber.hidden = YES;
+        [_blur.contentView addSubview:_grabber];
     }
     return self;
 }
@@ -192,11 +203,18 @@ static NSHashTable *sCards;
     [self setNeedsLayout];
 }
 
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    [self setNeedsLayout];
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat width = self.bounds.size.width;
     _blur.frame = self.bounds;
     _shade.frame = self.bounds;
+    _grabber.hidden = ![NSStringFromClass([self.window class]) containsString:@"Banner"];
+    _grabber.frame = CGRectMake((width - 36) / 2, self.bounds.size.height - 8.5, 36, 3.5);
     _icon.frame = CGRectMake(10, 10, 20, 20);
     CGFloat nameX = _icon.image ? 38 : kInset;
     CGFloat whenWidth = ceil([_when sizeThatFits:CGSizeMake(width, 20)].width);
@@ -348,15 +366,21 @@ static void OWDress(NCNotificationShortLookView *look) {
 static NSHashTable *sHints;
 static NSInteger sAppearLocked, sAppearUnlocked;
 
-// Берём только уже созданный менеджер блокировки: sharedInstanceIfExists в iOS 17.4.1
-// читает готовый объект и ничего не создаёт, поэтому не может уронить SpringBoard при запуске.
-static BOOL OWUILocked(void) {
-    id manager = OWGet(NSClassFromString(@"SBLockScreenManager"), @"sharedInstanceIfExists");
+// Менеджер блокировки запоминаем, когда система сама спрашивает у него состояние: так не нужно
+// ничего создавать при запуске SpringBoard. Запасной источник — системное уведомление о блокировке.
+static __weak id sLockManager;
+static int sLockToken = NOTIFY_TOKEN_INVALID;
+
+BOOL OWUILocked(void) {
+    id manager = sLockManager;
     SEL selector = NSSelectorFromString(@"isUILocked");
-    // менеджера ещё нет только при запуске, телефон в это время заблокирован
-    if (![manager respondsToSelector:selector]) return YES;
-    IMP imp = [manager methodForSelector:selector];
-    return ((BOOL (*)(id, SEL))imp)(manager, selector);
+    if ([manager respondsToSelector:selector]) {
+        IMP imp = [manager methodForSelector:selector];
+        return ((BOOL (*)(id, SEL))imp)(manager, selector);
+    }
+    uint64_t state = 1;
+    if (sLockToken == NOTIFY_TOKEN_INVALID || notify_get_state(sLockToken, &state) != NOTIFY_STATUS_OK) return YES;
+    return state != 0;
 }
 
 // Прячем только надпись: видимостью самого вида управляет система.
@@ -373,6 +397,13 @@ static void OWHints(void) {
 }
 
 %group OWHintGroup
+
+%hook SBLockScreenManager
+- (BOOL)isUILocked {
+    sLockManager = self;
+    return %orig;
+}
+%end
 
 %hook NCNotificationListSectionRevealHintView
 - (void)layoutSubviews { %orig; OWHint(self); }
@@ -420,6 +451,7 @@ NSString *OWNotificationsReport(void) {
         [out appendFormat:@"card %@ in %@ %.0fx%.0f app=%@\n", NSStringFromClass([card.look class]),
             NSStringFromClass([card.window class]), card.bounds.size.width, card.bounds.size.height, OWAppName(card.look)];
     }
+    [out appendString:OWShadeReport()];
     NSCountedSet *classes = [NSCountedSet set];
     SEL all = NSSelectorFromString(@"allWindowsIncludingInternalWindows:onlyVisibleWindows:");
     if ([UIWindow respondsToSelector:all]) {
@@ -439,8 +471,7 @@ NSString *OWNotificationsReport(void) {
     %init(OWNotifications);
     %init(OWHintGroup);
     // после блокировки и разблокировки заново решаем, показывать ли надпись
-    static int token;
-    notify_register_dispatch("com.apple.springboard.lockstate", &token, dispatch_get_main_queue(), ^(int t) {
+    notify_register_dispatch("com.apple.springboard.lockstate", &sLockToken, dispatch_get_main_queue(), ^(int t) {
         dispatch_async(dispatch_get_main_queue(), ^{ OWHints(); });
     });
     // «now» со временем превращается в «5m ago»
