@@ -5,6 +5,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <dlfcn.h>
+#import <AVFoundation/AVFoundation.h>
 
 static NSString *const kOWDir = @"/var/mobile/Library/OldWallpaper15";
 static NSString *const kOWUpdate = @"OW15Update";
@@ -15,6 +16,10 @@ static UIImage *sOWHome = nil;
 static NSInteger sOWWindowLayouts = 0, sOWCovers = 0, sOWCaptures = 0, sOWAppear = 0, sOWDisappear = 0;
 
 static BOOL sOWDim = NO;
+static UIImage *sOWLockDark = nil, *sOWHomeDark = nil;
+static NSString *sOWLockLive = nil, *sOWHomeLive = nil;
+static NSString *const kOWPlay = @"OW15Play";
+static char kOWPressKey;
 static NSString *sOWLockBokeh = nil, *sOWHomeBokeh = nil, *sOWBokehStatus = @"-";
 
 static char kOWWindowKey, kOWCoverKey, kOWCaptureKey;
@@ -97,6 +102,7 @@ static UIView *OWAppleBokeh(NSString *variant, CGRect frame) {
 @property (nonatomic, strong) UIView *bubbles;
 @property (nonatomic, copy) NSString *variant;
 @property (nonatomic, strong) UIView *dim;
+@property (nonatomic, strong) AVPlayerLayer *movie;
 - (void)reload;
 @end
 
@@ -116,6 +122,7 @@ static UIView *OWAppleBokeh(NSString *variant, CGRect frame) {
         _dim.layer.zPosition = 10;
         [self addSubview:_dim];
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(reload) name:kOWUpdate object:nil];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(play:) name:kOWPlay object:nil];
         [self reload];
     }
     return self;
@@ -125,9 +132,27 @@ static UIView *OWAppleBokeh(NSString *variant, CGRect frame) {
     [super traitCollectionDidChange:previous];
     [self reload];
 }
+// Live-обои: ролик идёт, пока палец удерживается на экране блокировки
+- (void)play:(NSNotification *)note {
+    [self.movie removeFromSuperlayer];
+    self.movie = nil;
+    BOOL lock = self.role == 1 || sOWLockShown;
+    NSString *path = lock ? sOWLockLive : sOWHomeLive;
+    if (![note.object boolValue] || self.role == 2 || !lock || !path || !self.window) return;
+    AVPlayer *player = [AVPlayer playerWithURL:[NSURL fileURLWithPath:path]];
+    player.muted = YES;
+    player.preventsDisplaySleepDuringVideoPlayback = NO;
+    self.movie = [AVPlayerLayer playerLayerWithPlayer:player];
+    self.movie.videoGravity = AVLayerVideoGravityResizeAspectFill;
+    self.movie.frame = self.bounds;
+    [self.layer addSublayer:self.movie];
+    [player play];
+}
 - (void)reload {
     BOOL lock = self.role == 1 || sOWLockShown;
     UIImage *image = lock ? sOWLock : sOWHome;
+    UIImage *night = lock ? sOWLockDark : sOWHomeDark;
+    if (night && self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark) image = night;
     self.image = image;
     self.hidden = image == nil;
     self.dim.hidden = !(sOWDim && self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
@@ -236,6 +261,7 @@ static void OWWriteReport(void) {
     [out appendFormat:@"OW15 1.0 SB, iOS %@\n", UIDevice.currentDevice.systemVersion];
     [out appendFormat:@"lockImg=%d homeImg=%d lockShown=%d\n", sOWLock != nil, sOWHome != nil, sOWLockShown];
     [out appendFormat:@"dim=%d bokehLock=%@ bokehHome=%@ bokeh=%@\n", sOWDim, sOWLockBokeh, sOWHomeBokeh, sOWBokehStatus];
+    [out appendFormat:@"darkLock=%d darkHome=%d liveLock=%@ liveHome=%@\n", sOWLockDark != nil, sOWHomeDark != nil, sOWLockLive.lastPathComponent, sOWHomeLive.lastPathComponent];
     [out appendFormat:@"winLayouts=%ld covers=%ld captures=%ld appear=%ld disappear=%ld\n",
         (long)sOWWindowLayouts, (long)sOWCovers, (long)sOWCaptures, (long)sOWAppear, (long)sOWDisappear];
     for (NSString *name in @[@"_SBWallpaperSecureWindow", @"_SBWallpaperWindow", @"SBCoverSheetWindow",
@@ -264,6 +290,10 @@ static NSString *OWReadText(NSString *name) {
 static void OWReload(void) {
     OWCopyIcons();
     sOWDim = [NSFileManager.defaultManager fileExistsAtPath:[kOWDir stringByAppendingPathComponent:@"Dim"]];
+    sOWLockDark = [UIImage imageWithContentsOfFile:[kOWDir stringByAppendingPathComponent:@"LockDark.jpg"]];
+    sOWHomeDark = [UIImage imageWithContentsOfFile:[kOWDir stringByAppendingPathComponent:@"HomeDark.jpg"]];
+    sOWLockLive = OWReadText(@"Lock.live");
+    sOWHomeLive = OWReadText(@"Home.live");
     sOWLockBokeh = OWReadText(@"Lock.bokeh");
     sOWHomeBokeh = OWReadText(@"Home.bokeh");
     sOWLock = [UIImage imageWithContentsOfFile:[kOWDir stringByAppendingPathComponent:@"Lock.jpg"]];
@@ -314,6 +344,37 @@ static void OWShow(BOOL lock) {
 @interface SBDashBoardWallpaperEffectView : UIView
 @end
 
+// Удержание пальца на экране блокировки
+@interface OWPressTarget : NSObject <UIGestureRecognizerDelegate>
+@end
+@implementation OWPressTarget
++ (instancetype)shared {
+    static OWPressTarget *target;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ target = [OWPressTarget new]; });
+    return target;
+}
+- (void)press:(UILongPressGestureRecognizer *)press {
+    if (press.state == UIGestureRecognizerStateChanged) return;
+    BOOL play = press.state == UIGestureRecognizerStateBegan;
+    [NSNotificationCenter.defaultCenter postNotificationName:kOWPlay object:@(play)];
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)a shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)b {
+    return YES;
+}
+@end
+
+static void OWAddPress(UIView *view) {
+    if (objc_getAssociatedObject(view, &kOWPressKey)) return;
+    UILongPressGestureRecognizer *press = [[UILongPressGestureRecognizer alloc] initWithTarget:[OWPressTarget shared]
+                                                                                        action:@selector(press:)];
+    press.minimumPressDuration = 0.3;
+    press.cancelsTouchesInView = NO;
+    press.delegate = [OWPressTarget shared];
+    [view addGestureRecognizer:press];
+    objc_setAssociatedObject(view, &kOWPressKey, press, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 %group OWSpringBoard
 
 %hook _SBWallpaperSecureWindow
@@ -335,6 +396,7 @@ static void OWShow(BOOL lock) {
     %orig;
     sOWAppear++;
     OWShow(YES);
+    OWAddPress(self.view);
 }
 - (void)viewWillDisappear:(BOOL)animated {
     %orig;
