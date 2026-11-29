@@ -6,8 +6,8 @@ INSTALL_TARGET_PROCESSES = SpringBoard Preferences
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = OldWallpaper15
-OldWallpaper15_FILES = Tweak.x Diag.x SpringBoard.x
+OldWallpaper15_FILES = Tweak.x Diag.x SpringBoard.x Preview.x
 OldWallpaper15_CFLAGS = -fobjc-arc -Wno-deprecated-declarations
-OldWallpaper15_FRAMEWORKS = UIKit PhotosUI CoreGraphics Photos CoreText QuartzCore
+OldWallpaper15_FRAMEWORKS = UIKit PhotosUI CoreGraphics Photos CoreText QuartzCore AVFoundation
 
 include $(THEOS_MAKE_PATH)/tweak.mk
