@@ -21,34 +21,19 @@ jobs:
           hdiutil attach -readonly -nobrowse -mountpoint "$PWD/mnt" "$DMG"
           D=$(ls mnt/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e)
           B=mnt/System/Library/PreferenceBundles/DisplayAndBrightnessSettings.bundle
-          for lib in SpringBoardFoundation SpringBoard SpringBoardHome; do
-            ipsw class-dump "$D" "$lib" > "$lib.h" 2>&1 || true
-            wc -l "$lib.h"
-            awk '/^@interface/{c=$0} /[Pp]arallax/{ if (c!=p) {print c; p=c} print }' "$lib.h" > "$lib.px"
-          done
           {
-            echo "### 13.4.1 DisplayAndBrightnessSettings"
+            echo "### 13.4.1 appearance files"
             echo '~~~'
-            find "$B" -type f | grep -v '\.lproj' | head -80
-            [ -f "$B/Assets.car" ] && xcrun assetutil -I "$B/Assets.car" | grep -E '"(Name|RenditionName|PixelWidth|PixelHeight|Appearance)"' | head -200
+            find mnt -iname '*DisplayAndBrightness*' | head -20
+            find mnt/System/Library mnt/Applications/Preferences.app -ipath '*Display*' -type f \( -name '*.png' -o -name '*.jpg' -o -name '*.heic' -o -name 'Assets.car' -o -name '*.plist' \) ! -path '*.lproj*' 2>/dev/null | head -60
+            find mnt/System/Library mnt/Applications/Preferences.app -ipath '*Display*' -name Assets.car 2>/dev/null | head -4 | while read -r car; do echo "== $car"; xcrun assetutil -I "$car" | grep -E '"(Name|RenditionName|PixelWidth|PixelHeight|Appearance|Scale)"' | head -150; done
             echo '~~~'
-            for lib in SpringBoardFoundation SpringBoard SpringBoardHome; do
-              echo "### $lib parallax"
-              echo '~~~'
-              head -c 14000 "$lib.px"
-              echo '~~~'
-            done
             echo "### disassembly"
             echo '~~~'
-            for lib in SpringBoardFoundation SpringBoard SpringBoardHome; do
-              awk '/^@interface/{split($0,a," "); c=a[2]} /^[-+] .*[Pp]arallax(Factor|Scale|Settings|Offset|Extent|Margin|Amount|Zoom|DefaultValues|Insets)?/{ s=$0; sub(/;.*/,"",s); sign=substr(s,1,1); sub(/^[-+] \([^)]*\)/,"",s); gsub(/\([^)]*\)[A-Za-z0-9_]+ ?/,"",s); gsub(/ /,"",s); print sign"["c" "s"]" }' "$lib.h" | grep -Ei 'factor|scale|default|extent|margin|inset|amount|offset|motion|zoom' | sort -u | head -30 > "$lib.syms"
-              grep -E '^@interface .*(Parallax|WallpaperMotion)' "$lib.h" | awk '{print "-["$2" setDefaultValues]"}' >> "$lib.syms"
-              cat "$lib.syms"
-              while read -r s; do
-                echo "=== $s"
-                ipsw dyld disass "$D" --image "$lib" --symbol "$s" 2>&1 | head -90
-              done < "$lib.syms"
-            done | head -c 90000
+            for s in '-[SBFParallaxSettings setDefaultValues]' '-[SBFWallpaperParallaxSettings setDefaultValues]' '+[SBFWallpaperParallaxSettings overhangSizeForDeviceType:]' '+[SBFWallpaperParallaxSettings _requiredOverhangSizeForDeviceType:]' '+[SBFWallpaperParallaxSettings _currentDeviceType]' '-[SBFWallpaperView _addParallax]' '-[SBFWallpaperView _applyParallaxSettings]' '-[SBFWallpaperView _updateParallaxSettings]' '-[SBFWallpaperSettings setDefaultValues]'; do
+              echo "=== $s"
+              ipsw dyld disass "$D" --symbol "$s" 2>&1 | grep -v '^ *$' | head -150
+            done | head -c 120000
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
           cd .. && hdiutil detach w13/mnt || true
@@ -65,25 +50,30 @@ jobs:
           D=$(find out -name dyld_shared_cache_arm64e | head -1)
           ipsw dyld info -l "$D" > libs.txt 2>&1 || true
           {
-            echo "### 17.4.1 libraries"
-            echo '~~~'
-            grep -Eio '[^ ]*(wallpaper|poster|DisplayAndBrightness|SpringBoardHome|SpringBoardUIServices)[^ ]*' libs.txt | sort -u | head -60
-            echo '~~~'
-            echo "### 17.4.1 parallax in SpringBoard"
+            echo "### 17.4.1 parallax"
             echo '~~~'
             for lib in SpringBoardHome SpringBoard SpringBoardFoundation; do
-              ipsw class-dump "$D" "$lib" > "$lib.h" 2>&1 || true
-              echo "== $lib"
-              awk '/^@interface/{c=$0} /[Pp]arallax|MotionEffect/{ if (c!=p) {print c; p=c} print }' "$lib.h" | head -c 12000
+              ipsw class-dump "$D" "$lib" > "$lib.h" 2>"$lib.err" || true
+              echo "== $lib $(wc -l < $lib.h)"; tail -c 600 "$lib.err"; head -c 300 "$lib.h"
+              grep -E '[Pp]arallax|[Mm]otionEffect' "$lib.h" | sort -u | head -90
+              ipsw dyld symaddr "$D" --image "$lib" 2>/dev/null | grep -Ei '[-+]\[[^]]*(parallax|motioneffect)' | sed 's/^.*: *//' | sort -u | head -90
             done
             echo '~~~'
-            echo "### 17.4.1 wallpaper setters"
+            echo "### 17.4.1 DisplayAndBrightnessSettings"
             echo '~~~'
-            for lib in SpringBoardFoundation SpringBoardUIServices SpringBoardServices PosterBoardServices PosterBoardUIServices PaperBoardUI WallpaperKit PhotoLibrary; do
+            ipsw class-dump "$D" DisplayAndBrightnessSettings > dbs.h 2>&1 || true
+            wc -l dbs.h; grep -E '^@interface' dbs.h | head -60
+            awk '/^@interface/{c=$0} /[Ss]pecifiers|[Aa]ppearance|[Pp]review|TextSize|BoldText/{ if (c!=p) {print c; p=c} print }' dbs.h | head -c 14000
+            ipsw dyld str "$D" --image DisplayAndBrightnessSettings --pattern '(BOLD|TEXT|APPEARANCE|Bold|TextSize|DynamicType)' 2>&1 | head -60
+            echo '~~~'
+            echo "### 17.4.1 wallpaper services"
+            echo '~~~'
+            for pair in PosterBoardServices:PRSService PaperBoardUI:PBUIWallpaperConfigurationManager PaperBoardUI:PBUIPosterViewController SpringBoardServices:SBSWallpaperService; do
+              lib=$(echo $pair | cut -d: -f1); cls=$(echo $pair | cut -d: -f2)
               ipsw class-dump "$D" "$lib" > "$lib.w" 2>&1 || true
-              echo "== $lib"
-              awk '/^@interface/{c=$0} /[Ss]etWallpaper|[Ww]allpaper.*[Ii]mage.*[Ll]ocation|[Ll]egacy[A-Za-z]*(Poster|Wallpaper)|ingestWallpaper|createPoster/{ if (c!=p) {print c; p=c} print }' "$lib.w" | head -c 7000
-              ipsw dyld symaddr "$D" --image "$lib" 2>/dev/null | grep -E '_SBSUIWallpaper|_SBSWallpaper' | head -20
+              echo "== $cls"
+              awk -v k="$cls" '/^@interface/{on=($2==k)} on && /^[-+]/' "$lib.w" | grep -Ei 'wallpaper|poster|image|legacy|init|shared' | head -50
             done
+            grep -h -E 'PBUIWallpaperClientToServerInterface|PBUIWallpaperServer' PaperBoardUI.w SpringBoard.h | sort -u | head -20
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
