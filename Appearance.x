@@ -1,11 +1,15 @@
 // «Экран и яркость» как в iOS 13: старые миниатюры оформления, без «Размер текста» и «Жирный шрифт»
 #import <UIKit/UIKit.h>
 #import <dlfcn.h>
+#import <objc/runtime.h>
 
 static NSString *const kOWAppearance = @"/var/jb/Library/OldWallpaper15/Appearance";
 
 @interface DBSDeviceAppearanceOptionView : UIView
 - (id)_previewImageView;
+- (UILabel *)_timeLabel;
+- (UIView *)_checkmarkView;
+- (unsigned long long)appearanceOption;
 @end
 
 static UIImage *OWThemeImage(BOOL dark) {
@@ -95,16 +99,78 @@ static void OWFilter(id specifiers) {
     }
 }
 
+// ---------- Время и галочка под миниатюрами, как в iOS 13 ----------
+static char kOWCheckKey;
+
+@interface OW13Check : UIView
+@property (nonatomic) BOOL on;
+@end
+
+@implementation OW13Check
+// круг 21,5 pt, форма галочки снята со скриншота iOS 13
+- (void)drawRect:(CGRect)rect {
+    CGPoint c = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
+    CGRect circle = CGRectMake(c.x - 10.75, c.y - 10.75, 21.5, 21.5);
+    if (!self.on) {
+        UIBezierPath *ring = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(circle, 0.75, 0.75)];
+        ring.lineWidth = 1.5;
+        [UIColor.systemGray3Color setStroke];
+        [ring stroke];
+        return;
+    }
+    [UIColor.systemBlueColor setFill];
+    [[UIBezierPath bezierPathWithOvalInRect:circle] fill];
+    UIBezierPath *mark = [UIBezierPath bezierPath];
+    [mark moveToPoint:CGPointMake(c.x - 6, c.y + 0.75)];
+    [mark addLineToPoint:CGPointMake(c.x - 2.75, c.y + 3.75)];
+    [mark addLineToPoint:CGPointMake(c.x + 5, c.y - 3.75)];
+    mark.lineWidth = 1.4;
+    // галочка того же цвета, что и фон строки
+    [UIColor.secondarySystemGroupedBackgroundColor setStroke];
+    [mark stroke];
+}
+@end
+
+static void OWStyleOption(DBSDeviceAppearanceOptionView *view) {
+    if ([view respondsToSelector:@selector(_timeLabel)]) {
+        UILabel *time = [view _timeLabel];
+        UIFont *font = [UIFont systemFontOfSize:13];
+        if (![time.font isEqual:font]) time.font = font;
+        time.transform = CGAffineTransformMakeTranslation(0, 3);
+    }
+    if (![view respondsToSelector:@selector(_checkmarkView)] || ![view respondsToSelector:@selector(appearanceOption)]) return;
+    UIView *original = [view _checkmarkView];
+    if (!original) return;
+    [original.superview layoutIfNeeded];
+    if (original.bounds.size.width <= 0) return;
+    OW13Check *check = objc_getAssociatedObject(view, &kOWCheckKey);
+    if (!check) {
+        check = [OW13Check new];
+        check.opaque = NO;
+        check.backgroundColor = UIColor.clearColor;
+        check.userInteractionEnabled = NO;
+        objc_setAssociatedObject(view, &kOWCheckKey, check, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (check.superview != view) [view addSubview:check];
+    original.alpha = 0;
+    CGRect box = [original convertRect:original.bounds toView:view];
+    check.frame = CGRectMake(CGRectGetMidX(box) - 12, CGRectGetMidY(box) - 12, 24, 24);
+    check.on = view.traitCollection.userInterfaceStyle == (view.appearanceOption == 1 ? 2 : 1);
+    [check setNeedsDisplay];
+}
+
 %group OWDisplay
 
 %hook DBSDeviceAppearanceOptionView
 - (void)layoutSubviews {
     %orig;
     OWDressOptions(self);
+    OWStyleOption(self);
 }
 - (void)_updateViewForCurrentInterfaceStyle:(long long)style {
     %orig;
     OWDressOptions(self);
+    OWStyleOption(self);
 }
 %end
 
