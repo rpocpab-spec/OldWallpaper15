@@ -24,6 +24,8 @@
 @end
 @interface NCNotificationListCell : UIView
 @end
+@interface SBLockScreenManager : NSObject
+@end
 @interface PLPlatterActionButton : UIControl
 - (UILabel *)titleLabel;
 @end
@@ -230,8 +232,8 @@ static void OWDress(NCNotificationShortLookView *look) {
     if (card.superview != look) [look addSubview:card];
     card.frame = look.bounds;
     // родные фон и содержимое прячем, жесты и нажатия остаются системными
-    look.backgroundMaterialView.alpha = 0;
-    look.notificationContentView.alpha = 0;
+    ((UIView *)OWGet(look, @"backgroundMaterialView")).alpha = 0;
+    ((UIView *)OWGet(look, @"notificationContentView")).alpha = 0;
     if (look.subviews.lastObject != card) [look bringSubviewToFront:card];
     [card refresh];
 }
@@ -334,10 +336,15 @@ static void OWDress(NCNotificationShortLookView *look) {
 // ---------- «No Older Notifications» только в шторке уведомлений ----------
 static NSHashTable *sHints;
 
+// Менеджер блокировки запоминаем при создании. Спрашивать +sharedInstance нельзя:
+// подсказка появляется, пока он ещё создаётся, и повторный вызов роняет SpringBoard.
+static __weak id sLockManager;
+
 static BOOL OWUILocked(void) {
-    id manager = OWGet(NSClassFromString(@"SBLockScreenManager"), @"sharedInstance");
+    id manager = sLockManager;
     SEL selector = NSSelectorFromString(@"isUILocked");
-    if (![manager respondsToSelector:selector]) return NO;
+    // менеджера ещё нет только при запуске, телефон в это время заблокирован
+    if (![manager respondsToSelector:selector]) return YES;
     IMP imp = [manager methodForSelector:selector];
     return ((BOOL (*)(id, SEL))imp)(manager, selector);
 }
@@ -353,6 +360,14 @@ static void OWHints(void) {
 }
 
 %group OWHintGroup
+
+%hook SBLockScreenManager
+- (id)init {
+    id manager = %orig;
+    sLockManager = manager;
+    return manager;
+}
+%end
 
 %hook NCNotificationListSectionRevealHintView
 - (void)layoutSubviews { %orig; OWHint(self); }
