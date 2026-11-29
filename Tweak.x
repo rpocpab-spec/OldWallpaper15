@@ -293,6 +293,7 @@ static UIColor *OWAccent(UIImage *image) {
 @property (nonatomic, strong) OWMovieView *movie;
 @property (nonatomic, strong) UIView *stage;          // слой с картинкой: на нём перспектива
 @property (nonatomic, assign) BOOL perspective;
+@property (nonatomic, assign) NSInteger location;     // 0: новые обои, 1 или 2: просмотр установленных
 @property (nonatomic, strong) NSArray<UIButton *> *modes;
 @property (nonatomic, strong) UIColor *modeColor;
 @end
@@ -331,7 +332,9 @@ static UIColor *OWAccent(UIImage *image) {
         [self.view addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(play:)]];
     }
 
-    [self.view addSubview:OWOverlay(YES, UIScreen.mainScreen.bounds.size)];
+    CGSize full = UIScreen.mainScreen.bounds.size;
+    [self.view addSubview:OWOverlay(self.location != 2, full)];
+    if (self.location == 2) [self.view addSubview:OWStatusOverlay(full, YES)];
 
     UIVisualEffectView *bar = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialLight]];
     bar.translatesAutoresizingMaskIntoConstraints = NO;
@@ -364,6 +367,7 @@ static UIColor *OWAccent(UIImage *image) {
 
     // Still / Perspective есть только у неподвижных обоев
     if (!self.bokeh && !self.videoPath) [self addModesAbove:bar];
+    if (self.perspective) OWSetPerspective(self.stage, YES);
 }
 
 // Переключатель в стиле iOS 12–13: белая рамка, выбранная половина залита белым
@@ -931,6 +935,8 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
         v.clipsToBounds = YES;
         v.backgroundColor = UIColor.systemGray3Color;
         v.userInteractionEnabled = YES;
+        v.tag = loc;
+        [v addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(openCurrent:)]];
         // Служебное меню спрятано под долгим нажатием, чтобы экран выглядел как оригинал
         [v addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(tools:)]];
         if (OWDarkNow() && [NSFileManager.defaultManager fileExistsAtPath:[kSharedDir stringByAppendingPathComponent:@"Dim"]]) {
@@ -943,6 +949,28 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
         [c.contentView addSubview:v];
     }
     return c;
+}
+
+// Нажатие на миниатюру: предпросмотр установленных обоев этого экрана
+- (void)openCurrent:(UITapGestureRecognizer *)tap {
+    if (self.presentedViewController) return;
+    NSInteger loc = tap.view.tag;
+    UIImage *image = [UIImage imageWithContentsOfFile:OWPreviewPath(loc)];
+    if (!image) {
+        [self.navigationController pushViewController:[OWChooserController new] animated:YES];
+        return;
+    }
+    NSString *base = [kSharedDir stringByAppendingPathComponent:loc == 1 ? @"Lock" : @"Home"];
+    OWPreviewController *p = [OWPreviewController new];
+    p.location = loc;
+    p.image = image;
+    p.darkImage = [UIImage imageWithContentsOfFile:[base stringByAppendingString:@"Dark.jpg"]];
+    p.bokeh = [NSDictionary dictionaryWithContentsOfFile:[base stringByAppendingPathExtension:@"bokeh"]];
+    p.videoPath = [NSString stringWithContentsOfFile:[base stringByAppendingPathExtension:@"live"]
+                                            encoding:NSUTF8StringEncoding error:nil];
+    p.perspective = [NSFileManager.defaultManager fileExistsAtPath:[base stringByAppendingPathExtension:@"perspective"]];
+    p.modalPresentationStyle = UIModalPresentationFullScreen;
+    [self presentViewController:p animated:YES completion:nil];
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {
