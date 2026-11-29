@@ -273,13 +273,8 @@ UIView *OWStatusOverlay(CGSize size, BOOL home) {
     CGSize screen = page.bounds.size;
     OWSymbol(page, @"cellularbars", CGRectMake(6, 3, 18, 14));
     OWSymbol(page, @"wifi", CGRectMake(29, 3, 18, 14));
-    UIDevice *device = UIDevice.currentDevice;
-    device.batteryMonitoringEnabled = YES;
-    float level = device.batteryLevel;
-    BOOL charging = device.batteryState == UIDeviceBatteryStateCharging || device.batteryState == UIDeviceBatteryStateFull;
-    NSString *battery = charging ? @"battery.100.bolt" : (level < 0 || level > 0.85 ? @"battery.100" :
-        (level > 0.6 ? @"battery.75" : (level > 0.35 ? @"battery.50" : @"battery.25")));
-    OWSymbol(page, battery, CGRectMake(screen.width - 34, 3, 28, 14));
+    // в миниатюре батарея всегда полная
+    OWSymbol(page, @"battery.100", CGRectMake(screen.width - 34, 3, 28, 14));
     if (home) {
         NSDateFormatter *f = [NSDateFormatter new];
         f.timeStyle = NSDateFormatterShortStyle;
