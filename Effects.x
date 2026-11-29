@@ -96,14 +96,14 @@ static void OWLoop(CALayer *layer, CAKeyframeAnimation *a, NSString *key, CFTime
 void OWSetPerspective(UIView *view, BOOL on) {
     for (UIMotionEffect *effect in [view.motionEffects copy]) [view removeMotionEffect:effect];
     if (NSProcessInfo.processInfo.lowPowerModeEnabled) on = NO;
-    view.transform = on ? CGAffineTransformMakeScale(1.12, 1.12) : CGAffineTransformIdentity;
+    view.transform = on ? CGAffineTransformMakeScale(1.05, 1.05) : CGAffineTransformIdentity;
     if (!on) return;
     NSMutableArray *effects = [NSMutableArray array];
     for (NSInteger axis = 0; axis < 2; axis++) {
         UIInterpolatingMotionEffect *m = [[UIInterpolatingMotionEffect alloc] initWithKeyPath:axis ? @"center.y" : @"center.x"
             type:axis ? UIInterpolatingMotionEffectTypeTiltAlongVerticalAxis : UIInterpolatingMotionEffectTypeTiltAlongHorizontalAxis];
-        m.minimumRelativeValue = @(-18);
-        m.maximumRelativeValue = @(18);
+        m.minimumRelativeValue = @(-9);
+        m.maximumRelativeValue = @(9);
         [effects addObject:m];
     }
     UIMotionEffectGroup *group = [UIMotionEffectGroup new];
@@ -154,7 +154,9 @@ void OWSetPerspective(UIView *view, BOOL on) {
     [[self.subviews copy] makeObjectsPerformSelector:@selector(removeFromSuperview)];
 
     CAGradientLayer *back = (CAGradientLayer *)self.layer;
-    back.colors = @[(id)OWUIColor(_spec[@"top"], 1).CGColor, (id)OWUIColor(_spec[@"bottom"], 1).CGColor];
+    back.colors = @[(id)OWUIColor(_spec[@"top"], 1).CGColor, (id)OWUIColor(_spec[@"top"], 1).CGColor,
+                    (id)OWUIColor(_spec[@"bottom"], 1).CGColor];
+    back.locations = @[@0, @0.3, @1];
 
     BOOL dark = [_spec[@"dark"] boolValue];
     NSArray *colors = _spec[@"colors"];
@@ -164,10 +166,15 @@ void OWSetPerspective(UIView *view, BOOL on) {
     CFTimeInterval born = CACurrentMediaTime();
     for (NSArray *c in colors) seed = (seed ^ (uint32_t)([c.firstObject doubleValue] * 997)) * 16777619u;
 
-    // три слоя глубины: чем ближе пузырь, тем сильнее он смещается при наклоне телефона
+    // Пузыри держатся группами, как на iOS 12–13
+    CGPoint groups[5];
+    for (NSInteger g = 0; g < 5; g++)
+        groups[g] = CGPointMake(OWRandom(&seed, 0.1, 0.95) * size.width, (g + OWRandom(&seed, 0.1, 0.9)) / 5 * size.height);
+
+    // три слоя глубины: мелкие, средние и крупные; чем ближе, тем сильнее смещение при наклоне
     for (NSInteger depth = 0; depth < 3; depth++) {
         UIView *plane = [[UIView alloc] initWithFrame:self.bounds];
-        CGFloat shift = 8 + depth * 11;
+        CGFloat shift = 6 + depth * 7;
         NSMutableArray *effects = [NSMutableArray array];
         for (NSInteger axis = 0; axis < 2; axis++) {
             UIInterpolatingMotionEffect *m = [[UIInterpolatingMotionEffect alloc] initWithKeyPath:axis ? @"center.y" : @"center.x"
@@ -181,21 +188,24 @@ void OWSetPerspective(UIView *view, BOOL on) {
         if (!still) [plane addMotionEffect:group];
         [self addSubview:plane];
 
-        NSInteger number = depth == 0 ? 16 : (depth == 1 ? 11 : 6);
+        NSInteger number = depth == 0 ? 10 : (depth == 1 ? 13 : 3);
         for (NSInteger i = 0; i < number; i++) {
-            CGFloat d = size.width * (depth == 0 ? OWRandom(&seed, 0.03, 0.10)
-                : (depth == 1 ? OWRandom(&seed, 0.11, 0.22) : OWRandom(&seed, 0.24, 0.44)));
+            CGFloat d = size.width * (depth == 0 ? OWRandom(&seed, 0.06, 0.13)
+                : (depth == 1 ? OWRandom(&seed, 0.17, 0.28) : OWRandom(&seed, 0.38, 0.52)));
             NSArray *color = colors[(NSUInteger)OWRandom(&seed, 0, colors.count - 0.001)];
-            CGFloat alpha = dark ? OWRandom(&seed, 0.3, 0.85) : OWRandom(&seed, 0.22, 0.55);
-            CGPoint start = CGPointMake(OWRandom(&seed, 0, size.width), OWRandom(&seed, 0, size.height));
+            CGFloat alpha = dark ? OWRandom(&seed, 0.35, 0.85) : OWRandom(&seed, 0.28, 0.55);
+            CGPoint home = groups[(i + depth * 2) % 5];
+            CGFloat spread = size.width * 0.24;
+            CGPoint start = CGPointMake(home.x + OWRandom(&seed, -spread, spread), home.y + OWRandom(&seed, -spread, spread));
+            if (depth == 2) start = CGPointMake(i % 2 ? size.width * 0.96 : size.width * 0.04, OWRandom(&seed, 0.05, 0.95) * size.height);
 
             CAGradientLayer *dot = [CAGradientLayer layer];
             dot.type = kCAGradientLayerRadial;
             dot.startPoint = CGPointMake(0.5, 0.5);
             dot.endPoint = CGPointMake(1, 1);
-            dot.colors = @[(id)OWUIColor(color, alpha).CGColor, (id)OWUIColor(color, alpha * 0.92).CGColor,
+            dot.colors = @[(id)OWUIColor(color, alpha).CGColor, (id)OWUIColor(color, alpha * 0.94).CGColor,
                            (id)OWUIColor(color, 0).CGColor];
-            dot.locations = @[@0, @(depth == 0 ? 0.7 : 0.9), @1];
+            dot.locations = @[@0, @(depth == 0 ? 0.62 : (depth == 1 ? 0.88 : 0.95)), @1];
             dot.bounds = CGRectMake(0, 0, d, d);
             dot.position = start;
             CALayer *holder = [CALayer layer];
@@ -203,20 +213,22 @@ void OWSetPerspective(UIView *view, BOOL on) {
             [holder addSublayer:dot];
             [plane.layer addSublayer:holder];
 
-            NSMutableArray *path = [NSMutableArray arrayWithObject:[NSValue valueWithCGPoint:start]];
-            CGFloat reach = size.width * 0.35;
-            for (NSInteger step = 0; step < 3; step++) {
-                CGPoint next = CGPointMake(start.x + OWRandom(&seed, -reach, reach), start.y + OWRandom(&seed, -reach, reach));
-                [path addObject:[NSValue valueWithCGPoint:next]];
+            // Медленное кружение около своего места: несколько точек в секунду
+            CGFloat reach = size.width * (depth == 0 ? 0.06 : (depth == 1 ? 0.04 : 0.03));
+            CGFloat turn = OWRandom(&seed, 0, 2 * M_PI), way = OWRandom(&seed, 0, 1) > 0.5 ? 1 : -1;
+            NSMutableArray *path = [NSMutableArray array];
+            for (NSInteger step = 0; step <= 4; step++) {
+                CGFloat angle = turn + way * (step % 4) * M_PI_2;
+                CGFloat r = reach * (step % 2 ? 0.7 : 1);
+                [path addObject:[NSValue valueWithCGPoint:CGPointMake(start.x + r * cos(angle), start.y + r * sin(angle))]];
             }
-            [path addObject:path.firstObject];
-            CFTimeInterval moveTime = OWRandom(&seed, 18, 32) + depth * 5;
-            CFTimeInterval fadeTime = OWRandom(&seed, 6, 14), growTime = OWRandom(&seed, 9, 18);
-            CFTimeInterval phase = OWRandom(&seed, 0, 30);
+            CFTimeInterval moveTime = OWRandom(&seed, 12, 22);
+            CFTimeInterval lifeTime = OWRandom(&seed, 18, 34), growTime = OWRandom(&seed, 9, 17);
+            CFTimeInterval phase = OWRandom(&seed, 0, 60);
             CFTimeInterval delay = OWRandom(&seed, 0.5, 2.8);
             if (still) continue;
-            // Плавное появление, как на iOS 12–13: пузыри проступают по очереди
-            if (self.window) {
+            // Плавное появление при открытии: пузыри проступают по очереди
+            if (self.window && !self.settled) {
                 CABasicAnimation *appear = [CABasicAnimation animationWithKeyPath:@"opacity"];
                 appear.fromValue = @0;
                 appear.toValue = @1;
@@ -229,13 +241,15 @@ void OWSetPerspective(UIView *view, BOOL on) {
             CAKeyframeAnimation *move = [CAKeyframeAnimation animationWithKeyPath:@"position"];
             move.values = path;
             move.calculationMode = kCAAnimationCubicPaced;
-            OWLoop(dot, move, @"move", moveTime, phase);
-            CAKeyframeAnimation *fade = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
-            fade.values = @[@1, @0.3, @1];
-            OWLoop(dot, fade, @"fade", fadeTime, phase);
+            OWLoop(dot, move, @"move", moveTime, fmod(phase, moveTime));
+            // пузырь долго горит, гаснет и снова проступает
+            CAKeyframeAnimation *life = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
+            life.values = @[@0, @1, @1, @0, @0];
+            life.keyTimes = @[@0, @0.12, @0.82, @0.94, @1];
+            OWLoop(dot, life, @"life", lifeTime, fmod(phase, lifeTime));
             CAKeyframeAnimation *grow = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
-            grow.values = @[@1, @1.18, @0.88, @1];
-            OWLoop(dot, grow, @"grow", growTime, phase);
+            grow.values = @[@1, @1.07, @0.95, @1];
+            OWLoop(dot, grow, @"grow", growTime, fmod(phase, growTime));
         }
     }
 }
