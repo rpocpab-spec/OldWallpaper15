@@ -26,21 +26,30 @@ jobs:
           for f in CoverSheet SpringBoard UserNotificationsUIKit UserNotificationsKit; do dump $f; done
           cat CoverSheet.h SpringBoard.h UserNotificationsUIKit.h UserNotificationsKit.h > nc.h
           strip17() { grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -E '^bl|^b |OBJC|objc_msgSend|; |fmov' | grep -Ev 'objc_(retain|release|storeStrong|autorelease|unsafeClaim)|stack_chk'; }
+          full() { grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev '^(stp|ldp|pacibsp|retab|autibsp|nop)|objc_(retain|release|autorelease|unsafeClaim)|stack_chk' | cut -c1-170; }
+          cls() { awk -v k="$1" '$1=="@interface" && $2==k {p=1} p {print} p && /^@end/ {exit}' nc.h | grep -E '^@interface|^@property|^[-+]' | grep -vE 'cxx_|description|hash|superclass|debugDescription' | grep -Ei "${2:-.}" | cut -c1-170 | head -120; }
           {
-            echo "### disassembly camera"
+            echo "### classes"
             echo '~~~'
-            for s in '-[CSCoverSheetViewController _updateWallpaperEffectView]' '-[CSCoverSheetViewController _updateWallpaper]' '-[CSCoverSheetViewController _updateWallpaperFloatingLayerContainerView]' '-[CSCoverSheetViewController updateFloatingLayerOrdering]' '-[CSCoverSheetView _layoutWallpaperEffectView]' '-[CSCoverSheetView setWallpaperEffectView:]' '-[CSCoverSheetView _layoutWallpaperFloatingLayerContainerView]' '-[SBCoverSheetPrimarySlidingViewController _createPanelWallpaperEffectViewIfNeeded]' '-[SBCoverSheetPrimarySlidingViewController _updatePanelWallpaperEffectView]' '-[SBDashBoardWallpaperProvider createCoverSheetWallpaperViewWithTransformOptions:]' '-[SBDashBoardWallpaperProvider createWallpaperFloatingViewForReason:ignoreReplica:]' '-[SBDashBoardWallpaperProvider setWallpaperFloatingLayerContainerView:forReason:withAnimationFactory:]' '-[SBDashBoardCameraPageViewController viewWillAppear:]' '-[CSCameraViewController viewWillAppear:]' '-[CSCameraViewController viewDidLoad]'; do
+            cls NCNotificationListSectionRevealHintView
+            cls NCNotificationShortLookView 'backgroundMaterial|ContentView|@interface'
+            for k in NCNotificationStructuredSectionList NCNotificationRootList NCNotificationMasterList NCNotificationStructuredListViewController CSCombinedListViewController NCNotificationListView SBLockScreenManager SBCoverSheetPresentationManager; do
+              echo "=== $k"; cls $k 'reveal|hint|histor|older|isUILocked|isLockScreen|isPresented|isVisible|notificationCenter|@interface'
+            done
+            echo '~~~'
+            echo "### disassembly notifications"
+            echo '~~~'
+            {
+              printf '%s\n' '-[NCNotificationShortLookView isNotificationContentViewHidden]' '-[NCNotificationShortLookView setNotificationContentViewHidden:]' '-[NCNotificationShortLookView layoutSubviews]' '-[NCNotificationShortLookView _layoutNotificationContentView]' '-[NCNotificationShortLookView sizeThatFitsContentWithSize:]' '-[SBLockScreenManager isUILocked]'
+              grep -E '^[-+]\[NCNotificationListSectionRevealHintView ' nc.h
+              grep -E '^[-+]\[(NCNotificationStructuredSectionList|NCNotificationRootList|NCNotificationMasterList|NCNotificationStructuredListViewController|CSCombinedListViewController|NCNotificationListView) ' nc.h | grep -E 'RevealHint|revealHint|orceRevealed|evealPercentage|HistoryReveal|historyReveal|headerViewForNotificationList|HintView'
+            } | sed 's/;$//' | awk '!seen[$0]++' > syms.txt
+            cat syms.txt
+            while IFS= read -r s; do
               echo "=== $s"
-              ipsw dyld disass "$D" --symbol "$s" 2>/dev/null | strip17 | cut -c1-190 | head -90
-            done
+              ipsw dyld disass "$D" --symbol "$s" 2>/dev/null | full | head -110
+            done < syms.txt | head -c 500000
             echo '~~~'
-            cls() { awk -v k="$1" '$1=="@interface" && $2==k {p=1} p {print} p && /^@end/ {exit}' nc.h | grep -E '^@interface|^@property|^[-+]' | grep -vE 'cxx_|description|hash|superclass|debugDescription' | grep -Ei "${2:-.}" | cut -c1-160 | head -70; }
-            for k in CSBackgroundContentViewController CSBackgroundContentView CSCameraViewController SBDashBoardWallpaperProvider NCNotificationContent NCNotificationRequest; do
-              echo "### $k"; echo '~~~'; cls $k; echo '~~~'
-            done
-            for k in CSCombinedListViewController NCNotificationStructuredListViewController NCNotificationRootList NCNotificationStructuredSectionList NCNotificationGroupList; do
-              echo "### $k"; echo '~~~'; cls $k 'inset|date|offset|minimum|bottom|top|reveal|histor|coalesc|header'; echo '~~~'
-            done
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: iOS 13 layout
