@@ -318,11 +318,13 @@ static void OWDumpView(UIView *view, NSInteger depth, NSMutableString *out) {
     for (UIView *sub in view.subviews) OWDumpView(sub, depth + 1, out);
 }
 
+NSString *OWNotificationsReport(void);
+
 static void OWWriteReport(void) {
     sOWReady = YES;
     OWCopyIcons(YES);
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"OW15 1.5.1 SB, iOS %@\n", UIDevice.currentDevice.systemVersion];
+    [out appendFormat:@"OW15 1.5.2 SB, iOS %@\n", UIDevice.currentDevice.systemVersion];
     [out appendFormat:@"lockImg=%d homeImg=%d lockShown=%d\n", sOWLock != nil, sOWHome != nil, sOWLockShown];
     [out appendFormat:@"dim=%d night=%d bubblesLock=%d bubblesHome=%d\n", sOWDim, OWSystemDark(), sOWLockBokeh != nil, sOWHomeBokeh != nil];
     [out appendFormat:@"tiltLock=%d tiltHome=%d icons=%ld\n", sOWLockTilt, sOWHomeTilt, (long)sOWIcons];
@@ -344,6 +346,7 @@ static void OWWriteReport(void) {
             if ([c containsString:@"Wallpaper"] || [c containsString:@"CoverSheet"]) OWDumpView(w, 0, out);
         }
     }
+    [out appendString:OWNotificationsReport()];
     [out writeToFile:[kOWDir stringByAppendingPathComponent:@"status.txt"] atomically:YES
             encoding:NSUTF8StringEncoding error:nil];
 }
