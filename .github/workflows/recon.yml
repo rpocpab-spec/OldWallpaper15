@@ -37,26 +37,38 @@ jobs:
                       d = f.read(16)
                       print(a, 'doubles', struct.unpack('<dd', d), d.hex())
           PY
-          ipsw class-dump "$D" /System/Library/PrivateFrameworks/SpringBoardFoundation.framework/SpringBoardFoundation > sbf.h 2>sbf.err || true
-          strip13() { grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//'; }
           {
-            echo "### constants"
+            echo "### disassembly 3"
             echo '~~~'
-            python3 rd.py "$D" 0x193d087d8 0x193d08050 0x193d08138 0x193d08428 0x193d08430 0x193d08068
-            echo '~~~'
-            echo "### methods"
-            echo '~~~'
-            wc -l sbf.h; tail -c 200 sbf.err
-            awk '/^@interface/{c=$0} /^[-+].*([Pp]arallax|[Oo]verhang|ScaleFactor|[Zz]oomScale|[Pp]erspective)/{ if (c!=p) {print c; p=c} print }' sbf.h | cut -c1-200 | grep -v 'SBFParallaxSettings set' | head -90
-            echo '~~~'
-            echo "### disassembly 2"
-            echo '~~~'
-            for s in '+[SBFWallpaperParallaxSettings _requiredOverhangSizeForCurrentDevice]' '___32-[SBFWallpaperView _addParallax]_block_invoke' '-[SBFWallpaperView _updateScaleFactor]' '-[SBFWallpaperView setParallaxFactor:]' '+[SBFWallpaperParallaxSettings minimumWallpaperSizeForCurrentDevice]' '+[SBFWallpaperParallaxSettings minimumZoomScaleForWallpaperSize:parallaxFactor:deviceType:]' '+[SBFWallpaperParallaxSettings minimumZoomScaleForWallpaperSize:parallaxFactor:]' '-[SBFWallpaperView _updateParallaxSettings]' '-[SBFWallpaperView _scaledSizeForContentView]' '-[SBFWallpaperView _setUpContentViewFrame]' '-[SBFWallpaperView _scaleFactor]' '-[SBFStaticWallpaperView _newImageViewForImage:]' '-[SBFWallpaperView initWithFrame:variant:cacheGroup:delegate:options:]'; do
+            for s in '_SBFApplyParallaxSettingsToViewWithFactor' '-[SBFWallpaperSettings setDefaultValues]' '-[SBFWallpaperSettings parallaxSettingsForVariant:]' '-[SBFWallpaperView _updateContentViewScale]' '+[SBFStaticWallpaperView _allowsParallax]' '+[SBFWallpaperView _shouldScaleForParallax]' '-[SBFWallpaperConfigurationManager wallpaperSizeIncludingParallaxOverhang]'; do
               echo "=== $s"
-              ipsw dyld disass "$D" --symbol "$s" 2>/dev/null | strip13 | head -200
+              ipsw dyld disass "$D" --symbol "$s" 2>/dev/null | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | head -260
             done | head -c 80000
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
           cd .. && hdiutil detach w13/mnt || true
           rm -rf w13
 
+      - name: iOS 17.4.1 idle timer
+        run: |
+          set -u
+          mkdir -p w17 && cd w17
+          URL=$(ipsw download ipsw --device iPhone12,8 --version 17.4.1 --urls | grep -Eo 'https://[^ "]+\.ipsw' | head -1)
+          case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*) ;; *) echo "not an Apple URL"; exit 1;; esac
+          ipsw extract --dyld --dyld-arch arm64e --remote "$URL" -o out
+          D=$(find out -name dyld_shared_cache_arm64e | head -1)
+          P=/System/Library/PrivateFrameworks
+          {
+            echo "### 17.4.1 idle timer"
+            echo '~~~'
+            for lib in SpringBoard CoverSheet; do
+              ipsw class-dump "$D" "$P/$lib.framework/$lib" > "$lib.h" 2>/dev/null || true
+              echo "== $lib $(wc -l < $lib.h)"
+              awk '/^@interface/{c=$0} /^[-+].*([Rr]esetIdle|[Ii]dleTimerDisabled|[Dd]isableIdleTimer|idleTimerBehavior|IdleTimerAssertion|disableIdleTimer|resetIdleTimer)/{ if (c!=p) {print c; p=c} print }' "$lib.h" | cut -c1-200 | head -110
+            done
+            for k in SBIdleTimerGlobalCoordinator SBBacklightController SBIdleTimerGlobalStateMonitor; do
+              echo "== class $k"
+              awk -v k="$k" '$1=="@interface"{on=($2==k)} on && /^[-+@]/' SpringBoard.h | cut -c1-200 | grep -iE '@interface|idle|undim' | head -40
+            done
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
