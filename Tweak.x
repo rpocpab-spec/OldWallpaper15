@@ -293,6 +293,7 @@ static UIColor *OWAccent(UIImage *image) {
 @property (nonatomic, strong) OWMovieView *movie;
 @property (nonatomic, strong) UIView *stage;          // слой с картинкой: на нём перспектива
 @property (nonatomic, assign) BOOL perspective;
+@property (nonatomic, assign) BOOL fixed;             // обои из прошивки: сдвигать и увеличивать нельзя
 @property (nonatomic, assign) NSInteger location;     // 0: новые обои, 1 или 2: просмотр установленных
 @property (nonatomic, strong) NSArray<UIButton *> *modes;
 @property (nonatomic, strong) UIColor *modeColor;
@@ -310,6 +311,7 @@ static UIColor *OWAccent(UIImage *image) {
     self.scroll.showsVerticalScrollIndicator = NO;
     self.scroll.showsHorizontalScrollIndicator = NO;
     self.scroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    self.scroll.userInteractionEnabled = !self.fixed;
     self.stage = [[UIView alloc] initWithFrame:self.view.bounds];
     [self.view addSubview:self.stage];
     [self.stage addSubview:self.scroll];
@@ -372,7 +374,7 @@ static UIColor *OWAccent(UIImage *image) {
 
     // Still / Perspective есть только у неподвижных обоев
     if (!self.bokeh && !self.videoPath) [self addModesAbove:bar];
-    if (self.perspective) OWSetPerspective(self.stage, YES);
+    if (self.perspective) OWSetPerspective(self.stage, YES, self.location == 2);
 }
 
 // Переключатель в стиле iOS 12–13: белая рамка, выбранная половина залита белым
@@ -418,7 +420,7 @@ static UIColor *OWAccent(UIImage *image) {
 - (void)chooseMode:(UIButton *)sender {
     self.perspective = sender.tag == 1;
     [self updateModes];
-    [UIView animateWithDuration:0.35 animations:^{ OWSetPerspective(self.stage, self.perspective); }];
+    [UIView animateWithDuration:0.35 animations:^{ OWSetPerspective(self.stage, self.perspective, self.location == 2); }];
 }
 
 - (UIButton *)buttonWithTitle:(NSString *)title action:(SEL)action {
@@ -627,6 +629,7 @@ static void OWPresentPreview(UIViewController *host, UIImage *image) {
     id item = self.items[ip.item];
     if ([item isKindOfClass:NSDictionary.class]) p.bokeh = OWBubbleSpec(image);
     if ([item isKindOfClass:NSString.class]) {
+        p.fixed = YES;
         NSString *dark = OWSibling(item, @"dark");
         if (dark) p.darkImage = [UIImage imageWithContentsOfFile:dark];
         if (self.kind == 2) p.videoPath = [[(NSString *)item stringByDeletingPathExtension] stringByAppendingPathExtension:@"m4v"];
