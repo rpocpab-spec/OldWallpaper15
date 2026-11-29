@@ -5,6 +5,8 @@
 
 BOOL OWUILocked(void);
 NSString *OWShadeReport(void);
+BOOL OWIsQuiet(id request);
+extern NSString *const OWQuietText;
 
 @interface NCNotificationShortLookView : UIView
 - (NSString *)primaryText;
@@ -55,10 +57,14 @@ static id OWGet(id target, NSString *name) {
     return ((id (*)(id, SEL))imp)(target, selector);
 }
 
-static NSString *OWAppName(UIView *view) {
+static id OWRequest(UIView *view) {
     UIResponder *next = view.nextResponder;
     while (next && ![next respondsToSelector:NSSelectorFromString(@"notificationRequest")]) next = next.nextResponder;
-    id request = OWGet(next, @"notificationRequest");
+    return OWGet(next, @"notificationRequest");
+}
+
+static NSString *OWAppName(UIView *view) {
+    id request = OWRequest(view);
     id content = OWGet(request, @"content");
     NSString *name = OWGet(content, @"header");
     if (!name.length) name = OWGet(content, @"defaultHeader");
@@ -102,6 +108,8 @@ static NSHashTable *sCards;
     UIImageView *_icon, *_thumb;
     UILabel *_app, *_when, *_title, *_subtitle, *_body, *_footer;
     UIView *_shade, *_grabber;
+    UIImageView *_moon;
+    BOOL _dark;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -141,8 +149,18 @@ static NSHashTable *sCards;
         _grabber.layer.cornerRadius = 1.75;
         _grabber.hidden = YES;
         [_blur.contentView addSubview:_grabber];
+        _moon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"moon.fill"]];
+        _moon.contentMode = UIViewContentModeScaleAspectFit;
+        _moon.tintColor = UIColor.whiteColor;
+        _moon.hidden = YES;
+        [_blur.contentView addSubview:_moon];
     }
     return self;
+}
+
+// уведомление «Do Not Disturb» выглядит по-своему: тёмная карточка с луной
+- (BOOL)isQuiet {
+    return [self.look.secondaryText isEqualToString:OWQuietText] || OWIsQuiet(OWRequest(self.look));
 }
 
 - (NSString *)footerString {
@@ -166,6 +184,7 @@ static NSHashTable *sCards;
 }
 
 - (CGFloat)heightForWidth:(CGFloat)width {
+    if ([self isQuiet]) return 101;
     CGFloat text = 0;
     if (self.look.primaryText.length) text += kLine;
     if (self.look.primarySubtitleText.length) text += kLine;
@@ -200,6 +219,21 @@ static NSHashTable *sCards;
     _shade.hidden = !look.isHighlighted;
     // у карточек, лежащих под верхней в стопке, текста не видно
     _blur.contentView.alpha = look.isNotificationContentViewHidden ? 0 : 1;
+    BOOL quiet = [self isQuiet];
+    if (quiet != _dark) {
+        _dark = quiet;
+        _blur.effect = [UIBlurEffect effectWithStyle:
+            quiet ? UIBlurEffectStyleSystemThinMaterialDark : UIBlurEffectStyleSystemThinMaterial];
+    }
+    _moon.hidden = !quiet;
+    _icon.hidden = quiet;
+    _when.hidden = quiet;
+    if (quiet) {
+        _app.attributedText = [[NSAttributedString alloc] initWithString:@"DO NOT DISTURB" attributes:@{
+            NSFontAttributeName: [UIFont systemFontOfSize:13],
+            NSForegroundColorAttributeName: [UIColor colorWithWhite:1 alpha:0.5]}];
+        _body.attributedText = OWText(OWQuietText, [UIFont systemFontOfSize:15], UIColor.whiteColor);
+    }
     [self setNeedsLayout];
 }
 
@@ -232,6 +266,14 @@ static NSHashTable *sCards;
     _thumb.frame = CGRectMake(width - kInset - kThumb, kHeader, kThumb, kThumb);
     _footer.hidden = [self footerString].length == 0;
     _footer.frame = CGRectMake(kInset, self.bounds.size.height - kBottom - kLine + 2, width - 2 * kInset, kLine);
+    if ([self isQuiet]) {
+        CGFloat height = self.bounds.size.height;
+        _title.hidden = _subtitle.hidden = _thumb.hidden = _footer.hidden = YES;
+        _app.frame = CGRectMake(kInset, 11, width - 2 * kInset, 18);
+        CGSize fit = [_body sizeThatFits:CGSizeMake(width - 76, 3 * kLine)];
+        _body.frame = CGRectMake(kInset, 36, width - 76, MIN(3 * kLine, ceil(fit.height)));
+        _moon.frame = CGRectMake(width - 44, height / 2 - 9, 24, 24);
+    }
 }
 @end
 
