@@ -136,7 +136,9 @@ static void OWStyleOption(DBSDeviceAppearanceOptionView *view) {
         UILabel *time = [view _timeLabel];
         UIFont *font = [UIFont systemFontOfSize:13];
         if (![time.font isEqual:font]) time.font = font;
-        time.transform = CGAffineTransformMakeTranslation(0, 3);
+        // на iOS 13 время пишется с нулём впереди и стоит на этой высоте
+        if (![time.text isEqualToString:@"09:41"]) time.text = @"09:41";
+        time.transform = CGAffineTransformMakeTranslation(0, -0.5);
     }
     if (![view respondsToSelector:@selector(_checkmarkView)] || ![view respondsToSelector:@selector(appearanceOption)]) return;
     UIView *original = [view _checkmarkView];
