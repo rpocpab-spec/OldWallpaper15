@@ -4,11 +4,14 @@
 #import <Photos/Photos.h>
 #import <CoreText/CoreText.h>
 #import <dlfcn.h>
+#import <AVFoundation/AVFoundation.h>
 #import "OW.h"
 
 #define OWLog(fmt, ...) NSLog(@"[OldWallpaper15] " fmt, ##__VA_ARGS__)
 
 static NSString *const kStillsDir = @"/var/jb/Library/OldWallpaper15/Stills";
+
+static NSString *const kLiveDir = @"/var/jb/Library/OldWallpaper15/Live";
 
 // Картинки, которые читает SpringBoard
 static NSString *const kSharedDir = @"/var/mobile/Library/OldWallpaper15";
@@ -16,6 +19,64 @@ static NSString *const kSharedDir = @"/var/mobile/Library/OldWallpaper15";
 // ---------- Служебные функции ----------
 static NSString *OWPreviewPath(NSInteger location) {
     return [kSharedDir stringByAppendingPathComponent:location == 1 ? @"Lock.jpg" : @"Home.jpg"];
+}
+
+static BOOL OWDarkNow(void) { return UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark; }
+
+// Картинка для миниатюры с учётом оформления
+static UIImage *OWCurrent(NSInteger location) {
+    UIImage *image = nil;
+    if (OWDarkNow()) image = [UIImage imageWithContentsOfFile:[kSharedDir
+        stringByAppendingPathComponent:location == 1 ? @"LockDark.jpg" : @"HomeDark.jpg"]];
+    return image ?: [UIImage imageWithContentsOfFile:OWPreviewPath(location)];
+}
+
+// Обои из прошивки: главные файлы без «~» в имени
+static NSArray *OWFiles(NSString *dir) {
+    NSMutableArray *found = [NSMutableArray array];
+    NSArray *all = [NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:nil];
+    for (NSString *n in [all sortedArrayUsingSelector:@selector(localizedStandardCompare:)]) {
+        if (![n containsString:@"~"] && [@[@"jpg", @"jpeg", @"png", @"heic"] containsObject:n.pathExtension.lowercaseString])
+            [found addObject:[dir stringByAppendingPathComponent:n]];
+    }
+    return found;
+}
+
+// Соседний файл с припиской: 01.heic -> 01~dark.heic
+static NSString *OWSibling(NSString *path, NSString *suffix) {
+    NSString *dir = path.stringByDeletingLastPathComponent;
+    NSString *prefix = [path.lastPathComponent.stringByDeletingPathExtension stringByAppendingFormat:@"~%@.", suffix];
+    for (NSString *n in [NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:nil])
+        if ([n hasPrefix:prefix]) return [dir stringByAppendingPathComponent:n];
+    return nil;
+}
+
+static UIImageView *OWFill(NSString *path, CGRect frame) {
+    UIImageView *v = [[UIImageView alloc] initWithFrame:frame];
+    v.image = [UIImage imageWithContentsOfFile:path];
+    v.contentMode = UIViewContentModeScaleAspectFill;
+    v.clipsToBounds = YES;
+    return v;
+}
+
+// Плитка: у пары слева светлый вариант, справа тёмный, в углу значок
+static UIView *OWTile(NSString *path, CGRect frame) {
+    UIImageView *v = OWFill(OWSibling(path, @"thumb") ?: path, frame);
+    NSString *dark = OWSibling(path, @"darkthumb") ?: OWSibling(path, @"dark");
+    if (!dark) return v;
+    CGSize size = frame.size;
+    UIImageView *night = OWFill(dark, CGRectMake(0, 0, size.width, size.height));
+    CALayer *mask = [CALayer layer];
+    mask.backgroundColor = UIColor.blackColor.CGColor;
+    mask.frame = CGRectMake(size.width / 2, 0, size.width / 2, size.height);
+    night.layer.mask = mask;
+    [v addSubview:night];
+    UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightRegular];
+    UIImageView *badge = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"circle.lefthalf.filled" withConfiguration:config]];
+    badge.tintColor = UIColor.whiteColor;
+    badge.center = CGPointMake(size.width - 20, size.height - 19);
+    [v addSubview:badge];
+    return v;
 }
 
 static void OWNotify(CFStringRef name) {
@@ -251,6 +312,9 @@ static UIView *OWMakeBokeh(NSString *variant, CGRect frame) {
 @property (nonatomic, strong) UIButton *setButton;
 @property (nonatomic, copy) NSString *bokeh;          // имя варианта Dynamic
 @property (nonatomic, strong) UIView *liveView;       // анимированный вид Apple
+@property (nonatomic, strong) UIImage *darkImage;     // тёмный вариант пары
+@property (nonatomic, copy) NSString *videoPath;      // ролик Live-обоев
+@property (nonatomic, strong) AVPlayerLayer *movie;
 @end
 
 @implementation OWPreviewController
@@ -267,7 +331,7 @@ static UIView *OWMakeBokeh(NSString *variant, CGRect frame) {
     self.scroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     [self.view addSubview:self.scroll];
 
-    self.imageView = [[UIImageView alloc] initWithImage:self.image];
+    self.imageView = [[UIImageView alloc] initWithImage:(self.darkImage && OWDarkNow()) ? self.darkImage : self.image];
     [self.scroll addSubview:self.imageView];
 
     if (self.bokeh) {
@@ -276,6 +340,11 @@ static UIView *OWMakeBokeh(NSString *variant, CGRect frame) {
             self.scroll.hidden = YES;
             [self.view addSubview:self.liveView];
         }
+    }
+
+    if (self.videoPath) {
+        self.scroll.userInteractionEnabled = NO;
+        [self.view addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(play:)]];
     }
 
     [self.view addSubview:OWOverlay(YES, UIScreen.mainScreen.bounds.size)];
@@ -345,7 +414,22 @@ static UIView *OWMakeBokeh(NSString *variant, CGRect frame) {
 - (BOOL)prefersStatusBarHidden { return YES; }
 - (void)cancel { [self dismissViewControllerAnimated:YES completion:nil]; }
 
-- (UIImage *)croppedImage {
+// Live-обои оживают при удержании пальца
+- (void)play:(UILongPressGestureRecognizer *)press {
+    if (press.state == UIGestureRecognizerStateChanged) return;
+    [self.movie removeFromSuperlayer];
+    self.movie = nil;
+    if (press.state != UIGestureRecognizerStateBegan) return;
+    AVPlayer *player = [AVPlayer playerWithURL:[NSURL fileURLWithPath:self.videoPath]];
+    player.muted = YES;
+    self.movie = [AVPlayerLayer playerLayerWithPlayer:player];
+    self.movie.videoGravity = AVLayerVideoGravityResizeAspectFill;
+    self.movie.frame = self.view.bounds;
+    [self.view.layer insertSublayer:self.movie above:self.scroll.layer];
+    [player play];
+}
+
+- (UIImage *)croppedImage:(UIImage *)source {
     CGSize size = self.view.bounds.size;
     CGPoint off = self.scroll.contentOffset;
     CGSize shown = self.imageView.frame.size;
@@ -358,7 +442,7 @@ static UIView *OWMakeBokeh(NSString *variant, CGRect frame) {
             [self.liveView drawViewHierarchyInRect:self.liveView.bounds afterScreenUpdates:NO];
             return;
         }
-        [self.image drawInRect:CGRectMake(-off.x, -off.y, shown.width, shown.height)];
+        [source drawInRect:CGRectMake(-off.x, -off.y, shown.width, shown.height)];
     }];
 }
 
@@ -377,7 +461,8 @@ static UIView *OWMakeBokeh(NSString *variant, CGRect frame) {
 
 // 1 = блокировка, 2 = «Домой», 3 = оба. Картинку на экран выводит часть твика в SpringBoard.
 - (void)apply:(NSInteger)locations {
-    NSData *jpg = UIImageJPEGRepresentation([self croppedImage], 0.95);
+    NSData *jpg = UIImageJPEGRepresentation([self croppedImage:self.image], 0.95);
+    NSData *night = self.darkImage ? UIImageJPEGRepresentation([self croppedImage:self.darkImage], 0.95) : nil;
     NSError *error = nil;
     BOOL ok = jpg && [NSFileManager.defaultManager createDirectoryAtPath:kSharedDir withIntermediateDirectories:YES
                                                               attributes:nil error:&error];
@@ -389,6 +474,12 @@ static UIView *OWMakeBokeh(NSString *variant, CGRect frame) {
     }
     for (NSInteger loc = 1; loc <= 2; loc++) {
         if (!(locations & loc)) continue;
+        NSString *dark = [kSharedDir stringByAppendingPathComponent:loc == 1 ? @"LockDark.jpg" : @"HomeDark.jpg"];
+        if (night) [night writeToFile:dark atomically:YES];
+        else [NSFileManager.defaultManager removeItemAtPath:dark error:nil];
+        NSString *video = [kSharedDir stringByAppendingPathComponent:loc == 1 ? @"Lock.live" : @"Home.live"];
+        if (self.videoPath) [self.videoPath writeToFile:video atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        else [NSFileManager.defaultManager removeItemAtPath:video error:nil];
         NSString *mark = [kSharedDir stringByAppendingPathComponent:loc == 1 ? @"Lock.bokeh" : @"Home.bokeh"];
         if (self.bokeh) [self.bokeh writeToFile:mark atomically:YES encoding:NSUTF8StringEncoding error:nil];
         else [NSFileManager.defaultManager removeItemAtPath:mark error:nil];
@@ -439,7 +530,7 @@ static void OWPresentPreview(UIViewController *host, UIImage *image) {
     UICollectionViewFlowLayout *layout = [UICollectionViewFlowLayout new];
     layout.itemSize = OWCanonicalSize(UIScreen.mainScreen.bounds.size.width);
     layout.minimumInteritemSpacing = OWGap();
-    layout.minimumLineSpacing = OWGap();
+    layout.minimumLineSpacing = 9;
     layout.sectionInset = UIEdgeInsetsMake(15, 15, 15, 15);
     if ((self = [super initWithCollectionViewLayout:layout])) _kind = kind;
     return self;
@@ -453,15 +544,9 @@ static void OWPresentPreview(UIViewController *host, UIImage *image) {
     self.collectionView.alwaysBounceVertical = YES;
     [self.collectionView registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"ow"];
     NSMutableArray *found = [NSMutableArray array];
-    if (self.kind == 1) {
-        NSArray *all = [NSFileManager.defaultManager contentsOfDirectoryAtPath:kStillsDir error:nil];
-        for (NSString *n in [all sortedArrayUsingSelector:@selector(localizedStandardCompare:)]) {
-            if ([@[@"jpg", @"jpeg", @"png", @"heic"] containsObject:n.pathExtension.lowercaseString])
-                [found addObject:[kStillsDir stringByAppendingPathComponent:n]];
-        }
-    }
+    if (self.kind != 0) [found addObjectsFromArray:OWFiles(self.kind == 1 ? kStillsDir : kLiveDir)];
     if (self.kind == 0) [found addObjectsFromArray:OWBokehPresets()];
-    if (self.kind == 1 || (self.kind == 0 && !found.count))
+    if (self.kind != 2 && !found.count)
         for (NSInteger i = 0; i < 9; i++) [found addObject:@(i)];
     self.items = found;
     if (!found.count) {
@@ -490,9 +575,15 @@ static void OWPresentPreview(UIViewController *host, UIImage *image) {
 
 - (UICollectionViewCell *)collectionView:(UICollectionView *)c cellForItemAtIndexPath:(NSIndexPath *)ip {
     UICollectionViewCell *cell = [c dequeueReusableCellWithReuseIdentifier:@"ow" forIndexPath:ip];
-    UIImageView *v = [[UIImageView alloc] initWithImage:[self imageForItem:self.items[ip.item] size:cell.bounds.size]];
-    v.contentMode = UIViewContentModeScaleAspectFill;
-    v.clipsToBounds = YES;
+    id item = self.items[ip.item];
+    UIView *v;
+    if ([item isKindOfClass:NSString.class]) {
+        v = OWTile(item, cell.bounds);
+    } else {
+        v = [[UIImageView alloc] initWithImage:[self imageForItem:item size:cell.bounds.size]];
+        v.contentMode = UIViewContentModeScaleAspectFill;
+        v.clipsToBounds = YES;
+    }
     OWBorder(v);
     cell.backgroundView = v;
     return cell;
@@ -505,6 +596,11 @@ static void OWPresentPreview(UIViewController *host, UIImage *image) {
     p.image = image;
     id item = self.items[ip.item];
     if ([item isKindOfClass:NSDictionary.class]) p.bokeh = ((NSDictionary *)item)[@"bokehVariant"];
+    if ([item isKindOfClass:NSString.class]) {
+        NSString *dark = OWSibling(item, @"dark");
+        if (dark) p.darkImage = [UIImage imageWithContentsOfFile:dark];
+        if (self.kind == 2) p.videoPath = [[(NSString *)item stringByDeletingPathExtension] stringByAppendingPathExtension:@"m4v"];
+    }
     p.modalPresentationStyle = UIModalPresentationFullScreen;
     [self presentViewController:p animated:YES completion:nil];
 }
@@ -701,6 +797,8 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
         CGFloat x = 15 + i * (size.width + OWGap());
         UIImage *tile = i == 0 ? OWBokehThumb(OWBokehPresets().firstObject) : nil;
         UIImageView *v = [[UIImageView alloc] initWithFrame:CGRectMake(x, 15, size.width, size.height)];
+        NSString *first = i ? OWFiles(i == 1 ? kStillsDir : kLiveDir).firstObject : nil;
+        if (first) tile = [UIImage imageWithContentsOfFile:OWSibling(first, @"thumb") ?: first];
         v.image = tile ?: OWArt(i == 0 ? 2 : i * 3, i == 0, size);
         v.contentMode = UIViewContentModeScaleAspectFill;
         v.clipsToBounds = YES;
@@ -802,7 +900,7 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
     CGFloat x = floor((screen.width - size.width * 2 - 20) / 2);
     for (NSInteger loc = 1; loc <= 2; loc++) {
         UIImageView *v = [[UIImageView alloc] initWithFrame:CGRectMake(x + (loc - 1) * (size.width + 20), 16, size.width, size.height)];
-        v.image = [UIImage imageWithContentsOfFile:OWPreviewPath(loc)];
+        v.image = OWCurrent(loc);
         v.contentMode = UIViewContentModeScaleAspectFill;
         v.clipsToBounds = YES;
         v.backgroundColor = UIColor.systemGray3Color;
@@ -838,7 +936,7 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
 }
 
 - (void)reset {
-    for (NSString *name in @[@"Lock.jpg", @"Home.jpg", @"Lock.bokeh", @"Home.bokeh"])
+    for (NSString *name in @[@"Lock.jpg", @"Home.jpg", @"LockDark.jpg", @"HomeDark.jpg", @"Lock.bokeh", @"Home.bokeh", @"Lock.live", @"Home.live"])
         [NSFileManager.defaultManager removeItemAtPath:[kSharedDir stringByAppendingPathComponent:name] error:nil];
     OWNotify(CFSTR("com.local.oldwallpaper15/wallpaper"));
     [self.tableView reloadData];
