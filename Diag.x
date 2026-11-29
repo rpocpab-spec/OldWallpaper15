@@ -4,6 +4,18 @@
 
 static char kOWChildKey;
 
+void OWBarStyle(UIViewController *controller);
+
+// Полоса заголовка, как в настройках iOS 13: видна всегда и появляется вместе со страницей.
+// У главного списка с крупным заголовком в iOS 13 полосы не было, его не трогаем.
+static void OWBar(UIViewController *vc, UINavigationController *nav) {
+    if (!nav || [vc isKindOfClass:UINavigationController.class]) return;
+    UINavigationItemLargeTitleDisplayMode mode = vc.navigationItem.largeTitleDisplayMode;
+    BOOL large = nav.navigationBar.prefersLargeTitles && mode != UINavigationItemLargeTitleDisplayModeNever
+        && (mode == UINavigationItemLargeTitleDisplayModeAlways || nav.viewControllers.firstObject == vc);
+    if (!large) OWBarStyle(vc);
+}
+
 static BOOL OWIsPage(UIViewController *vc) {
     if ([vc isKindOfClass:UINavigationController.class]) return NO;
     if ([NSStringFromClass([vc class]) hasPrefix:@"OW"]) return NO;
@@ -38,11 +50,13 @@ static BOOL OWEmbed(UIViewController *vc) {
 
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
+    if (OWIsPage(self)) OWBar(self, self.navigationController);
     OWEmbed(self);
 }
 
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
+    if (OWIsPage(self)) OWBar(self, self.navigationController);
     if (OWEmbed(self)) return;
     __weak UIViewController *weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
@@ -50,6 +64,16 @@ static BOOL OWEmbed(UIViewController *vc) {
         if (!vc || !vc.view.window) return;
         OWEmbed(vc);
     });
+}
+
+%end
+
+%hook UINavigationController
+
+// ещё до начала анимации, чтобы полоса не появлялась с опозданием
+- (void)pushViewController:(UIViewController *)controller animated:(BOOL)animated {
+    if (self.viewControllers.count) OWBar(controller, self);
+    %orig;
 }
 
 %end
