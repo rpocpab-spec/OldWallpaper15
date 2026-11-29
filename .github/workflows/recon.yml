@@ -7,74 +7,25 @@ jobs:
     steps:
       - name: Install ipsw
         run: brew install blacktop/tap/ipsw && ipsw version
-      - name: Extract
+      - name: List iOS 13 wallpapers
         run: |
-          set -u
-          mkdir -p work && cd work
-          fetch() {
-            URL=$(ipsw download ipsw --device "$1" --version "$2" --urls | grep -Eo 'https://[^ "]+\.ipsw' | head -1)
-            mkdir -p "$3"
-            ipsw extract --dyld --dyld-arch arm64e --remote "$URL" --output "$3" 2>&1 | tail -3
-          }
-          fetch iPad11,1 16.6 ios16
-          fetch iPhone12,8 17.4.1 ios17
-      - name: Analyze
-        run: |
-          set -u
-          cd work
-          D16=$(find ios16 -name dyld_shared_cache_arm64e | head -1)
-          D17=$(find ios17 -name dyld_shared_cache_arm64e | head -1)
-          test -n "$D16" && test -n "$D17"
-          cat > pick.py <<'EOF'
-          import sys, re
-          t = open(sys.argv[1], errors='replace').read()
-          want = sys.argv[2].split(',')
-          for b in re.split(r'(?m)^(?=@interface )', t):
-              m = re.match(r'@interface (\S+)(.*)', b)
-              if m and m.group(1) in want and '(' not in m.group(2)[:3]:
-                  end = b.find('@end')
-                  body = b[:end + 4] if end >= 0 else b[:6000]
-                  print('\n'.join(l for l in body.split('\n') if not l.startswith('@property'))[:7000])
-          EOF
-          WANT=PUAlbumListViewController,PUPhotosAlbumViewController,PUAlbumListViewControllerSpec,PUAlbumListViewControllerPhoneSpec,PUAlbumListTableViewController
-          for tag in 17 16; do
-            eval DSC=\$D$tag
-            echo "### PhotosUI classes on iOS $tag" >> "$GITHUB_STEP_SUMMARY"
-            echo '~~~' >> "$GITHUB_STEP_SUMMARY"
-            ipsw dyld macho "$DSC" /System/Library/PrivateFrameworks/PhotosUIPrivate.framework/PhotosUIPrivate --objc --no-color > pui$tag.txt 2> pui$tag.err || true
-            python3 pick.py pui$tag.txt "$WANT" | head -c 22000 >> "$GITHUB_STEP_SUMMARY"
-            echo "dump bytes: $(wc -c < pui$tag.txt)" >> "$GITHUB_STEP_SUMMARY"
-            tail -3 pui$tag.err >> "$GITHUB_STEP_SUMMARY"
-            echo '~~~' >> "$GITHUB_STEP_SUMMARY"
-          done
-          : > dis.txt
-          dis() {
-            echo "=============== $1" >> dis.txt
-            ipsw dyld disass "$D16" --symbol "$1" --image WallpaperSettings --no-color > one.txt 2> one.err || true
-            if [ ! -s one.txt ]; then ipsw dyld disass "$D16" --symbol "$1" --no-color > one.txt 2> one.err || true; fi
-            if [ -s one.txt ]; then head -${2:-90} one.txt | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} +//' >> dis.txt; else tail -3 one.err >> dis.txt; fi
-          }
-          C=WallpaperAlbumListTableViewController
-          dis "-[$C initWithSpec:]" 70
-          dis "-[$C tableViewStyle]" 15
-          dis "-[$C filteringAssetTypes]" 15
-          dis "-[$C _updateLayout]" 120
-          dis "-[$C tableView:numberOfRowsInSection:]" 40
-          dis "-[$C tableView:titleForHeaderInSection:]" 50
-          dis "-[$C tableView:heightForRowAtIndexPath:]" 60
-          dis "-[$C tableView:cellForRowAtIndexPath:]" 200
-          dis "-[WallpaperAlbumListTableViewControllerSpec thumbnailSize]" 30
-          dis "-[WallpaperAlbumListTableViewControllerSpec cellHeight]" 30
-          dis "-[WallpaperMagicTableViewCellSpec magicButtonVerticalMargin]" 15
-          dis "-[WallpaperMagicTableViewCellSpec magicLabelHeight]" 15
-          dis "-[WallpaperMagicTableViewCellPhoneSpec magicButtonHorizontalMarginForWidth:]" 40
-          dis "-[WSBundleCollectionsTableViewCell _configureView]" 110
-          dis "-[WSBundleCollectionOptionView _configureView]" 170
-          dis "-[WallpaperGridViewController initWithWallperBundleCollection:]" 80
-          dis "-[WallpaperGridViewController viewDidLoad]" 70
-          dis "-[WallpaperPhotoCell _configureView]" 90
-          echo "### Disassembly of the iPadOS 16 picker" >> "$GITHUB_STEP_SUMMARY"
-          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
-          head -c 90000 dis.txt >> "$GITHUB_STEP_SUMMARY"
-          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
-          wc -c dis.txt "$GITHUB_STEP_SUMMARY"
+          set -eu
+          mkdir -p work/mnt && cd work
+          URL=$(ipsw download ipsw --device iPhone12,8 --version 13.7 --urls | grep -Eo 'https://[^ "]+\.ipsw' | head -1)
+          echo "$URL"
+          case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*) ;; *) echo "not an Apple URL"; exit 1;; esac
+          curl -sSfL -o fw.ipsw "$URL"
+          DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1" "$4}' | sort -rn | head -1 | cut -d' ' -f2)
+          unzip -q fw.ipsw "$DMG" && rm fw.ipsw
+          hdiutil attach -readonly -nobrowse -mountpoint "$PWD/mnt" "$DMG"
+          {
+            echo "### iOS 13.7 wallpapers ($DMG)"
+            echo '~~~'
+            (cd mnt/Library && find Wallpaper -type f -exec stat -f '%z %N' {} + | sort -k2 | head -400)
+            echo '--- plists'
+            find mnt/Library/Wallpaper -name '*.plist' | head -4 | while read -r p; do echo "== ${p#mnt/}"; plutil -convert xml1 -o - "$p" | head -60; done
+            echo '--- procedural'
+            find mnt/System/Library/ProceduralWallpaper -maxdepth 2 | head -30
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+          hdiutil detach mnt || true
