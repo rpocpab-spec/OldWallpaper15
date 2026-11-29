@@ -12,7 +12,7 @@ jobs:
       - name: Install ipsw
         run: brew install blacktop/tap/ipsw && ipsw version
 
-      - name: iOS 17 Focus card, adjunct list and history hint
+      - name: iOS 17 notification insert, history hint and long look
         run: |
           set -u
           mkdir -p w && cd w
@@ -21,27 +21,33 @@ jobs:
           ipsw extract --dyld --dyld-arch arm64e --remote "$URL" -o out
           D=$(find out -name dyld_shared_cache_arm64e | head -1)
           P=/System/Library/PrivateFrameworks
-          for f in UserNotificationsUIKit CoverSheet UserNotificationsKit DoNotDisturb; do ipsw class-dump "$D" "$P/$f.framework/$f" > "$f.h" 2>"$f.err" || true; done
-          cat UserNotificationsUIKit.h CoverSheet.h UserNotificationsKit.h DoNotDisturb.h > nc.h
+          for f in UserNotificationsKit UserNotificationsUIKit CoverSheet; do ipsw class-dump "$D" "$P/$f.framework/$f" > "$f.h" 2>"$f.err" || true; done
+          cat UserNotificationsKit.h UserNotificationsUIKit.h CoverSheet.h > nc.h
           full() { grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev '^(stp|ldp|pacibsp|retab|autibsp|nop|brk|eor|tbz)|objc_(retain|release|autorelease|unsafeClaim)|stack_chk' | cut -c1-150; }
           dis() { ipsw dyld disass "$D" --symbol "$1" 2>/dev/null | full; }
-          block() { awk -v k="$2" '$1=="@interface" && $2==k {p=1} p {print} p && /^@end/ {exit}' "$1" | grep -vE 'cxx_|debugDescription|superclass|^ */\*' | cut -c1-150; }
+          block() { awk -v k="$2" '($1=="@interface"||$1=="@protocol") && $2==k && $0 !~ /;$/ {p=1} p {print} p && /^@end/ {exit}' "$1" | grep -vE 'cxx_|debugDescription|superclass|^ */\*' | cut -c1-150; }
           methods() { grep -hE '^[-+]\[' "$1" | sed 's/;$//' | awk '!seen[$0]++'; }
           {
+            echo "### classes"
+            echo '~~~'
+            grep -hE '^@(interface|protocol)' nc.h | grep -Ei 'actionrunner|mutablenotification|customcontent|extension|longlook|sectionlist|masterlist|structuredlist' | awk '{print $1" "$2" : "$4}' | sort -u
+            echo '~~~'
             echo "### interfaces"
             echo '~~~'
-            for c in CSNotificationAdjunctListViewController CSAdjunctListItem CSAdjunctListModel NCNotificationRequest NCNotificationAction DNDStateUpdate DNDState DNDModeAssertionService DNDStateService; do block nc.h $c; done
-            methods nc.h | grep -E '(CSCombinedListViewController|NCNotificationMasterList|NCNotificationStructuredSectionList|NCNotificationCombinedSectionList|NCNotificationStructuredListViewController)[ (]' | grep -Ei 'hint|historyreveal|revealhistory|shouldAllowNotificationHistory|adjunct|_updateActiveDND|ShouldPrevent' | head -60
-            grep -E '^@interface' nc.h | grep -Ei 'adjunct' | cut -c1-150
+            for c in NCMutableNotificationRequest NCNotificationRequest NCMutableNotificationContent NCMutableNotificationAction NCNotificationAction NCNotificationActionRunner NCMutableNotificationOptions NCNotificationStructuredListViewController NCNotificationMasterList NCNotificationStructuredSectionList; do echo "== $c"; block nc.h $c; done | head -c 130000
+            echo '~~~'
+            echo "### methods"
+            echo '~~~'
+            methods nc.h | grep -Ei 'historyreveal|revealhint|emptysection|hintforhistory|insertNotificationRequest|removeNotificationRequest|customcontent|contentextension|hasextension|presentlonglook|shouldpresentlonglook|canpresentlonglook|executeaction' | head -200
             echo '~~~'
             echo "### disassembly"
             echo '~~~'
-            {
-              methods nc.h | grep -E 'CSNotificationAdjunctListViewController[ (]' | grep -Ei 'insert|remove|_item|viewDidLoad|update|nowPlaying|focus|size' | head -22
-              methods nc.h | grep -E 'NCNotificationListSectionRevealHintView ' | grep -E '_updateAlpha|_alphaValue|setForceRevealed|setRevealPercentage|layoutSubviews'
-              methods nc.h | grep -E '(CSCombinedListViewController|NCNotificationMasterList|NCNotificationStructuredSectionList|NCNotificationCombinedSectionList)[ (]' | grep -Ei 'revealHint|shouldAllowNotificationHistoryReveal$|ShouldPrevent|headerViewForNotificationList|footerViewForNotificationList|_updateActiveDND' | head -18
-              methods nc.h | grep -E 'NCNotificationGroupList ' | grep -E '_performAction|_openActionForRequest|_allowPanningForRequest|_shouldShowOpenActionToPerformLongLook'
-            } > u.txt
-            while IFS= read -r s; do echo "=== $s"; dis "$s" | head -110; done < u.txt | head -c 150000
+            methods nc.h | grep -E '(NCNotificationStructuredListViewController|NCNotificationMasterList|NCNotificationStructuredSectionList|CSCombinedListViewController|NCNotificationRootList)[ (]' | grep -Ei 'insertNotificationRequest|removeNotificationRequest|forceNotificationHistoryRevealed|setNotificationHistoryRevealed|historyreveal|revealhint|emptysection|headerViewForNotificationList|_sectionListFor|sectionForNotificationRequest|HistorySection|isHistory' > a.txt
+            methods nc.h | grep -Ei 'NCNotification(ViewController|ShortLookViewController|ListCell|GroupList|SummaryList)[A-Za-z]*[ (].*(presentlonglook|shouldpresentlonglook|canpresentlonglook|customcontent|contentextension)' >> a.txt
+            methods nc.h | grep -Ei 'NCNotification(Request|ActionRunner|Action)[ (].*(extension|customcontent|executeaction)' >> a.txt
+            methods nc.h | grep -Ei 'RunnerForAction|\[NCBulletinActionRunner|_openActionForRequest|_performAction' >> a.txt
+            awk '!seen[$0]++' a.txt | head -90 > u.txt
+            echo "$(wc -l < u.txt) symbols"
+            while IFS= read -r s; do echo "=== $s"; dis "$s" | head -110; done < u.txt | head -c 420000
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
