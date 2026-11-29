@@ -3,29 +3,87 @@ on: workflow_dispatch
 jobs:
   recon:
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Install ipsw
         run: brew install blacktop/tap/ipsw && ipsw version
-      - name: List iOS 13 wallpapers
+
+      - name: iOS 13.4.1 perspective and appearance assets
         run: |
-          set -eu
-          mkdir -p work/mnt && cd work
-          URL=$(ipsw download ipsw --device iPhone12,8 --version 13.7 --urls | grep -Eo 'https://[^ "]+\.ipsw' | head -1)
+          set -u
+          mkdir -p w13/mnt && cd w13
+          URL=$(ipsw download ipsw --device iPhone12,8 --version 13.4.1 --urls | grep -Eo 'https://[^ "]+\.ipsw' | head -1)
           echo "$URL"
           case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*) ;; *) echo "not an Apple URL"; exit 1;; esac
           curl -sSfL -o fw.ipsw "$URL"
           DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1" "$4}' | sort -rn | head -1 | cut -d' ' -f2)
           unzip -q fw.ipsw "$DMG" && rm fw.ipsw
           hdiutil attach -readonly -nobrowse -mountpoint "$PWD/mnt" "$DMG"
+          D=$(ls mnt/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e)
+          B=mnt/System/Library/PreferenceBundles/DisplayAndBrightnessSettings.bundle
+          for lib in SpringBoardFoundation SpringBoard SpringBoardHome; do
+            ipsw class-dump "$D" "$lib" > "$lib.h" 2>&1 || true
+            wc -l "$lib.h"
+            awk '/^@interface/{c=$0} /[Pp]arallax/{ if (c!=p) {print c; p=c} print }' "$lib.h" > "$lib.px"
+          done
           {
-            echo "### iOS 13.7 wallpapers ($DMG)"
+            echo "### 13.4.1 DisplayAndBrightnessSettings"
             echo '~~~'
-            (cd mnt/Library && find Wallpaper -type f -exec stat -f '%z %N' {} + | sort -k2 | head -400)
-            echo '--- plists'
-            find mnt/Library/Wallpaper -name '*.plist' | head -4 | while read -r p; do echo "== ${p#mnt/}"; plutil -convert xml1 -o - "$p" | head -60; done
-            echo '--- procedural'
-            find mnt/System/Library/ProceduralWallpaper -maxdepth 2 | head -30
+            find "$B" -type f | grep -v '\.lproj' | head -80
+            [ -f "$B/Assets.car" ] && xcrun assetutil -I "$B/Assets.car" | grep -E '"(Name|RenditionName|PixelWidth|PixelHeight|Appearance)"' | head -200
+            echo '~~~'
+            for lib in SpringBoardFoundation SpringBoard SpringBoardHome; do
+              echo "### $lib parallax"
+              echo '~~~'
+              head -c 14000 "$lib.px"
+              echo '~~~'
+            done
+            echo "### disassembly"
+            echo '~~~'
+            for lib in SpringBoardFoundation SpringBoard SpringBoardHome; do
+              awk '/^@interface/{split($0,a," "); c=a[2]} /^[-+] .*[Pp]arallax(Factor|Scale|Settings|Offset|Extent|Margin|Amount|Zoom|DefaultValues|Insets)?/{ s=$0; sub(/;.*/,"",s); sign=substr(s,1,1); sub(/^[-+] \([^)]*\)/,"",s); gsub(/\([^)]*\)[A-Za-z0-9_]+ ?/,"",s); gsub(/ /,"",s); print sign"["c" "s"]" }' "$lib.h" | grep -Ei 'factor|scale|default|extent|margin|inset|amount|offset|motion|zoom' | sort -u | head -30 > "$lib.syms"
+              grep -E '^@interface .*(Parallax|WallpaperMotion)' "$lib.h" | awk '{print "-["$2" setDefaultValues]"}' >> "$lib.syms"
+              cat "$lib.syms"
+              while read -r s; do
+                echo "=== $s"
+                ipsw dyld disass "$D" --image "$lib" --symbol "$s" 2>&1 | head -90
+              done < "$lib.syms"
+            done | head -c 90000
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
-          hdiutil detach mnt || true
+          cd .. && hdiutil detach w13/mnt || true
+          rm -rf w13
+
+      - name: iOS 17.4.1 wallpaper and parallax classes
+        run: |
+          set -u
+          mkdir -p w17 && cd w17
+          URL=$(ipsw download ipsw --device iPhone12,8 --version 17.4.1 --urls | grep -Eo 'https://[^ "]+\.ipsw' | head -1)
+          echo "$URL"
+          case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*) ;; *) echo "not an Apple URL"; exit 1;; esac
+          ipsw extract --dyld --dyld-arch arm64e --remote "$URL" -o out
+          D=$(find out -name dyld_shared_cache_arm64e | head -1)
+          ipsw dyld info -l "$D" > libs.txt 2>&1 || true
+          {
+            echo "### 17.4.1 libraries"
+            echo '~~~'
+            grep -Eio '[^ ]*(wallpaper|poster|DisplayAndBrightness|SpringBoardHome|SpringBoardUIServices)[^ ]*' libs.txt | sort -u | head -60
+            echo '~~~'
+            echo "### 17.4.1 parallax in SpringBoard"
+            echo '~~~'
+            for lib in SpringBoardHome SpringBoard SpringBoardFoundation; do
+              ipsw class-dump "$D" "$lib" > "$lib.h" 2>&1 || true
+              echo "== $lib"
+              awk '/^@interface/{c=$0} /[Pp]arallax|MotionEffect/{ if (c!=p) {print c; p=c} print }' "$lib.h" | head -c 12000
+            done
+            echo '~~~'
+            echo "### 17.4.1 wallpaper setters"
+            echo '~~~'
+            for lib in SpringBoardFoundation SpringBoardUIServices SpringBoardServices PosterBoardServices PosterBoardUIServices PaperBoardUI WallpaperKit PhotoLibrary; do
+              ipsw class-dump "$D" "$lib" > "$lib.w" 2>&1 || true
+              echo "== $lib"
+              awk '/^@interface/{c=$0} /[Ss]etWallpaper|[Ww]allpaper.*[Ii]mage.*[Ll]ocation|[Ll]egacy[A-Za-z]*(Poster|Wallpaper)|ingestWallpaper|createPoster/{ if (c!=p) {print c; p=c} print }' "$lib.w" | head -c 7000
+              ipsw dyld symaddr "$D" --image "$lib" 2>/dev/null | grep -E '_SBSUIWallpaper|_SBSWallpaper' | head -20
+            done
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
