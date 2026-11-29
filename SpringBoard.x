@@ -103,6 +103,8 @@ static char kOWWindowKey, kOWCoverKey, kOWCaptureKey;
         self.spec = wanted;
         if (wanted) {
             self.bubbles = [[OWBubblesView alloc] initWithFrame:self.bounds spec:wanted];
+            // на экранах пузыри живут непрерывно и не появляются заново
+            self.bubbles.settled = YES;
             self.bubbles.autoresizingMask = self.autoresizingMask;
             [self addSubview:self.bubbles];
         }
@@ -172,23 +174,20 @@ static void OWCoverCaptures(UIView *view, NSInteger depth) {
     for (UIView *sub in [view.subviews copy]) OWCoverCaptures(sub, depth - 1);
 }
 
-// Копии обоев, которые экран блокировки сдвигает при разблокировке
-static void OWCoverEffect(UIView *effect) {
-    if (![effect.window isKindOfClass:NSClassFromString(@"SBCoverSheetWindow")]) return;
-    CGSize screen = UIScreen.mainScreen.bounds.size;
-    CGSize have = effect.bounds.size;
-    if (fabs(have.width - screen.width) > 1 || fabs(have.height - screen.height) > 1) return;
-    if (!objc_getAssociatedObject(effect, &kOWCoverKey)) sOWCovers++;
-    UIView *host = effect;
-    for (UIView *sub in effect.subviews) {
-        if ([NSStringFromClass([sub class]) isEqualToString:@"LSRStillCoverView"]) host = sub;
-    }
-    OWWallView *view = objc_getAssociatedObject(effect, &kOWCoverKey);
+// Обои лежат внутри самой шторки, под часами и уведомлениями: едут за пальцем, как на iOS 13,
+// и закрывают системный размытый фон, который iOS 17 показывает, пока палец не отпущен
+static void OWCoverSheet(UIViewController *controller) {
+    UIView *host = controller.viewIfLoaded;
+    if (!host) return;
+    OWWallView *view = objc_getAssociatedObject(host, &kOWCoverKey);
     if (!view) {
+        if (!sOWLock) return;
         view = [[OWWallView alloc] initWithFrame:host.bounds role:1];
-        objc_setAssociatedObject(effect, &kOWCoverKey, view, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        view.layer.zPosition = -1000;
+        objc_setAssociatedObject(host, &kOWCoverKey, view, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        sOWCovers++;
     }
-    if (view.superview != host) [host addSubview:view];
+    if (view.superview != host) [host insertSubview:view atIndex:0];
     if (!CGRectEqualToRect(view.frame, host.bounds)) view.frame = host.bounds;
 }
 
@@ -307,7 +306,7 @@ static void OWWriteReport(void) {
     sOWReady = YES;
     OWCopyIcons(YES);
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"OW15 1.3 SB, iOS %@\n", UIDevice.currentDevice.systemVersion];
+    [out appendFormat:@"OW15 1.4 SB, iOS %@\n", UIDevice.currentDevice.systemVersion];
     [out appendFormat:@"lockImg=%d homeImg=%d lockShown=%d\n", sOWLock != nil, sOWHome != nil, sOWLockShown];
     [out appendFormat:@"dim=%d night=%d bubblesLock=%d bubblesHome=%d\n", sOWDim, OWSystemDark(), sOWLockBokeh != nil, sOWHomeBokeh != nil];
     [out appendFormat:@"tiltLock=%d tiltHome=%d icons=%ld\n", sOWLockTilt, sOWHomeTilt, (long)sOWIcons];
@@ -403,10 +402,6 @@ static void OWShow(BOOL lock) {
 @end
 @interface CSCoverSheetViewController : UIViewController
 @end
-@interface SBWallpaperEffectView : UIView
-@end
-@interface SBDashBoardWallpaperEffectView : UIView
-@end
 
 // Удержание пальца на экране блокировки
 @interface OWPressTarget : NSObject <UIGestureRecognizerDelegate>
@@ -493,38 +488,25 @@ static void OWAddPress(UIView *view) {
 %end
 
 %hook CSCoverSheetViewController
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    OWCoverSheet(self);
+}
+- (void)viewDidLayoutSubviews {
+    %orig;
+    OWCoverSheet(self);
+}
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
     sOWAppear++;
     OWShow(YES);
+    OWCoverSheet(self);
     OWAddPress(self.view);
 }
 - (void)viewWillDisappear:(BOOL)animated {
     %orig;
     sOWDisappear++;
     OWShow(NO);
-}
-%end
-
-%hook SBWallpaperEffectView
-- (void)layoutSubviews {
-    %orig;
-    if (sOWLock) OWCoverEffect(self);
-}
-- (void)didMoveToWindow {
-    %orig;
-    if (sOWLock) OWCoverEffect(self);
-}
-%end
-
-%hook SBDashBoardWallpaperEffectView
-- (void)layoutSubviews {
-    %orig;
-    if (sOWLock) OWCoverEffect(self);
-}
-- (void)didMoveToWindow {
-    %orig;
-    if (sOWLock) OWCoverEffect(self);
 }
 %end
 
