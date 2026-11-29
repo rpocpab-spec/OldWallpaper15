@@ -4,7 +4,7 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
-#import <dlfcn.h>
+#import "OW.h"
 #import <AVFoundation/AVFoundation.h>
 
 static NSString *const kOWDir = @"/var/mobile/Library/OldWallpaper15";
@@ -20,89 +20,20 @@ static UIImage *sOWLockDark = nil, *sOWHomeDark = nil;
 static NSString *sOWLockLive = nil, *sOWHomeLive = nil;
 static NSString *const kOWPlay = @"OW15Play";
 static char kOWPressKey;
-static NSString *sOWLockBokeh = nil, *sOWHomeBokeh = nil, *sOWBokehStatus = @"-";
+static NSDictionary *sOWLockBokeh = nil, *sOWHomeBokeh = nil;
+static BOOL sOWNight = NO;
+
+static BOOL OWSystemDark(void) { return UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark; }
 
 static char kOWWindowKey, kOWCoverKey, kOWCaptureKey;
 
-static NSBundle *OWProcBundle(void) {
-    dlopen("/System/Library/PrivateFrameworks/PaperBoardUI.framework/PaperBoardUI", RTLD_NOW);
-    NSBundle *bundle = [NSBundle bundleWithPath:@"/System/Library/ProceduralWallpaper/ProceduralWallpapers.bundle"];
-    [bundle load];
-    return bundle;
-}
-
-// «Пузыри» Apple (способ запуска из LockScreenRestore)
-static UIView *OWAppleBokeh(NSString *variant, CGRect frame) {
-    NSBundle *bundle = OWProcBundle();
-    Class configClass = NSClassFromString(@"PBUIWallpaperConfiguration");
-    Class viewClass = NSClassFromString(@"PBUIBokehWallpaperView");
-    SEL configInit = NSSelectorFromString(@"initWithVariant:type:");
-    SEL setInfo = NSSelectorFromString(@"setProceduralWallpaperInfo:");
-    SEL viewInit = NSSelectorFromString(@"initWithFrame:configuration:variant:cacheGroup:delegate:options:");
-    if (!bundle || ![configClass instancesRespondToSelector:configInit] || ![configClass instancesRespondToSelector:setInfo]
-        || ![viewClass instancesRespondToSelector:viewInit]) {
-        sOWBokehStatus = @"no api";
-        return nil;
-    }
-    @try {
-        id config = ((id (*)(id, SEL, long long, long long))objc_msgSend)([configClass alloc], configInit, 0, 2);
-        ((void (*)(id, SEL, id))objc_msgSend)(config, setInfo, @{
-            @"kSBUIMagicWallpaperIdentifierKey": @"Bokeh",
-            @"kSBUIMagicWallpaperPresetOptionsKey": @{@"bokehVariant": variant},
-        });
-        UIView *view = ((id (*)(id, SEL, CGRect, id, long long, id, id, unsigned long long))objc_msgSend)
-            ([viewClass alloc], viewInit, frame, config, 0, @"OldWallpaper15", nil, 0);
-        for (NSString *name in @[@"setAnimationEnabled:", @"setWallpaperAnimationEnabled:"]) {
-            SEL animate = NSSelectorFromString(name);
-            if ([view respondsToSelector:animate]) ((void (*)(id, SEL, BOOL))objc_msgSend)(view, animate, YES);
-        }
-        sOWBokehStatus = view ? NSStringFromClass([view class]) : @"nil";
-        return view;
-    } @catch (NSException *e) {
-        sOWBokehStatus = e.reason ?: e.name;
-        return nil;
-    }
-}
-
-// Запасные «пузыри», если вид Apple не создаётся
-@interface OWBubblesView : UIView
-@end
-@implementation OWBubblesView
-- (void)didMoveToWindow {
-    [super didMoveToWindow];
-    if (!self.window) return;
-    self.backgroundColor = UIColor.blackColor;
-    self.clipsToBounds = YES;
-    [[self.layer.sublayers copy] makeObjectsPerformSelector:@selector(removeFromSuperlayer)];
-    CGSize s = self.bounds.size;
-    for (NSInteger i = 0; i < 18; i++) {
-        CGFloat d = s.width * (0.08 + arc4random_uniform(30) / 100.0);
-        CALayer *circle = [CALayer layer];
-        circle.bounds = CGRectMake(0, 0, d, d);
-        circle.cornerRadius = d / 2;
-        circle.position = CGPointMake(arc4random_uniform((uint32_t)s.width + 1), arc4random_uniform((uint32_t)s.height + 1));
-        circle.backgroundColor = [UIColor colorWithHue:(i % 6) / 6.0 saturation:0.85 brightness:1
-                                                 alpha:0.2 + arc4random_uniform(50) / 100.0].CGColor;
-        [self.layer addSublayer:circle];
-        CABasicAnimation *move = [CABasicAnimation animationWithKeyPath:@"position"];
-        move.toValue = [NSValue valueWithCGPoint:CGPointMake(circle.position.x + (CGFloat)arc4random_uniform(160) - 80,
-                                                             circle.position.y + (CGFloat)arc4random_uniform(160) - 80)];
-        move.duration = 5 + arc4random_uniform(7);
-        move.autoreverses = YES;
-        move.repeatCount = HUGE_VALF;
-        move.removedOnCompletion = NO;
-        [circle addAnimation:move forKey:@"drift"];
-    }
-}
-@end
-
-// role 0: окно обоев, 1: всегда экран блокировки, 2: копия для дока (без анимации)
+// role 0: окно обоев, 1: всегда экран блокировки, 2: копия для дока (без роликов)
 @interface OWWallView : UIImageView
 @property (nonatomic) NSInteger role;
-@property (nonatomic, strong) UIView *bubbles;
-@property (nonatomic, copy) NSString *variant;
+@property (nonatomic, strong) OWBubblesView *bubbles;
+@property (nonatomic, copy) NSDictionary *spec;
 @property (nonatomic, strong) UIView *dim;
-@property (nonatomic, strong) AVPlayerLayer *movie;
+@property (nonatomic, strong) OWMovieView *movie;
 - (void)reload;
 @end
 
@@ -118,7 +49,7 @@ static UIView *OWAppleBokeh(NSString *variant, CGRect frame) {
         self.layer.zPosition = 1000;
         _dim = [[UIView alloc] initWithFrame:self.bounds];
         _dim.autoresizingMask = self.autoresizingMask;
-        _dim.backgroundColor = [UIColor colorWithWhite:0 alpha:0.25];
+        _dim.backgroundColor = [UIColor colorWithWhite:0 alpha:0.35];
         _dim.layer.zPosition = 10;
         [self addSubview:_dim];
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(reload) name:kOWUpdate object:nil];
@@ -128,44 +59,47 @@ static UIView *OWAppleBokeh(NSString *variant, CGRect frame) {
     return self;
 }
 - (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
-- (void)traitCollectionDidChange:(UITraitCollection *)previous {
-    [super traitCollectionDidChange:previous];
-    [self reload];
-}
-// Live-обои: ролик идёт, пока палец удерживается на экране блокировки
+// Live-обои: вперёд, пока палец удерживается, и обратной перемоткой после отпускания
 - (void)play:(NSNotification *)note {
-    [self.movie removeFromSuperlayer];
-    self.movie = nil;
-    BOOL lock = self.role == 1 || sOWLockShown;
-    NSString *path = lock ? sOWLockLive : sOWHomeLive;
-    if (![note.object boolValue] || self.role == 2 || !lock || !path || !self.window) return;
-    AVPlayer *player = [AVPlayer playerWithURL:[NSURL fileURLWithPath:path]];
-    player.muted = YES;
-    player.preventsDisplaySleepDuringVideoPlayback = NO;
-    self.movie = [AVPlayerLayer playerLayerWithPlayer:player];
-    self.movie.videoGravity = AVLayerVideoGravityResizeAspectFill;
-    self.movie.frame = self.bounds;
-    [self.layer addSublayer:self.movie];
-    [player play];
+    if (!self.movie) return;
+    if (![note.object boolValue]) [self.movie rewind];
+    else if (!self.movie.hidden && self.window) [self.movie start];
 }
 - (void)reload {
     BOOL lock = self.role == 1 || sOWLockShown;
+    BOOL night = OWSystemDark();
     UIImage *image = lock ? sOWLock : sOWHome;
-    UIImage *night = lock ? sOWLockDark : sOWHomeDark;
-    if (night && self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark) image = night;
+    UIImage *darkImage = lock ? sOWLockDark : sOWHomeDark;
+    if (image && night && darkImage) image = darkImage;
     self.image = image;
-    self.hidden = image == nil;
-    self.dim.hidden = !(sOWDim && self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
-    NSString *wanted = (self.role != 2 && image) ? (lock ? sOWLockBokeh : sOWHomeBokeh) : nil;
-    if (wanted == self.variant || [wanted isEqualToString:self.variant]) return;
-    if (wanted && CGRectIsEmpty(self.bounds)) return;
-    [self.bubbles removeFromSuperview];
-    self.bubbles = nil;
-    self.variant = wanted;
-    if (!wanted) return;
-    self.bubbles = OWAppleBokeh(wanted, self.bounds) ?: [[OWBubblesView alloc] initWithFrame:self.bounds];
-    self.bubbles.autoresizingMask = self.autoresizingMask;
-    [self addSubview:self.bubbles];
+    BOOL dimmed = sOWDim && night;
+    self.dim.hidden = !dimmed;
+    // Системные обои тоже затемняются: в окне обоев остаётся один полупрозрачный слой
+    self.hidden = image == nil && !(dimmed && self.role == 0);
+
+    NSDictionary *wanted = image ? (lock ? sOWLockBokeh : sOWHomeBokeh) : nil;
+    if (wanted != self.spec && ![wanted isEqual:self.spec]) {
+        [self.bubbles removeFromSuperview];
+        self.bubbles = nil;
+        self.spec = wanted;
+        if (wanted) {
+            self.bubbles = [[OWBubblesView alloc] initWithFrame:self.bounds spec:wanted];
+            self.bubbles.autoresizingMask = self.autoresizingMask;
+            [self addSubview:self.bubbles];
+        }
+    }
+    // Ролик нужен только экрану блокировки; на «Домой» он прячется, но не пересоздаётся
+    NSString *clip = (self.role != 2 && sOWLock) ? sOWLockLive : nil;
+    if (self.movie && !(clip && [self.movie.path isEqualToString:(NSString *)clip])) {
+        [self.movie removeFromSuperview];
+        self.movie = nil;
+    }
+    if (clip && !self.movie) {
+        self.movie = [[OWMovieView alloc] initWithFrame:self.bounds path:(NSString *)clip];
+        self.movie.autoresizingMask = self.autoresizingMask;
+        [self addSubview:self.movie];
+    }
+    self.movie.hidden = !lock;
 }
 @end
 
@@ -258,9 +192,9 @@ static void OWDumpView(UIView *view, NSInteger depth, NSMutableString *out) {
 static void OWWriteReport(void) {
     OWCopyIcons();
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"OW15 1.0 SB, iOS %@\n", UIDevice.currentDevice.systemVersion];
+    [out appendFormat:@"OW15 1.1 SB, iOS %@\n", UIDevice.currentDevice.systemVersion];
     [out appendFormat:@"lockImg=%d homeImg=%d lockShown=%d\n", sOWLock != nil, sOWHome != nil, sOWLockShown];
-    [out appendFormat:@"dim=%d bokehLock=%@ bokehHome=%@ bokeh=%@\n", sOWDim, sOWLockBokeh, sOWHomeBokeh, sOWBokehStatus];
+    [out appendFormat:@"dim=%d night=%d bubblesLock=%d bubblesHome=%d\n", sOWDim, OWSystemDark(), sOWLockBokeh != nil, sOWHomeBokeh != nil];
     [out appendFormat:@"darkLock=%d darkHome=%d liveLock=%@ liveHome=%@\n", sOWLockDark != nil, sOWHomeDark != nil, sOWLockLive.lastPathComponent, sOWHomeLive.lastPathComponent];
     [out appendFormat:@"winLayouts=%ld covers=%ld captures=%ld appear=%ld disappear=%ld\n",
         (long)sOWWindowLayouts, (long)sOWCovers, (long)sOWCaptures, (long)sOWAppear, (long)sOWDisappear];
@@ -294,8 +228,9 @@ static void OWReload(void) {
     sOWHomeDark = [UIImage imageWithContentsOfFile:[kOWDir stringByAppendingPathComponent:@"HomeDark.jpg"]];
     sOWLockLive = OWReadText(@"Lock.live");
     sOWHomeLive = OWReadText(@"Home.live");
-    sOWLockBokeh = OWReadText(@"Lock.bokeh");
-    sOWHomeBokeh = OWReadText(@"Home.bokeh");
+    sOWLockBokeh = [NSDictionary dictionaryWithContentsOfFile:[kOWDir stringByAppendingPathComponent:@"Lock.bokeh"]];
+    sOWHomeBokeh = [NSDictionary dictionaryWithContentsOfFile:[kOWDir stringByAppendingPathComponent:@"Home.bokeh"]];
+    sOWNight = OWSystemDark();
     sOWLock = [UIImage imageWithContentsOfFile:[kOWDir stringByAppendingPathComponent:@"Lock.jpg"]];
     sOWHome = [UIImage imageWithContentsOfFile:[kOWDir stringByAppendingPathComponent:@"Home.jpg"]];
     [NSNotificationCenter.defaultCenter postNotificationName:kOWUpdate object:nil];
@@ -321,7 +256,7 @@ static void OWReportRequested(CFNotificationCenterRef center, void *observer, CF
 
 static void OWWindowLaidOut(UIWindow *window) {
     sOWWindowLayouts++;
-    if (!sOWLock && !sOWHome && !objc_getAssociatedObject(window, &kOWWindowKey)) return;
+    if (!sOWLock && !sOWHome && !sOWDim && !objc_getAssociatedObject(window, &kOWWindowKey)) return;
     OWPlace(window, &kOWWindowKey, 0);
     for (UIView *sub in [window.subviews copy]) OWCoverCaptures(sub, 8);
 }
@@ -346,6 +281,7 @@ static void OWShow(BOOL lock) {
 
 // Удержание пальца на экране блокировки
 @interface OWPressTarget : NSObject <UIGestureRecognizerDelegate>
+@property (nonatomic, strong) NSMutableArray *held;
 @end
 @implementation OWPressTarget
 + (instancetype)shared {
@@ -354,12 +290,48 @@ static void OWShow(BOOL lock) {
     dispatch_once(&once, ^{ target = [OWPressTarget new]; });
     return target;
 }
+// Пока идёт анимация, прокрутка и свайпы экрана блокировки отключены: часы стоят на месте
+- (void)hold:(UIView *)view except:(UIGestureRecognizer *)own {
+    for (UIGestureRecognizer *gesture in [view.gestureRecognizers copy]) {
+        if (gesture == own || !gesture.enabled || ![gesture isKindOfClass:UIPanGestureRecognizer.class]) continue;
+        gesture.enabled = NO;
+        [self.held addObject:gesture];
+    }
+    if ([view isKindOfClass:UIScrollView.class] && ((UIScrollView *)view).scrollEnabled) {
+        ((UIScrollView *)view).scrollEnabled = NO;
+        [self.held addObject:view];
+    }
+    for (UIView *sub in view.subviews) [self hold:sub except:own];
+}
+- (void)letGo {
+    for (id item in self.held) {
+        if ([item isKindOfClass:UIScrollView.class]) ((UIScrollView *)item).scrollEnabled = YES;
+        else ((UIGestureRecognizer *)item).enabled = YES;
+    }
+    self.held = nil;
+}
 - (void)press:(UILongPressGestureRecognizer *)press {
     if (press.state == UIGestureRecognizerStateChanged) return;
     BOOL play = press.state == UIGestureRecognizerStateBegan;
+    [self letGo];
+    if (play) {
+        self.held = [NSMutableArray array];
+        [self hold:(press.view.window ?: press.view) except:press];
+    }
     [NSNotificationCenter.defaultCenter postNotificationName:kOWPlay object:@(play)];
 }
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)a shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)b {
+// Только на экране блокировки с Live-обоями; иначе всё работает как обычно
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
+    return sOWLockShown && sOWLockLive != nil;
+}
+// Уведомления и кнопки сохраняют своё долгое нажатие
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
+    for (UIView *view = touch.view; view; view = view.superview) {
+        if ([view isKindOfClass:UIControl.class]) return NO;
+        NSString *name = NSStringFromClass([view class]);
+        for (NSString *part in @[@"ShortLook", @"LongLook", @"NotificationListCell", @"MediaControls", @"Activity"])
+            if ([name containsString:part]) return NO;
+    }
     return YES;
 }
 @end
@@ -368,8 +340,8 @@ static void OWAddPress(UIView *view) {
     if (objc_getAssociatedObject(view, &kOWPressKey)) return;
     UILongPressGestureRecognizer *press = [[UILongPressGestureRecognizer alloc] initWithTarget:[OWPressTarget shared]
                                                                                         action:@selector(press:)];
-    press.minimumPressDuration = 0.3;
-    press.cancelsTouchesInView = NO;
+    press.minimumPressDuration = 0.22;
+    press.cancelsTouchesInView = YES;
     press.delegate = [OWPressTarget shared];
     [view addGestureRecognizer:press];
     objc_setAssociatedObject(view, &kOWPressKey, press, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -436,5 +408,13 @@ static void OWAddPress(UIView *view) {
         CFSTR("com.local.oldwallpaper15/wallpaper"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, OWReportRequested,
         CFSTR("com.local.oldwallpaper15/report"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
-    dispatch_async(dispatch_get_main_queue(), ^{ OWReload(); });
+    dispatch_async(dispatch_get_main_queue(), ^{
+        OWReload();
+        // следим за сменой светлого и тёмного оформления
+        [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) {
+            if (OWSystemDark() == sOWNight) return;
+            sOWNight = OWSystemDark();
+            OWChanged(NULL, NULL, NULL, NULL, NULL);
+        }];
+    });
 }
