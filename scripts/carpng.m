@@ -6,6 +6,10 @@
 - (instancetype)initWithURL:(NSURL *)url error:(NSError **)error;
 - (id)imageWithName:(NSString *)name scaleFactor:(double)scale;
 - (CGImageRef)image;
+- (double)scale;
+- (NSArray *)allImageNames;
+- (NSArray *)imagesWithName:(NSString *)name;
+- (id)imageWithName:(NSString *)name scaleFactor:(double)scale deviceIdiom:(long long)idiom;
 @end
 
 int main(int argc, char **argv) {
@@ -18,9 +22,25 @@ int main(int argc, char **argv) {
         if (!catalog) { NSLog(@"catalog: %@", error); return 1; }
         NSDictionary *names = @{@"AppearanceLight": @"Light", @"AppearanceDark": @"Dark"};
         for (NSString *name in names) {
-            NSObject *named = [catalog imageWithName:name scaleFactor:2];
+            // сначала обычный поиск (общий и телефонный наборы), затем перебор всех вариантов картинки
+            NSObject *named = [catalog imageWithName:name scaleFactor:2 deviceIdiom:1];
             CGImageRef image = [named image];
-            if (!image) { NSLog(@"missing %@", name); return 1; }
+            if (!image) {
+                named = [catalog imageWithName:name scaleFactor:2];
+                image = [named image];
+            }
+            if (!image) {
+                double best = 0;
+                for (NSObject *variant in [catalog imagesWithName:name]) {
+                    if (![variant respondsToSelector:@selector(image)]) continue;
+                    CGImageRef found = [variant image];
+                    if (!found) continue;
+                    NSLog(@"%@ variant %zux%zu @%g", name, CGImageGetWidth(found), CGImageGetHeight(found), [variant scale]);
+                    double score = [variant scale] == 2 ? 10 : [variant scale];
+                    if (score > best) { best = score; image = found; }
+                }
+            }
+            if (!image) { NSLog(@"missing %@ in %@", name, [catalog allImageNames]); return 1; }
             NSData *png = [[[NSBitmapImageRep alloc] initWithCGImage:image] representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
             NSString *to = [@(argv[2]) stringByAppendingFormat:@"/%@@2x.png", names[name]];
             if (![png writeToFile:to atomically:YES]) return 1;
