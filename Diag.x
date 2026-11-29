@@ -45,6 +45,9 @@ static void OWReportPage(UIViewController *vc) {
     [vc presentViewController:a animated:YES completion:nil];
 }
 
+// Перехват только в «Настройках»: в SpringBoard он не нужен
+%group OWSettings
+
 %hook UIViewController
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -64,3 +67,9 @@ static void OWReportPage(UIViewController *vc) {
 }
 
 %end
+
+%end
+
+%ctor {
+    if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.Preferences"]) %init(OWSettings);
+}
