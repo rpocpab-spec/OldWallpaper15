@@ -256,6 +256,14 @@ void OWSetPerspective(UIView *view, BOOL on) {
 @end
 
 // ---------- Ролик Live-обоев: вперёд при удержании, назад после отпускания ----------
+static NSHashTable *sOWMovies;
+
+BOOL OWMoviesBusy(void) {
+    for (OWMovieView *movie in sOWMovies)
+        if (movie.busy && movie.window && !movie.hidden) return YES;
+    return NO;
+}
+
 @implementation OWMovieView {
     AVPlayer *_player;
     NSInteger _turn;
@@ -266,6 +274,8 @@ void OWSetPerspective(UIView *view, BOOL on) {
 - (instancetype)initWithFrame:(CGRect)frame path:(NSString *)path {
     if ((self = [super initWithFrame:frame])) {
         _path = [path copy];
+        if (!sOWMovies) sOWMovies = [NSHashTable weakObjectsHashTable];
+        [sOWMovies addObject:self];
         self.userInteractionEnabled = NO;
         _player = [AVPlayer playerWithURL:[NSURL fileURLWithPath:path]];
         _player.muted = YES;
@@ -282,6 +292,7 @@ void OWSetPerspective(UIView *view, BOOL on) {
 
 - (void)start {
     _turn++;
+    _busy = YES;
     [_player play];
 }
 
@@ -319,6 +330,7 @@ void OWSetPerspective(UIView *view, BOOL on) {
 }
 
 - (void)settle {
+    _busy = NO;
     [_player pause];
     [_player seekToTime:kCMTimeZero toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
 }
