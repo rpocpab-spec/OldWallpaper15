@@ -94,23 +94,32 @@ static void OWLoop(CALayer *layer, CAKeyframeAnimation *a, NSString *key, CFTime
 }
 
 // ---------- Перспектива по значениям из прошивки iOS 13.4.1 для iPhone SE 2020 ----------
-// SBFWallpaperSettings: экран блокировки 30×36, «Домой» 10×12, направление обратное; движение — половина этих величин
-// и добавка по вертикали при большом наклоне. Приближение меньше заводского (9% вместо 19%), поэтому
-// вертикальный ход ограничен 30 точками, а объёмный поворот не применяется: иначе были бы видны края.
+// SBFWallpaperSettings: экран блокировки 30×36, «Домой» 10×12, направление обратное; сдвиг — половина этих величин,
+// вертикальная добавка 50, объёмный поворот 3,3° и 5,7° (радиус 100, m34 = −0,002).
+// Приближения здесь нет: запас по краям даёт сама картинка.
 void OWSetPerspective(UIView *view, BOOL on, BOOL home) {
     for (UIMotionEffect *effect in [view.motionEffects copy]) [view removeMotionEffect:effect];
     if (NSProcessInfo.processInfo.lowPowerModeEnabled) on = NO;
-    view.transform = on ? CGAffineTransformMakeScale(1.09, 1.09) : CGAffineTransformIdentity;
+    CATransform3D depth = CATransform3DIdentity;
+    if (on) depth.m34 = -0.002;
+    view.layer.transform = depth;
     if (!on) return;
-    CGFloat x = home ? 5 : 15, y = home ? 6 : 18, limit = 30;
+    CGFloat x = home ? 5 : 15, y = home ? 6 : 18, boost = 25;
 
     // тот же эффект, которым обои двигала сама iOS 13
     id parallax = [NSClassFromString(@"_UIParallaxMotionEffect") new];
     SEL magnitude = NSSelectorFromString(@"setSlideMagnitude:");
-    SEL boost = NSSelectorFromString(@"setVerticalSlideAccelerationBoostFactor:");
-    if ([parallax respondsToSelector:magnitude] && [parallax respondsToSelector:boost]) {
+    if ([parallax respondsToSelector:magnitude]) {
         ((void (*)(id, SEL, CGSize))objc_msgSend)(parallax, magnitude, CGSizeMake(-x, -y));
-        ((void (*)(id, SEL, double))objc_msgSend)(parallax, boost, (limit - y) / y);
+        NSDictionary *values = @{@"setVerticalSlideAccelerationBoostFactor:": @(boost / y),
+                                 @"setMaximumHorizontalTiltAngle:": @0.0576,
+                                 @"setMaximumVerticalTiltAngle:": @0.0995,
+                                 @"setRotatingSphereRadius:": @100.0};
+        for (NSString *name in values) {
+            SEL setter = NSSelectorFromString(name);
+            if ([parallax respondsToSelector:setter])
+                ((void (*)(id, SEL, double))objc_msgSend)(parallax, setter, [values[name] doubleValue]);
+        }
         [view addMotionEffect:parallax];
         return;
     }
@@ -120,7 +129,7 @@ void OWSetPerspective(UIView *view, BOOL on, BOOL home) {
     for (NSInteger axis = 0; axis < 2; axis++) {
         UIInterpolatingMotionEffect *m = [[UIInterpolatingMotionEffect alloc] initWithKeyPath:axis ? @"center.y" : @"center.x"
             type:axis ? UIInterpolatingMotionEffectTypeTiltAlongVerticalAxis : UIInterpolatingMotionEffectTypeTiltAlongHorizontalAxis];
-        CGFloat reach = axis ? limit : x;
+        CGFloat reach = axis ? y : x;
         m.minimumRelativeValue = @(reach);
         m.maximumRelativeValue = @(-reach);
         [effects addObject:m];
