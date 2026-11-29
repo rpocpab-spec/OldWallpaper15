@@ -100,6 +100,94 @@ static UIView *OWOverlay(BOOL lock, CGSize size) {
     return v;
 }
 
+// ---------- Настоящие «пузыри» Apple ----------
+// Способ запуска взят из LockScreenRestore (MIT License, Copyright (c) 2026 aronsz26),
+// https://github.com/Sini921/LockScreenRestore — текст лицензии см. в LICENSE-LockScreenRestore.
+@interface PBUIWallpaperConfiguration : NSObject
+- (instancetype)initWithVariant:(long long)variant type:(long long)type;
+- (void)setProceduralWallpaperInfo:(NSDictionary *)info;
+@end
+@interface PBUIBokehWallpaperView : UIView
+- (instancetype)initWithFrame:(CGRect)frame configuration:(id)configuration variant:(long long)variant
+                   cacheGroup:(id)group delegate:(id)delegate options:(unsigned long long)options;
+- (void)setAnimationEnabled:(BOOL)enabled;
+- (void)setWallpaperAnimationEnabled:(BOOL)enabled;
+@end
+@interface NSObject (OWBokeh)
++ (NSArray *)presetWallpaperOptions;
+@end
+
+static NSString *owBokehStatus = nil;
+
+static NSBundle *OWProcBundle(void) {
+    static NSBundle *bundle;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        dlopen("/System/Library/PrivateFrameworks/PaperBoardUI.framework/PaperBoardUI", RTLD_NOW);
+        bundle = [NSBundle bundleWithPath:@"/System/Library/ProceduralWallpaper/ProceduralWallpapers.bundle"];
+        [bundle load];
+    });
+    return bundle;
+}
+
+static NSArray *OWBokehPresets(void) {
+    NSBundle *bundle = OWProcBundle();
+    Class bokeh = [bundle classNamed:@"Bokeh"];
+    NSMutableArray *result = [NSMutableArray array];
+    @try {
+        if ([bokeh respondsToSelector:@selector(presetWallpaperOptions)]) {
+            for (id preset in [(id)bokeh presetWallpaperOptions]) {
+                if ([preset isKindOfClass:NSDictionary.class] &&
+                    [((NSDictionary *)preset)[@"bokehVariant"] isKindOfClass:NSString.class]) [result addObject:preset];
+            }
+        }
+    } @catch (NSException *e) {
+        OWLog(@"presets failed: %@", e);
+    }
+    owBokehStatus = [NSString stringWithFormat:@"bundle=%d class=%d presets=%lu view=%d", bundle != nil, bokeh != nil,
+                     (unsigned long)result.count, NSClassFromString(@"PBUIBokehWallpaperView") != nil];
+    if (!result.count && bundle) {
+        for (NSString *v in @[@"newblue", @"newgreen", @"newyellow", @"neworange", @"newred", @"newpurple", @"newmixedcolors"])
+            [result addObject:@{@"bokehVariant": v}];
+    }
+    return result;
+}
+
+static UIImage *OWBokehThumb(NSDictionary *preset) {
+    NSString *name = preset[@"thumbnailImageName"] ?: preset[@"kSBUIMagicWallpaperThumbnailNameKey"];
+    if (![name isKindOfClass:NSString.class]) return nil;
+    return [UIImage imageNamed:name inBundle:OWProcBundle() compatibleWithTraitCollection:nil];
+}
+
+static UIView *OWMakeBokeh(NSString *variant, CGRect frame) {
+    NSBundle *bundle = OWProcBundle();
+    Class configClass = NSClassFromString(@"PBUIWallpaperConfiguration");
+    Class viewClass = NSClassFromString(@"PBUIBokehWallpaperView");
+    BOOL a = [configClass instancesRespondToSelector:@selector(initWithVariant:type:)];
+    BOOL b = [configClass instancesRespondToSelector:@selector(setProceduralWallpaperInfo:)];
+    BOOL c = [viewClass instancesRespondToSelector:@selector(initWithFrame:configuration:variant:cacheGroup:delegate:options:)];
+    if (!bundle || !a || !b || !c) {
+        owBokehStatus = [NSString stringWithFormat:@"bundle=%d config=%d info=%d view=%d", bundle != nil, a, b, c];
+        return nil;
+    }
+    @try {
+        PBUIWallpaperConfiguration *config = [(PBUIWallpaperConfiguration *)[configClass alloc] initWithVariant:0 type:2];
+        [config setProceduralWallpaperInfo:@{
+            @"kSBUIMagicWallpaperIdentifierKey": @"Bokeh",
+            @"kSBUIMagicWallpaperPresetOptionsKey": @{@"bokehVariant": variant},
+        }];
+        PBUIBokehWallpaperView *view = [(PBUIBokehWallpaperView *)[viewClass alloc] initWithFrame:frame
+            configuration:config variant:0 cacheGroup:@"OldWallpaper15" delegate:nil options:0];
+        if ([view respondsToSelector:@selector(setAnimationEnabled:)]) [view setAnimationEnabled:YES];
+        else if ([view respondsToSelector:@selector(setWallpaperAnimationEnabled:)]) [view setWallpaperAnimationEnabled:YES];
+        if (!view) owBokehStatus = @"view=nil";
+        return view;
+    } @catch (NSException *e) {
+        owBokehStatus = e.description;
+        return nil;
+    }
+}
+
 // ---------- Предпросмотр: перемещение, масштаб, «Установить» ----------
 @interface OWPreviewController : UIViewController <UIScrollViewDelegate>
 @property (nonatomic, strong) UIImage *image;
@@ -107,6 +195,8 @@ static UIView *OWOverlay(BOOL lock, CGSize size) {
 @property (nonatomic, strong) UIImageView *imageView;
 @property (nonatomic, strong) id applier;   // удерживаем объект Apple до завершения
 @property (nonatomic, strong) UIButton *setButton;
+@property (nonatomic, copy) NSString *bokeh;          // имя варианта Dynamic
+@property (nonatomic, strong) UIView *liveView;       // анимированный вид Apple
 @end
 
 @implementation OWPreviewController
@@ -125,6 +215,14 @@ static UIView *OWOverlay(BOOL lock, CGSize size) {
 
     self.imageView = [[UIImageView alloc] initWithImage:self.image];
     [self.scroll addSubview:self.imageView];
+
+    if (self.bokeh) {
+        self.liveView = OWMakeBokeh(self.bokeh, UIScreen.mainScreen.bounds);
+        if (self.liveView) {
+            self.scroll.hidden = YES;
+            [self.view addSubview:self.liveView];
+        }
+    }
 
     [self.view addSubview:OWOverlay(YES, UIScreen.mainScreen.bounds.size)];
 
@@ -169,6 +267,7 @@ static UIView *OWOverlay(BOOL lock, CGSize size) {
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
+    self.liveView.frame = self.view.bounds;
     CGSize box = self.view.bounds.size;
     if (CGSizeEqualToSize(self.scroll.frame.size, box) && self.scroll.contentSize.width > 0) return;
     CGSize img = self.image.size;
@@ -180,6 +279,12 @@ static UIView *OWOverlay(BOOL lock, CGSize size) {
     self.imageView.frame = CGRectMake(0, 0, fill.width, fill.height);
     self.scroll.contentSize = fill;
     self.scroll.contentOffset = CGPointMake((fill.width - box.width) / 2, (fill.height - box.height) / 2);
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (self.bokeh && !self.liveView && !self.presentedViewController)
+        OWAlert(self, @"Пузыри Apple не запустились", owBokehStatus);
 }
 
 - (UIView *)viewForZoomingInScrollView:(UIScrollView *)scrollView { return self.imageView; }
@@ -195,21 +300,49 @@ static UIView *OWOverlay(BOOL lock, CGSize size) {
     f.opaque = YES;
     UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:size format:f];
     return [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        if (self.liveView) {
+            [self.liveView drawViewHierarchyInRect:self.liveView.bounds afterScreenUpdates:NO];
+            return;
+        }
         [self.image drawInRect:CGRectMake(-off.x, -off.y, shown.width, shown.height)];
     }];
 }
 
 - (void)chooseLocation {
-    UIAlertController *s = [UIAlertController alertControllerWithTitle:nil message:nil
+    NSString *note = self.liveView ? @"Анимацию пока установить нельзя: будет установлен неподвижный кадр." : nil;
+    UIAlertController *s = [UIAlertController alertControllerWithTitle:nil message:note
                                                         preferredStyle:UIAlertControllerStyleActionSheet];
     NSArray *titles = @[L(@"Set Lock Screen", @"Экран блокировки"), L(@"Set Home Screen", @"Экран «Домой»"), L(@"Set Both", @"Оба экрана")];
     for (NSInteger i = 0; i < 3; i++) {
         [s addAction:[UIAlertAction actionWithTitle:titles[i] style:UIAlertActionStyleDefault
                                             handler:^(UIAlertAction *a) { [self apply:i + 1]; }]];
     }
+    [s addAction:[UIAlertAction actionWithTitle:L(@"Apple Preview (test)", @"Предпросмотр Apple (тест)")
+                                          style:UIAlertActionStyleDefault
+                                        handler:^(UIAlertAction *a) { [self showApplePreview]; }]];
     [s addAction:[UIAlertAction actionWithTitle:L(@"Cancel", @"Отменить") style:UIAlertActionStyleCancel handler:nil]];
     s.popoverPresentationController.sourceView = self.setButton;
     [self presentViewController:s animated:YES completion:nil];
+}
+
+// Системное окно Apple; открывается листом, чтобы его можно было смахнуть вниз
+- (void)showApplePreview {
+    dlopen("/System/Library/PrivateFrameworks/SpringBoardUIServices.framework/SpringBoardUIServices", RTLD_NOW);
+    Class cls = NSClassFromString(@"SBSUIWallpaperPreviewViewController");
+    SEL initSel = @selector(initWithImage:video:variant:options:disableSegmentedControl:enableButtons:disableContents:);
+    if (![cls instancesRespondToSelector:initSel]) {
+        OWAlert(self, @"Ошибка", @"Системного предпросмотра нет.");
+        return;
+    }
+    @try {
+        SBSUIWallpaperPreviewViewController *p =
+            [(SBSUIWallpaperPreviewViewController *)[cls alloc] initWithImage:[self croppedImage] video:nil variant:0 options:nil
+                disableSegmentedControl:NO enableButtons:YES disableContents:NO];
+        p.modalPresentationStyle = UIModalPresentationPageSheet;
+        [self presentViewController:p animated:YES completion:nil];
+    } @catch (NSException *e) {
+        OWAlert(self, @"Ошибка", e.reason ?: e.name);
+    }
 }
 
 // 1 = блокировка, 2 = «Домой», 3 = оба
@@ -293,7 +426,9 @@ static UIView *OWOverlay(BOOL lock, CGSize size) {
                 [found addObject:[kStillsDir stringByAppendingPathComponent:n]];
         }
     }
-    if (self.kind != 2) for (NSInteger i = 0; i < 9; i++) [found addObject:@(i)];
+    if (self.kind == 0) [found addObjectsFromArray:OWBokehPresets()];
+    if (self.kind == 1 || (self.kind == 0 && !found.count))
+        for (NSInteger i = 0; i < 9; i++) [found addObject:@(i)];
     self.items = found;
     if (!found.count) {
         UILabel *empty = [UILabel new];
@@ -306,7 +441,15 @@ static UIView *OWOverlay(BOOL lock, CGSize size) {
 
 - (UIImage *)imageForItem:(id)item size:(CGSize)size {
     if ([item isKindOfClass:NSString.class]) return [UIImage imageWithContentsOfFile:item];
+    if ([item isKindOfClass:NSDictionary.class])
+        return OWBokehThumb(item) ?: OWArt([self.items indexOfObject:item], YES, size);
     return OWArt([item integerValue], self.kind == 0, size);
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (self.kind == 0 && ![self.items.firstObject isKindOfClass:NSDictionary.class] && !self.presentedViewController)
+        OWAlert(self, @"Пузыри Apple недоступны", owBokehStatus);
 }
 
 - (NSInteger)collectionView:(UICollectionView *)c numberOfItemsInSection:(NSInteger)s { return self.items.count; }
@@ -325,6 +468,8 @@ static UIView *OWOverlay(BOOL lock, CGSize size) {
     if (!image) return;
     OWPreviewController *p = [OWPreviewController new];
     p.image = image;
+    id item = self.items[ip.item];
+    if ([item isKindOfClass:NSDictionary.class]) p.bokeh = ((NSDictionary *)item)[@"bokehVariant"];
     p.modalPresentationStyle = UIModalPresentationFullScreen;
     [self presentViewController:p animated:YES completion:nil];
 }
@@ -362,7 +507,8 @@ static UIView *OWOverlay(BOOL lock, CGSize size) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
         b.frame = CGRectMake(x, 16, w, h);
         b.tag = i;
-        [b setBackgroundImage:OWArt(i == 0 ? 2 : i * 3, i == 0, CGSizeMake(w, h)) forState:UIControlStateNormal];
+        UIImage *tile = i == 0 ? OWBokehThumb(OWBokehPresets().firstObject) : nil;
+        [b setBackgroundImage:tile ?: OWArt(i == 0 ? 2 : i * 3, i == 0, CGSizeMake(w, h)) forState:UIControlStateNormal];
         [b addTarget:self action:@selector(openKind:) forControlEvents:UIControlEventTouchUpInside];
         [c.contentView addSubview:b];
         UILabel *l = OWLabel(names[i], [UIFont systemFontOfSize:17], CGRectMake(x - 8, h + 24, w + 16, 22));
