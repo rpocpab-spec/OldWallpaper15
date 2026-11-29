@@ -30,7 +30,7 @@ static BOOL sOWReady = NO;   // значки запрашиваются толь
 
 static BOOL OWSystemDark(void) { return UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark; }
 
-static char kOWWindowKey, kOWCoverKey, kOWCaptureKey;
+static char kOWWindowKey, kOWCoverKey, kOWCaptureKey, kOWPageKey;
 
 // role 0: окно обоев, 1: всегда экран блокировки, 2: копия для дока (без роликов)
 @interface OWWallView : UIImageView
@@ -322,7 +322,7 @@ static void OWWriteReport(void) {
     sOWReady = YES;
     OWCopyIcons(YES);
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"OW15 1.4.3 SB, iOS %@\n", UIDevice.currentDevice.systemVersion];
+    [out appendFormat:@"OW15 1.5.0 SB, iOS %@\n", UIDevice.currentDevice.systemVersion];
     [out appendFormat:@"lockImg=%d homeImg=%d lockShown=%d\n", sOWLock != nil, sOWHome != nil, sOWLockShown];
     [out appendFormat:@"dim=%d night=%d bubblesLock=%d bubblesHome=%d\n", sOWDim, OWSystemDark(), sOWLockBokeh != nil, sOWHomeBokeh != nil];
     [out appendFormat:@"tiltLock=%d tiltHome=%d icons=%ld\n", sOWLockTilt, sOWHomeTilt, (long)sOWIcons];
@@ -569,6 +569,31 @@ static void OWAddPress(UIView *view) {
     %orig;
     sOWDisappear++;
     OWShow(NO);
+}
+%end
+
+// При свайпе к камере система кладёт на сдвигающуюся страницу свою копию обоев.
+// Накрываем её своей, чтобы системные обои не мелькали.
+static void OWCoverPage(UIView *effect) {
+    if (![effect isKindOfClass:UIView.class] || !sOWLock) return;
+    OWWallView *view = objc_getAssociatedObject(effect, &kOWPageKey);
+    if (!view) {
+        view = [[OWWallView alloc] initWithFrame:effect.bounds role:1];
+        objc_setAssociatedObject(effect, &kOWPageKey, view, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        sOWCovers++;
+    }
+    if (view.superview != effect) [effect addSubview:view];
+    if (!CGRectEqualToRect(view.frame, effect.bounds)) view.frame = effect.bounds;
+}
+
+%hook CSCoverSheetView
+- (void)setWallpaperEffectView:(UIView *)effect {
+    %orig;
+    OWCoverPage(effect);
+}
+- (void)_layoutWallpaperEffectView {
+    %orig;
+    OWCoverPage([(NSObject *)self valueForKey:@"wallpaperEffectView"]);
 }
 %end
 
