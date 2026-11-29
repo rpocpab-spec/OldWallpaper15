@@ -487,6 +487,27 @@ static void OWAddPress(UIView *view) {
 }
 %end
 
+// ---------- Параллакс значков iOS 17 выключен: при наклоне двигаются только обои ----------
+%hook SBHIconManager
+- (BOOL)_shouldParallaxInIconLocation:(id)location {
+    return NO;
+}
+%end
+
+%hook SBFolderView
+- (BOOL)isParallaxEnabled {
+    return NO;
+}
+%end
+
+%hook UIView
+- (void)addMotionEffect:(UIMotionEffect *)effect {
+    const char *name = object_getClassName(self);
+    if (name && !strncmp(name, "SB", 2) && (strstr(name, "Icon") || strstr(name, "Folder") || strstr(name, "Dock") || strstr(name, "HomeScreen"))) return;
+    %orig;
+}
+%end
+
 %hook CSCoverSheetViewController
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
