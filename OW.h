@@ -19,5 +19,9 @@ NSDictionary *OWBubbleSpec(UIImage *thumb);
 - (instancetype)initWithFrame:(CGRect)frame path:(NSString *)path;
 - (void)start;
 - (void)rewind;
+// играет, ждёт отпускания пальца или отматывается назад
+@property (nonatomic, readonly) BOOL busy;
 @end
+// есть ли на экране занятый ролик
+BOOL OWMoviesBusy(void);
 void OWSetPerspective(UIView *view, BOOL on);
