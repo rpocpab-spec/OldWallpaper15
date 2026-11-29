@@ -206,6 +206,8 @@ static id OWSendObject(id target, NSString *name, id argument) {
     return [target respondsToSelector:selector] ? ((id (*)(id, SEL, id))objc_msgSend)(target, selector, argument) : nil;
 }
 
+NSString *OWItemIdentifier(id item);
+
 // Идентификаторы значков первой страницы, дока и папок на них
 static void OWCollect(id items, NSMutableArray *out, BOOL folders) {
     if (![items isKindOfClass:NSArray.class]) return;
@@ -214,7 +216,18 @@ static void OWCollect(id items, NSMutableArray *out, BOOL folders) {
             [out addObject:item];
         } else if (folders && [item isKindOfClass:NSDictionary.class]) {
             id lists = ((NSDictionary *)item)[@"iconLists"];
-            if ([lists isKindOfClass:NSArray.class] && [(NSArray *)lists count]) OWCollect(((NSArray *)lists)[0], out, NO);
+            if ([lists isKindOfClass:NSArray.class]) {
+                for (id list in (NSArray *)lists) {
+                    if (![list isKindOfClass:NSArray.class] || ![(NSArray *)list count]) continue;
+                    OWCollect(list, out, NO);
+                    break;
+                }
+            }
+            NSString *identifier = OWItemIdentifier(item);
+            if (identifier) [out addObject:identifier];
+        } else if ([item isKindOfClass:NSDictionary.class]) {
+            NSString *identifier = OWItemIdentifier(item);
+            if (identifier) [out addObject:identifier];
         }
     }
 }
@@ -247,6 +260,23 @@ static NSInteger OWExportIcons(NSDictionary *state) {
         } @catch (NSException *e) {
         }
     }
+    // Значки первой страницы по порядку: для записей раскладки необычного вида
+    @try {
+        id pages = OWSend(OWSend(model, @"rootFolder"), @"lists");
+        id page = [pages isKindOfClass:NSArray.class] && [(NSArray *)pages count] ? OWSend(((NSArray *)pages)[0], @"icons") : nil;
+        NSUInteger count = [page isKindOfClass:NSArray.class] ? MIN([(NSArray *)page count], (NSUInteger)24) : 0;
+        for (NSUInteger i = 0; i < count; i++) {
+            id icon = ((NSArray *)page)[i];
+            if (![icon respondsToSelector:draw]) continue;
+            UIImage *image = ((UIImage *(*)(id, SEL, OWIconImageInfo))objc_msgSend)(icon, draw, info);
+            NSData *png = image ? UIImagePNGRepresentation(image) : nil;
+            NSString *key = [NSString stringWithFormat:@"@page%lu", (unsigned long)i];
+            if (![png writeToFile:[dir stringByAppendingPathComponent:[key stringByAppendingPathExtension:@"png"]] atomically:YES]) continue;
+            id name = OWSend(icon, @"displayName");
+            names[key] = [name isKindOfClass:NSString.class] ? name : @"";
+        }
+    } @catch (NSException *e) {
+    }
     if (names.count) [names writeToFile:[kOWDir stringByAppendingPathComponent:@"Icons.plist"] atomically:YES];
     return names.count;
 }
@@ -277,7 +307,7 @@ static void OWWriteReport(void) {
     sOWReady = YES;
     OWCopyIcons(YES);
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"OW15 1.2 SB, iOS %@\n", UIDevice.currentDevice.systemVersion];
+    [out appendFormat:@"OW15 1.3 SB, iOS %@\n", UIDevice.currentDevice.systemVersion];
     [out appendFormat:@"lockImg=%d homeImg=%d lockShown=%d\n", sOWLock != nil, sOWHome != nil, sOWLockShown];
     [out appendFormat:@"dim=%d night=%d bubblesLock=%d bubblesHome=%d\n", sOWDim, OWSystemDark(), sOWLockBokeh != nil, sOWHomeBokeh != nil];
     [out appendFormat:@"tiltLock=%d tiltHome=%d icons=%ld\n", sOWLockTilt, sOWHomeTilt, (long)sOWIcons];
