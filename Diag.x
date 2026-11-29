@@ -4,16 +4,39 @@
 
 static char kOWChildKey;
 
-void OWBarStyle(UIViewController *controller);
-
 // Полоса заголовка, как в настройках iOS 13: видна всегда и появляется вместе со страницей.
-// У главного списка с крупным заголовком в iOS 13 полосы не было, его не трогаем.
-static void OWBar(UIViewController *vc, UINavigationController *nav) {
-    if (!nav || [vc isKindOfClass:UINavigationController.class]) return;
-    UINavigationItemLargeTitleDisplayMode mode = vc.navigationItem.largeTitleDisplayMode;
-    BOOL large = nav.navigationBar.prefersLargeTitles && mode != UINavigationItemLargeTitleDisplayModeNever
-        && (mode == UINavigationItemLargeTitleDisplayModeAlways || nav.viewControllers.firstObject == vc);
-    if (!large) OWBarStyle(vc);
+// Страницы настроек сами переписывают вид полосы уже после начала перехода,
+// поэтому отмеченным заголовкам не даём вернуть прозрачный вариант.
+static char kOWBarKey, kOWRootKey;
+
+// Один общий объект на все страницы: при одинаковом виде полоса во время перехода стоит на месте
+// сплошной, как на iOS 13, а меняются только заголовки.
+static UINavigationBarAppearance *OWShared(void) {
+    static UINavigationBarAppearance *a;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        a = [UINavigationBarAppearance new];
+        [a configureWithDefaultBackground];
+    });
+    return a;
+}
+
+static void OWPin(UINavigationBar *bar, UINavigationItem *item, BOOL root) {
+    if (!item) return;
+    BOOL large = item.largeTitleDisplayMode == UINavigationItemLargeTitleDisplayModeAlways
+        || (root && bar.prefersLargeTitles && item.largeTitleDisplayMode != UINavigationItemLargeTitleDisplayModeNever);
+    if (large) {
+        // у главного списка с крупным заголовком вверху полосы нет, после прокрутки она та же самая
+        if (!objc_getAssociatedObject(item, &kOWRootKey) && !objc_getAssociatedObject(item, &kOWBarKey)) {
+            objc_setAssociatedObject(item, &kOWRootKey, OWShared(), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            item.standardAppearance = OWShared();
+        }
+        return;
+    }
+    if (objc_getAssociatedObject(item, &kOWBarKey)) return;
+    objc_setAssociatedObject(item, &kOWBarKey, OWShared(), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    item.scrollEdgeAppearance = OWShared();
+    item.standardAppearance = OWShared();
 }
 
 static BOOL OWIsPage(UIViewController *vc) {
@@ -50,13 +73,11 @@ static BOOL OWEmbed(UIViewController *vc) {
 
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
-    if (OWIsPage(self)) OWBar(self, self.navigationController);
     OWEmbed(self);
 }
 
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
-    if (OWIsPage(self)) OWBar(self, self.navigationController);
     if (OWEmbed(self)) return;
     __weak UIViewController *weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
@@ -68,14 +89,35 @@ static BOOL OWEmbed(UIViewController *vc) {
 
 %end
 
-%hook UINavigationController
-
-// ещё до начала анимации, чтобы полоса не появлялась с опозданием
-- (void)pushViewController:(UIViewController *)controller animated:(BOOL)animated {
-    if (self.viewControllers.count) OWBar(controller, self);
+// все пути перехода проходят через полосу: отмечаем заголовок до того, как она его нарисует
+%hook UINavigationBar
+- (void)pushNavigationItem:(UINavigationItem *)item animated:(BOOL)animated {
+    OWPin(self, item, self.items.count == 0);
     %orig;
 }
+- (void)setItems:(NSArray *)items animated:(BOOL)animated {
+    NSUInteger index = 0;
+    for (UINavigationItem *item in items) OWPin(self, item, index++ == 0);
+    %orig;
+}
+%end
 
+%hook UINavigationItem
+- (void)setScrollEdgeAppearance:(UINavigationBarAppearance *)appearance {
+    UINavigationBarAppearance *pinned = objc_getAssociatedObject(self, &kOWBarKey);
+    %orig(pinned ?: appearance);
+}
+- (void)setStandardAppearance:(UINavigationBarAppearance *)appearance {
+    UINavigationBarAppearance *pinned = objc_getAssociatedObject(self, &kOWBarKey)
+        ?: objc_getAssociatedObject(self, &kOWRootKey);
+    %orig(pinned ?: appearance);
+}
+- (UINavigationBarAppearance *)scrollEdgeAppearance {
+    return objc_getAssociatedObject(self, &kOWBarKey) ?: %orig;
+}
+- (UINavigationBarAppearance *)standardAppearance {
+    return objc_getAssociatedObject(self, &kOWBarKey) ?: objc_getAssociatedObject(self, &kOWRootKey) ?: %orig;
+}
 %end
 
 %end
