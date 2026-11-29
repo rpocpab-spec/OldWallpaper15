@@ -264,6 +264,21 @@ static UIImage *OWBokehThumb(NSDictionary *preset) {
     return [UIImage imageNamed:name inBundle:OWProcBundle() compatibleWithTraitCollection:nil];
 }
 
+// Цвет подписи на выбранной половине переключателя: средний цвет обоев, не светлее середины
+static UIColor *OWAccent(UIImage *image) {
+    uint8_t p[4] = {0};
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(p, 1, 1, 8, 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    if (!ctx) return UIColor.darkGrayColor;
+    if (image.CGImage) CGContextDrawImage(ctx, CGRectMake(0, 0, 1, 1), image.CGImage);
+    CGContextRelease(ctx);
+    CGFloat r = p[0] / 255.0, g = p[1] / 255.0, b = p[2] / 255.0;
+    CGFloat light = 0.299 * r + 0.587 * g + 0.114 * b;
+    CGFloat k = light > 0.4 ? 0.4 / light : 1;
+    return [UIColor colorWithRed:r * k green:g * k blue:b * k alpha:1];
+}
+
 // ---------- Предпросмотр: перемещение, масштаб, «Установить» ----------
 @interface OWPreviewController : UIViewController <UIScrollViewDelegate>
 @property (nonatomic, strong) UIImage *image;
@@ -276,6 +291,10 @@ static UIImage *OWBokehThumb(NSDictionary *preset) {
 @property (nonatomic, strong) UIImage *darkImage;     // тёмный вариант пары
 @property (nonatomic, copy) NSString *videoPath;      // ролик Live-обоев
 @property (nonatomic, strong) OWMovieView *movie;
+@property (nonatomic, strong) UIView *stage;          // слой с картинкой: на нём перспектива
+@property (nonatomic, assign) BOOL perspective;
+@property (nonatomic, strong) NSArray<UIButton *> *modes;
+@property (nonatomic, strong) UIColor *modeColor;
 @end
 
 @implementation OWPreviewController
@@ -290,7 +309,9 @@ static UIImage *OWBokehThumb(NSDictionary *preset) {
     self.scroll.showsVerticalScrollIndicator = NO;
     self.scroll.showsHorizontalScrollIndicator = NO;
     self.scroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
-    [self.view addSubview:self.scroll];
+    self.stage = [[UIView alloc] initWithFrame:self.view.bounds];
+    [self.view addSubview:self.stage];
+    [self.stage addSubview:self.scroll];
 
     self.imageView = [[UIImageView alloc] initWithImage:(self.darkImage && OWDarkNow()) ? self.darkImage : self.image];
     [self.scroll addSubview:self.imageView];
@@ -312,7 +333,7 @@ static UIImage *OWBokehThumb(NSDictionary *preset) {
 
     [self.view addSubview:OWOverlay(YES, UIScreen.mainScreen.bounds.size)];
 
-    UIVisualEffectView *bar = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark]];
+    UIVisualEffectView *bar = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialLight]];
     bar.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:bar];
     UIButton *cancel = [self buttonWithTitle:L(@"Cancel", @"Отменить") action:@selector(cancel)];
@@ -322,7 +343,7 @@ static UIImage *OWBokehThumb(NSDictionary *preset) {
     row.translatesAutoresizingMaskIntoConstraints = NO;
     [bar.contentView addSubview:row];
     UIView *line = [UIView new];
-    line.backgroundColor = [UIColor colorWithWhite:1 alpha:0.25];
+    line.backgroundColor = [UIColor colorWithWhite:0 alpha:0.25];
     line.translatesAutoresizingMaskIntoConstraints = NO;
     [bar.contentView addSubview:line];
     UILayoutGuide *g = self.view.safeAreaLayoutGuide;
@@ -336,16 +357,65 @@ static UIImage *OWBokehThumb(NSDictionary *preset) {
         [row.topAnchor constraintEqualToAnchor:bar.contentView.topAnchor],
         [row.heightAnchor constraintEqualToConstant:56],
         [line.centerXAnchor constraintEqualToAnchor:bar.contentView.centerXAnchor],
-        [line.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
-        [line.widthAnchor constraintEqualToConstant:0.5],
-        [line.heightAnchor constraintEqualToConstant:36],
+        [line.topAnchor constraintEqualToAnchor:bar.contentView.topAnchor],
+        [line.bottomAnchor constraintEqualToAnchor:bar.contentView.bottomAnchor],
+        [line.widthAnchor constraintEqualToConstant:1.0 / UIScreen.mainScreen.scale],
     ]];
+
+    // Still / Perspective есть только у неподвижных обоев
+    if (!self.bokeh && !self.videoPath) [self addModesAbove:bar];
+}
+
+// Переключатель в стиле iOS 12–13: белая рамка, выбранная половина залита белым
+- (void)addModesAbove:(UIView *)bar {
+    self.modeColor = OWAccent(self.image);
+    UIView *box = [UIView new];
+    box.translatesAutoresizingMaskIntoConstraints = NO;
+    box.layer.borderWidth = 1;
+    box.layer.borderColor = UIColor.whiteColor.CGColor;
+    box.layer.cornerRadius = 5;
+    box.clipsToBounds = YES;
+    [self.view addSubview:box];
+    NSArray *titles = @[L(@"Still", @"Снимок"), L(@"Perspective", @"Перспектива")];
+    NSMutableArray *buttons = [NSMutableArray array];
+    for (NSInteger i = 0; i < 2; i++) {
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+        b.frame = CGRectMake(i * 110, 0, 110, 30);
+        b.tag = i;
+        b.titleLabel.font = [UIFont systemFontOfSize:14];
+        [b setTitle:titles[i] forState:UIControlStateNormal];
+        [b addTarget:self action:@selector(chooseMode:) forControlEvents:UIControlEventTouchUpInside];
+        [box addSubview:b];
+        [buttons addObject:b];
+    }
+    self.modes = buttons;
+    [NSLayoutConstraint activateConstraints:@[
+        [box.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [box.bottomAnchor constraintEqualToAnchor:bar.topAnchor constant:-28],
+        [box.widthAnchor constraintEqualToConstant:220],
+        [box.heightAnchor constraintEqualToConstant:30],
+    ]];
+    [self updateModes];
+}
+
+- (void)updateModes {
+    for (UIButton *b in self.modes) {
+        BOOL chosen = (b.tag == 1) == self.perspective;
+        b.backgroundColor = chosen ? UIColor.whiteColor : UIColor.clearColor;
+        [b setTitleColor:chosen ? self.modeColor : UIColor.whiteColor forState:UIControlStateNormal];
+    }
+}
+
+- (void)chooseMode:(UIButton *)sender {
+    self.perspective = sender.tag == 1;
+    [self updateModes];
+    [UIView animateWithDuration:0.35 animations:^{ OWSetPerspective(self.stage, self.perspective); }];
 }
 
 - (UIButton *)buttonWithTitle:(NSString *)title action:(SEL)action {
     UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
     [b setTitle:title forState:UIControlStateNormal];
-    [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    [b setTitleColor:UIColor.blackColor forState:UIControlStateNormal];
     b.titleLabel.font = [UIFont systemFontOfSize:18];
     [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     return b;
@@ -356,6 +426,8 @@ static UIImage *OWBokehThumb(NSDictionary *preset) {
     self.liveView.frame = self.view.bounds;
     self.movie.frame = self.view.bounds;
     CGSize box = self.view.bounds.size;
+    self.stage.bounds = self.view.bounds;
+    self.stage.center = CGPointMake(box.width / 2, box.height / 2);
     if (CGSizeEqualToSize(self.scroll.frame.size, box) && self.scroll.contentSize.width > 0) return;
     CGSize img = self.image.size;
     if (img.width <= 0 || img.height <= 0) return;
@@ -388,10 +460,6 @@ static UIImage *OWBokehThumb(NSDictionary *preset) {
     f.opaque = YES;
     UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:size format:f];
     return [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        if (self.liveView) {
-            [self.liveView drawViewHierarchyInRect:self.liveView.bounds afterScreenUpdates:NO];
-            return;
-        }
         [source drawInRect:CGRectMake(-off.x, -off.y, shown.width, shown.height)];
     }];
 }
@@ -433,6 +501,9 @@ static UIImage *OWBokehThumb(NSDictionary *preset) {
         NSString *mark = [kSharedDir stringByAppendingPathComponent:loc == 1 ? @"Lock.bokeh" : @"Home.bokeh"];
         if (self.bokeh) [self.bokeh writeToFile:mark atomically:YES];
         else [NSFileManager.defaultManager removeItemAtPath:mark error:nil];
+        NSString *tilt = [kSharedDir stringByAppendingPathComponent:loc == 1 ? @"Lock.perspective" : @"Home.perspective"];
+        if (self.perspective) [NSData.data writeToFile:tilt atomically:YES];
+        else [NSFileManager.defaultManager removeItemAtPath:tilt error:nil];
     }
     OWNotify(CFSTR("com.local.oldwallpaper15/wallpaper"));
     [self dismissViewControllerAnimated:YES completion:nil];
@@ -816,6 +887,11 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
     [super viewWillAppear:animated];
     OWBarStyle(self.parentViewController ?: self);
     [self.tableView reloadData];
+    // SpringBoard обновляет значки для миниатюры «Домой»
+    OWNotify(CFSTR("com.local.oldwallpaper15/icons"));
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self.tableView reloadData];
+    });
 }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return 3; }
 - (CGFloat)tableView:(UITableView *)t heightForRowAtIndexPath:(NSIndexPath *)ip { return ip.row == 1 ? 292 : 44; }
@@ -857,16 +933,6 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
         v.userInteractionEnabled = YES;
         // Служебное меню спрятано под долгим нажатием, чтобы экран выглядел как оригинал
         [v addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(tools:)]];
-        NSDictionary *spec = [NSDictionary dictionaryWithContentsOfFile:[kSharedDir
-            stringByAppendingPathComponent:loc == 1 ? @"Lock.bokeh" : @"Home.bokeh"]];
-        if (spec) {
-            // «Пузыри» рисуются в натуральную величину и уменьшаются целиком
-            OWBubblesView *bubbles = [[OWBubblesView alloc] initWithFrame:UIScreen.mainScreen.bounds spec:spec];
-            CGFloat k = size.width / screen.width;
-            bubbles.transform = CGAffineTransformMakeScale(k, k);
-            bubbles.center = CGPointMake(size.width / 2, size.height / 2);
-            [v addSubview:bubbles];
-        }
         if (OWDarkNow() && [NSFileManager.defaultManager fileExistsAtPath:[kSharedDir stringByAppendingPathComponent:@"Dim"]]) {
             UIView *dim = [[UIView alloc] initWithFrame:v.bounds];
             dim.backgroundColor = [UIColor colorWithWhite:0 alpha:0.35];
@@ -909,7 +975,7 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
 }
 
 - (void)reset {
-    for (NSString *name in @[@"Lock.jpg", @"Home.jpg", @"LockDark.jpg", @"HomeDark.jpg", @"Lock.bokeh", @"Home.bokeh", @"Lock.live", @"Home.live"])
+    for (NSString *name in @[@"Lock.jpg", @"Home.jpg", @"LockDark.jpg", @"HomeDark.jpg", @"Lock.bokeh", @"Home.bokeh", @"Lock.live", @"Home.live", @"Lock.perspective", @"Home.perspective"])
         [NSFileManager.defaultManager removeItemAtPath:[kSharedDir stringByAppendingPathComponent:name] error:nil];
     OWNotify(CFSTR("com.local.oldwallpaper15/wallpaper"));
     [self.tableView reloadData];
