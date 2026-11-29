@@ -12,7 +12,7 @@ jobs:
       - name: Install ipsw
         run: brew install blacktop/tap/ipsw && ipsw version
 
-      - name: iOS 17 hint and lock state
+      - name: iOS 17 swipe actions and appearance options
         run: |
           set -u
           mkdir -p w && cd w
@@ -21,31 +21,27 @@ jobs:
           ipsw extract --dyld --dyld-arch arm64e --remote "$URL" -o out
           D=$(find out -name dyld_shared_cache_arm64e | head -1)
           P=/System/Library/PrivateFrameworks
-          for f in SpringBoard UserNotificationsUIKit; do ipsw class-dump "$D" "$P/$f.framework/$f" > "$f.h" 2>"$f.err" || true; done
-          cat SpringBoard.h UserNotificationsUIKit.h > nc.h
-          full() { grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev '^(stp|ldp|pacibsp|retab|autibsp|nop)|objc_(retain|release|autorelease|unsafeClaim)|stack_chk' | cut -c1-170; }
-          cls() { awk -v k="$1" '$1=="@interface" && $2==k {p=1} p {print} p && /^@end/ {exit}' nc.h | grep -E '^@interface|^[-+]' | grep -vE 'cxx_|description|superclass' | grep -Ei "${2:-.}" | cut -c1-170; }
+          for f in UserNotificationsUIKit PlatterKit; do ipsw class-dump "$D" "$P/$f.framework/$f" > "$f.h" 2>"$f.err" || true; done
+          ipsw class-dump "$D" "$P/Settings/DisplayAndBrightnessSettings.framework/DisplayAndBrightnessSettings" > dbs.h 2>dbs.err || true
+          cat UserNotificationsUIKit.h PlatterKit.h > nc.h
+          full() { grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev '^(stp|ldp|pacibsp|retab|autibsp|nop|brk|eor|tbz)|objc_(retain|release|autorelease|unsafeClaim)|stack_chk' | cut -c1-170; }
           dis() { ipsw dyld disass "$D" --symbol "$1" 2>/dev/null | full; }
+          block() { awk -v k="$2" '$1=="@interface" && $2==k {p=1} p {print} p && /^@end/ {exit}' "$1" | grep -vE 'cxx_|debugDescription|superclass' | cut -c1-170; }
           {
-            echo "### lock manager"
+            echo "### appearance"
             echo '~~~'
-            cls SBLockScreenManager 'interface|init|shared|isUILocked'
-            for s in '+[SBLockScreenManager sharedInstance]' '+[SBLockScreenManager sharedInstanceIfExists]' '+[SBLockScreenManager _sharedInstanceCreateIfNeeded:]'; do
-              echo "=== $s"; dis "$s" | head -50
-            done
+            block dbs.h DBSDeviceAppearanceOptionView
+            block dbs.h DBSDeviceAppearanceOptionView | grep -E '^[-+]\[' | sed 's/;$//' | grep -vE 'delegate|Delegate' > a.txt
+            while IFS= read -r s; do echo "=== $s"; dis "$s" | head -260; done < a.txt | head -c 120000
             echo '~~~'
-            echo "### hint callers"
+            echo "### swipe"
             echo '~~~'
-            for k in NCNotificationRootList NCNotificationMasterList NCNotificationStructuredSectionList; do
-              cls $k > "$k.m"; cat "$k.m"
-            done
-            cat NCNotificationRootList.m NCNotificationMasterList.m NCNotificationStructuredSectionList.m | grep -E '^[-+]\[' | sed 's/;$//' | awk '!seen[$0]++' > syms.txt
-            wc -l < syms.txt
-            while IFS= read -r s; do
-              dis "$s" > one.txt
-              if echo "$s" | grep -qE 'init|SectionList|sectionList|headerViewForNotificationList|updateSectionList' || grep -qE 'EmptySectionHint|RevealHint|forceRevealed|ForceRevealed' one.txt; then
-                echo "=== $s"; head -130 one.txt
-              fi
-            done < syms.txt | head -c 400000
+            grep -E '^@interface' nc.h | grep -Ei 'swipe|actionbutton|NotificationListCell|CellAction' | cut -c1-150
+            grep -hE '^[-+]\[' nc.h | grep -Ei 'swipeInteraction|actionButtonsView|ActionButtonItem|SwipeAction|defaultActionButton|actionsForSwipe|supplementaryAction|configureActionButton|trailingAction|TitleForAction|ActionsForCell|cellActions' | sed 's/;$//' | awk '!seen[$0]++' > s.txt
+            wc -l < s.txt; cat s.txt
+            grep -E 'NCNotificationListCell |NCNotificationGroupList |PLSwipeInteraction|NCNotificationViewController |PLPlatterActionButton ' s.txt > t.txt
+            grep -iE 'actionButton|SwipeAction' s.txt >> t.txt
+            awk '!seen[$0]++' t.txt | head -70 > u.txt
+            while IFS= read -r s; do echo "=== $s"; dis "$s" | head -150; done < u.txt | head -c 300000
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
