@@ -7,64 +7,74 @@ jobs:
     steps:
       - name: Install ipsw
         run: brew install blacktop/tap/ipsw && ipsw version
-      - name: Analyze
+      - name: Extract
         run: |
           set -u
-          mkdir -p out work && cd work
-          IMG=/System/Library/PrivateFrameworks/Settings/WallpaperSettings.framework/WallpaperSettings
+          mkdir -p work && cd work
           fetch() {
-            echo "== fetch $1 $2 =="
             URL=$(ipsw download ipsw --device "$1" --version "$2" --urls | grep -Eo 'https://[^ "]+\.ipsw' | head -1)
-            echo "$URL"
             mkdir -p "$3"
-            ipsw extract --dyld --dyld-arch arm64e --remote "$URL" --output "$3" 2>&1 | tail -15
-            find "$3" -name 'dyld_shared_cache_arm64e*' | head -3
-            df -h . | tail -1
+            ipsw extract --dyld --dyld-arch arm64e --remote "$URL" --output "$3" 2>&1 | tail -3
           }
           fetch iPad11,1 16.6 ios16
           fetch iPhone12,8 17.4.1 ios17
+      - name: Analyze
+        run: |
+          set -u
+          cd work
           D16=$(find ios16 -name dyld_shared_cache_arm64e | head -1)
           D17=$(find ios17 -name dyld_shared_cache_arm64e | head -1)
-          echo "D16=$D16 D17=$D17"
           test -n "$D16" && test -n "$D17"
-
-          echo "== load commands =="
-          ipsw dyld macho "$D16" "$IMG" --loads --no-color > ../out/loads16.txt 2>&1 || tail -20 ../out/loads16.txt
-          grep -E 'LC_(LOAD|LOAD_WEAK|REEXPORT|LOAD_UPWARD)_DYLIB' ../out/loads16.txt | grep -Eo '/(System|usr)/[^ ]+' | sort -u > ../out/deps.txt
-          wc -l ../out/deps.txt
-          ipsw dyld info "$D17" --dylibs --no-color > ../out/images17.txt 2>&1 || head -20 ../out/images17.txt
-          wc -l ../out/images17.txt
-          echo "== dependencies missing on 17 =="
-          while read -r dep; do grep -qF "$dep" ../out/images17.txt || echo "MISSING $dep"; done < ../out/deps.txt | tee ../out/missing-libs.txt
-          echo "total deps: $(wc -l < ../out/deps.txt), missing: $(wc -l < ../out/missing-libs.txt)"
-
-          echo "== extract =="
-          ipsw dyld extract "$D16" "$IMG" --objc --stubs --slide --output ext --force 2>&1 | tail -15
-          BIN=$(find ext -type f -name WallpaperSettings | head -1)
-          echo "BIN=$BIN"
-          if [ -n "$BIN" ]; then
-            ls -l "$BIN"; file "$BIN"
-            nm -u "$BIN" | awk '{print $NF}' | sort -u > ../out/imports16.txt
-            wc -l ../out/imports16.txt
-            : > exports17.txt
-            while read -r dep; do
-              ipsw dyld macho "$D17" "$dep" --symbols --no-color 2>/dev/null | grep -Eo '_[A-Za-z0-9_$.]+' >> exports17.txt || true
-            done < ../out/deps.txt
-            sort -u -o exports17.txt exports17.txt
-            wc -l exports17.txt
-            comm -23 ../out/imports16.txt exports17.txt > ../out/missing-symbols.txt
-            echo "imports: $(wc -l < ../out/imports16.txt), not found on 17: $(wc -l < ../out/missing-symbols.txt)"
-            head -150 ../out/missing-symbols.txt
-            echo "== try dlopen-style check on the runner =="
-            otool -hv "$BIN" | tail -3
-            codesign -dv "$BIN" 2>&1 | head -5
-          fi
-
-          echo "== classes of the old picker =="
-          ipsw dyld macho "$D16" "$IMG" --objc --no-color > ../out/objc16.txt 2>&1 || true
-          grep -E '^@interface' ../out/objc16.txt | head -80
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: recon-report
-          path: out
+          cat > pick.py <<'EOF'
+          import sys, re
+          t = open(sys.argv[1], errors='replace').read()
+          want = sys.argv[2].split(',')
+          for b in re.split(r'(?m)^(?=@interface )', t):
+              m = re.match(r'@interface (\S+)(.*)', b)
+              if m and m.group(1) in want and '(' not in m.group(2)[:3]:
+                  end = b.find('@end')
+                  body = b[:end + 4] if end >= 0 else b[:6000]
+                  print('\n'.join(l for l in body.split('\n') if not l.startswith('@property'))[:7000])
+          EOF
+          WANT=PUAlbumListViewController,PUPhotosAlbumViewController,PUAlbumListViewControllerSpec,PUAlbumListViewControllerPhoneSpec,PUAlbumListTableViewController
+          for tag in 17 16; do
+            eval DSC=\$D$tag
+            echo "### PhotosUI classes on iOS $tag" >> "$GITHUB_STEP_SUMMARY"
+            echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+            ipsw dyld macho "$DSC" /System/Library/PrivateFrameworks/PhotosUIPrivate.framework/PhotosUIPrivate --objc --no-color > pui$tag.txt 2> pui$tag.err || true
+            python3 pick.py pui$tag.txt "$WANT" | head -c 22000 >> "$GITHUB_STEP_SUMMARY"
+            echo "dump bytes: $(wc -c < pui$tag.txt)" >> "$GITHUB_STEP_SUMMARY"
+            tail -3 pui$tag.err >> "$GITHUB_STEP_SUMMARY"
+            echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          done
+          : > dis.txt
+          dis() {
+            echo "=============== $1" >> dis.txt
+            ipsw dyld disass "$D16" --symbol "$1" --image WallpaperSettings --no-color > one.txt 2> one.err || true
+            if [ ! -s one.txt ]; then ipsw dyld disass "$D16" --symbol "$1" --no-color > one.txt 2> one.err || true; fi
+            if [ -s one.txt ]; then head -${2:-90} one.txt | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} +//' >> dis.txt; else tail -3 one.err >> dis.txt; fi
+          }
+          C=WallpaperAlbumListTableViewController
+          dis "-[$C initWithSpec:]" 70
+          dis "-[$C tableViewStyle]" 15
+          dis "-[$C filteringAssetTypes]" 15
+          dis "-[$C _updateLayout]" 120
+          dis "-[$C tableView:numberOfRowsInSection:]" 40
+          dis "-[$C tableView:titleForHeaderInSection:]" 50
+          dis "-[$C tableView:heightForRowAtIndexPath:]" 60
+          dis "-[$C tableView:cellForRowAtIndexPath:]" 200
+          dis "-[WallpaperAlbumListTableViewControllerSpec thumbnailSize]" 30
+          dis "-[WallpaperAlbumListTableViewControllerSpec cellHeight]" 30
+          dis "-[WallpaperMagicTableViewCellSpec magicButtonVerticalMargin]" 15
+          dis "-[WallpaperMagicTableViewCellSpec magicLabelHeight]" 15
+          dis "-[WallpaperMagicTableViewCellPhoneSpec magicButtonHorizontalMarginForWidth:]" 40
+          dis "-[WSBundleCollectionsTableViewCell _configureView]" 110
+          dis "-[WSBundleCollectionOptionView _configureView]" 170
+          dis "-[WallpaperGridViewController initWithWallperBundleCollection:]" 80
+          dis "-[WallpaperGridViewController viewDidLoad]" 70
+          dis "-[WallpaperPhotoCell _configureView]" 90
+          echo "### Disassembly of the iPadOS 16 picker" >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          head -c 90000 dis.txt >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          wc -c dis.txt "$GITHUB_STEP_SUMMARY"
