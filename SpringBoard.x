@@ -35,7 +35,7 @@ static char kOWWindowKey, kOWCoverKey, kOWCaptureKey;
 // role 0: окно обоев, 1: всегда экран блокировки, 2: копия для дока (без роликов)
 @interface OWWallView : UIImageView
 @property (nonatomic) NSInteger role;
-@property (nonatomic) NSInteger mode;   // 1: только для неподвижных обоев, 2: только для Dynamic и Live
+@property (nonatomic) NSInteger mode;   // 1: все обои, кроме Live, 2: только Live
 @property (nonatomic, strong) OWBubblesView *bubbles;
 @property (nonatomic, copy) NSDictionary *spec;
 @property (nonatomic, strong) UIView *dim;
@@ -107,7 +107,7 @@ static char kOWWindowKey, kOWCoverKey, kOWCaptureKey;
     BOOL dimmed = sOWDim && night;
     self.dim.hidden = !dimmed;
     // Системные обои тоже затемняются: в окне обоев остаётся один полупрозрачный слой
-    BOOL moving = sOWLockBokeh != nil || sOWLockLive != nil;
+    BOOL moving = sOWLockLive != nil;
     self.hidden = (image == nil && !(dimmed && self.role == 0)) || (self.mode == 1 && moving) || (self.mode == 2 && !moving);
 
     NSDictionary *wanted = image ? (lock ? sOWLockBokeh : sOWHomeBokeh) : nil;
@@ -188,7 +188,7 @@ static void OWCoverCaptures(UIView *view, NSInteger depth) {
     for (UIView *sub in [view.subviews copy]) OWCoverCaptures(sub, depth - 1);
 }
 
-// Копии обоев, которые экран блокировки сдвигает при разблокировке. С ними неподвижные обои
+// Копии обоев, которые экран блокировки сдвигает при разблокировке. С ними Stills и Dynamic
 // сохраняют системный переход шторки: размытие, пока палец не отпущен.
 static void OWCoverEffect(UIView *effect) {
     if (![effect.window isKindOfClass:NSClassFromString(@"SBCoverSheetWindow")]) return;
@@ -211,8 +211,8 @@ static void OWCoverEffect(UIView *effect) {
     if (!CGRectEqualToRect(view.frame, host.bounds)) view.frame = host.bounds;
 }
 
-// Dynamic и Live лежат внутри самой шторки, под часами и уведомлениями: едут за пальцем и закрывают
-// размытый фон, иначе анимация начинается только после отпускания, а Live выглядит темнее
+// Live лежит внутри самой шторки, под часами и уведомлениями: едет за пальцем и закрывает
+// размытый фон, иначе ролик, пока палец не отпущен, выглядит темнее
 static void OWCoverSheet(UIViewController *controller) {
     UIView *host = controller.viewIfLoaded;
     if (!host) return;
@@ -345,7 +345,7 @@ static void OWWriteReport(void) {
     sOWReady = YES;
     OWCopyIcons(YES);
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"OW15 1.4.1 SB, iOS %@\n", UIDevice.currentDevice.systemVersion];
+    [out appendFormat:@"OW15 1.4.2 SB, iOS %@\n", UIDevice.currentDevice.systemVersion];
     [out appendFormat:@"lockImg=%d homeImg=%d lockShown=%d\n", sOWLock != nil, sOWHome != nil, sOWLockShown];
     [out appendFormat:@"dim=%d night=%d bubblesLock=%d bubblesHome=%d\n", sOWDim, OWSystemDark(), sOWLockBokeh != nil, sOWHomeBokeh != nil];
     [out appendFormat:@"tiltLock=%d tiltHome=%d icons=%ld\n", sOWLockTilt, sOWHomeTilt, (long)sOWIcons];
