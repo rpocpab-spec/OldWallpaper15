@@ -5,6 +5,8 @@
 #import <dlfcn.h>
 
 BOOL OWUILocked(void);
+BOOL OWIsQuiet(id request);
+NSString *const OWQuietText = @"Calls and notifications will be silenced while your iPhone is locked.";
 
 @interface NCNotificationGroupList : NSObject
 - (id)_requestForListCell:(id)cell;
@@ -13,12 +15,13 @@ BOOL OWUILocked(void);
 - (UIAction *)_openActionForRequest:(id)request;
 - (void)_performAction:(id)action forNotificationRequest:(id)request withCompletion:(id)completion;
 @end
-@interface CSCombinedListViewController : UIViewController
-- (void)forceNotificationHistoryRevealed:(BOOL)revealed animated:(BOOL)animated;
+@interface NCNotificationStructuredListViewController : UIViewController
 @end
-@interface CSNotificationAdjunctListViewController : UIViewController
-- (UIStackView *)_stackView;
-- (void)_didUpdateDisplay;
+@interface NCNotificationMasterList : NSObject
+@end
+@interface NCNotificationListView : UIScrollView
+@end
+@interface CSCombinedListViewController : UIViewController
 @end
 
 static id OWAsk(id target, NSString *name) {
@@ -171,6 +174,8 @@ static UIVisualEffectView *OWMaterial(UIBlurEffectStyle style, CGFloat radius) {
 }
 @end
 
+static void OWQuietOff(void);
+
 static UIView *OWFindView(UIView *view, Class wanted) {
     if ([view isKindOfClass:wanted]) return view;
     for (UIView *sub in view.subviews) {
@@ -183,6 +188,11 @@ static UIView *OWFindView(UIView *view, Class wanted) {
 static void OWShowRequest(NCNotificationGroupList *list, id request) {
     UIView *cell = [list _currentCellForNotificationRequest:request];
     if (![cell isKindOfClass:UIView.class] || !cell.window) return;
+    if (OWIsQuiet(request)) {
+        [OW13LongLook showIn:cell.window icon:nil app:@"Do Not Disturb" title:nil body:OWQuietText
+            actions:@[@"Turn Off"] handlers:@[^{ OWQuietOff(); }]];
+        return;
+    }
     UIView *look = OWFindView(cell, NSClassFromString(@"NCNotificationShortLookView"));
     id content = OWAsk(request, @"content");
     NSString *app = OWAsk(content, @"header") ?: OWAsk(content, @"defaultHeader");
@@ -194,11 +204,7 @@ static void OWShowRequest(NCNotificationGroupList *list, id request) {
     NSArray *actions = OWAsk(request, @"defaultEnvironmentActions");
     for (id action in [actions isKindOfClass:NSArray.class] ? actions : @[]) {
         NSString *name = OWAsk(action, @"title");
-        // действиям с вводом текста нужно поле ввода, их оставляем системному разворачиванию
-        SEL behavior = NSSelectorFromString(@"behavior");
         if (![name isKindOfClass:NSString.class] || !name.length) continue;
-        if ([action respondsToSelector:behavior]
-            && ((NSUInteger (*)(id, SEL))[action methodForSelector:behavior])(action, behavior) == 1) continue;
         [titles addObject:name];
         [handlers addObject:^{
             [list _performAction:action forNotificationRequest:request withCompletion:^(BOOL done) {}];
@@ -207,12 +213,30 @@ static void OWShowRequest(NCNotificationGroupList *list, id request) {
     [OW13LongLook showIn:cell.window icon:icon app:app title:title body:body actions:titles handlers:handlers];
 }
 
-// ---------- Карточка «Do Not Disturb» ----------
-static NSString *const kOWQuiet = @"Calls and notifications will be silenced while your iPhone is locked.";
+// ---------- Настоящее уведомление «Do Not Disturb» ----------
+// Запрос кладём прямо в список шторки: баннер, звук и включение экрана при этом не участвуют,
+// а свайп с «View» и «Clear» остаётся системным. «Open» у этой карточки нет.
+static NSString *const kOWQuietID = @"com.local.oldwallpaper15.quiet";
 static BOOL sQuiet, sQuietCleared;
-static __weak CSNotificationAdjunctListViewController *sAdjunct;
+static __weak NCNotificationStructuredListViewController *sList;
+static id sRequest;
+static UILabel *sOlder;
 
-static void OWQuietUpdate(void);
+BOOL OWIsQuiet(id request) {
+    return [OWAsk(request, @"notificationIdentifier") isEqual:kOWQuietID];
+}
+
+static void OWSend(id target, NSString *name, id argument) {
+    SEL selector = NSSelectorFromString(name);
+    if (![target respondsToSelector:selector]) return;
+    ((void (*)(id, SEL, id))[target methodForSelector:selector])(target, selector, argument);
+}
+
+static BOOL OWHolds(id section, id request) {
+    SEL selector = NSSelectorFromString(@"containsNotificationRequest:");
+    if (!request || ![section respondsToSelector:selector]) return NO;
+    return ((BOOL (*)(id, SEL, id))[section methodForSelector:selector])(section, selector, request);
+}
 
 static void OWQuietOff(void) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -227,147 +251,166 @@ static void OWQuietOff(void) {
     });
 }
 
-@interface OW13Quiet : UIView <UIScrollViewDelegate>
-@end
-
-@implementation OW13Quiet {
-    UIScrollView *_scroll;
-    UIVisualEffectView *_card, *_buttons;
-    UILabel *_head, *_text;
-    UIImageView *_moon;
-    UIView *_split;
-    UIButton *_view, *_clear;
+static id OWAction(NSString *identifier, NSString *title) {
+    id action = [NSClassFromString(@"NCMutableNotificationAction") new];
+    [action setValue:identifier forKey:@"identifier"];
+    [action setValue:title forKey:@"title"];
+    return action;
 }
 
-- (instancetype)initWithFrame:(CGRect)frame {
-    if ((self = [super initWithFrame:frame])) {
-        self.translatesAutoresizingMaskIntoConstraints = NO;
-        _scroll = [UIScrollView new];
-        _scroll.showsHorizontalScrollIndicator = NO;
-        _scroll.alwaysBounceHorizontal = YES;
-        _scroll.scrollsToTop = NO;
-        _scroll.clipsToBounds = NO;
-        _scroll.delegate = self;
-        [self addSubview:_scroll];
-        _card = OWMaterial(UIBlurEffectStyleSystemThinMaterialDark, 13);
-        _head = OWLabel(@"DO NOT DISTURB", 13, [UIColor colorWithWhite:1 alpha:0.5]);
-        _text = OWLabel(kOWQuiet, 15, UIColor.whiteColor);
-        _moon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"moon.fill"]];
-        _moon.contentMode = UIViewContentModeScaleAspectFit;
-        _moon.tintColor = UIColor.whiteColor;
-        for (UIView *view in @[_head, _text, _moon]) [_card.contentView addSubview:view];
-        [_card addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(held:)]];
-        [_scroll addSubview:_card];
-        _buttons = OWMaterial(UIBlurEffectStyleSystemThinMaterialDark, 13);
-        _view = [self button:@"View" action:@selector(open)];
-        _clear = [self button:@"Clear" action:@selector(clear)];
-        _split = [UIView new];
-        _split.backgroundColor = [UIColor colorWithWhite:1 alpha:0.35];
-        [_buttons.contentView addSubview:_split];
-        [_scroll addSubview:_buttons];
-    }
-    return self;
+static id OWQuietRequest(void) {
+    id request = [NSClassFromString(@"NCMutableNotificationRequest") new];
+    id content = [NSClassFromString(@"NCMutableNotificationContent") new];
+    id options = [NSClassFromString(@"NCMutableNotificationOptions") new];
+    if (!request || !content || !options) return nil;
+    [content setValue:@"Do Not Disturb" forKey:@"header"];
+    [content setValue:@"Do Not Disturb" forKey:@"defaultHeader"];
+    [content setValue:OWQuietText forKey:@"message"];
+    [content setValue:[NSDate date] forKey:@"date"];
+    [request setValue:@"com.apple.donotdisturb" forKey:@"sectionIdentifier"];
+    [request setValue:kOWQuietID forKey:@"notificationIdentifier"];
+    [request setValue:kOWQuietID forKey:@"threadIdentifier"];
+    // дата в будущем держит карточку выше остальных уведомлений
+    [request setValue:[NSDate dateWithTimeIntervalSinceNow:365 * 86400] forKey:@"timestamp"];
+    [request setValue:[NSSet setWithObjects:@"BulletinDestinationNotificationCenter",
+        @"BulletinDestinationLockScreen", nil] forKey:@"requestDestinations"];
+    [request setValue:content forKey:@"content"];
+    [request setValue:options forKey:@"options"];
+    [request setValue:OWAction(@"ow15.clear", @"Clear") forKey:@"clearAction"];
+    NSString *__unsafe_unretained *environment =
+        (NSString *__unsafe_unretained *)dlsym(RTLD_DEFAULT, "NCNotificationActionEnvironmentDefault");
+    if (environment && *environment)
+        [request setValue:@{*environment: @[OWAction(@"ow15.off", @"Turn Off")]} forKey:@"supplementaryActions"];
+    return request;
 }
 
-- (UIButton *)button:(NSString *)title action:(SEL)action {
-    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-    button.titleLabel.font = [UIFont systemFontOfSize:15];
-    [button setTitle:title forState:UIControlStateNormal];
-    [button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-    [_buttons.contentView addSubview:button];
-    return button;
-}
-
-// список виджетов над уведомлениями спрашивает это у каждой своей строки
-- (id)contentHost { return nil; }
-- (void)setSizeToMimic:(CGSize)size {}
-- (CGSize)sizeToMimic { return self.bounds.size; }
-
-- (CGFloat)shift { return 144 + 8; }
-
-- (void)layoutSubviews {
-    [super layoutSubviews];
-    CGFloat width = self.bounds.size.width, height = self.bounds.size.height;
-    _scroll.frame = self.bounds;
-    _scroll.contentSize = CGSizeMake(width + [self shift], height);
-    _card.frame = CGRectMake(0, 0, width, height);
-    _head.frame = CGRectMake(12, 11, width - 76, 18);
-    _text.frame = CGRectMake(12, 36, width - 76, 56);
-    _moon.frame = CGRectMake(width - 44, height / 2 - 9, 24, 24);
-    _buttons.frame = CGRectMake(width + 8, 0, 144, height);
-    _view.frame = CGRectMake(0, 0, 72, height);
-    _clear.frame = CGRectMake(72, 0, 72, height);
-    _split.frame = CGRectMake(72, 0, 1 / UIScreen.mainScreen.scale, height);
-    _buttons.alpha = MIN(1, MAX(0, _scroll.contentOffset.x / [self shift]));
-}
-
-- (void)scrollViewDidScroll:(UIScrollView *)scroll {
-    _buttons.alpha = MIN(1, MAX(0, scroll.contentOffset.x / [self shift]));
-}
-
-- (void)scrollViewWillEndDragging:(UIScrollView *)scroll withVelocity:(CGPoint)velocity
-              targetContentOffset:(inout CGPoint *)target {
-    BOOL open = velocity.x > 0.2 || (velocity.x > -0.2 && scroll.contentOffset.x > [self shift] / 2);
-    target->x = open ? [self shift] : 0;
-}
-
-- (void)held:(UILongPressGestureRecognizer *)press {
-    if (press.state == UIGestureRecognizerStateBegan) [self open];
-}
-
-- (void)open {
-    [_scroll setContentOffset:CGPointZero animated:YES];
-    [OW13LongLook showIn:self.window icon:nil app:@"Do Not Disturb" title:nil body:kOWQuiet
-        actions:@[@"Turn Off"] handlers:@[^{ OWQuietOff(); }]];
-}
-
-- (void)clear {
-    sQuietCleared = YES;
-    OWQuietUpdate();
-}
-@end
-
-static OW13Quiet *sCard;
-
-static void OWQuietUpdate(void) {
-    CSNotificationAdjunctListViewController *adjunct = sAdjunct;
-    if (!adjunct || !adjunct.isViewLoaded) return;
-    if (![adjunct respondsToSelector:@selector(_stackView)]) return;
-    UIStackView *stack = [adjunct _stackView];
-    if (![stack isKindOfClass:UIStackView.class]) return;
+// refresh: вернуть карточку наверх, если после разблокировки система убрала её к старым уведомлениям
+static void OWQuietSync(BOOL refresh) {
+    NCNotificationStructuredListViewController *list = sList;
+    if (!list) return;
     BOOL wanted = sQuiet && !sQuietCleared;
-    BOOL shown = sCard.superview == stack;
-    if (wanted == shown) return;
-    if (wanted) {
-        [sCard removeFromSuperview];
-        sCard = [[OW13Quiet alloc] initWithFrame:CGRectZero];
-        [stack insertArrangedSubview:sCard atIndex:0];
-        [NSLayoutConstraint activateConstraints:@[
-            [sCard.widthAnchor constraintEqualToAnchor:stack.layoutMarginsGuide.widthAnchor],
-            [sCard.heightAnchor constraintEqualToConstant:101]]];
-    } else {
-        [sCard removeFromSuperview];
-        sCard = nil;
+    @try {
+        id incoming = OWAsk(OWAsk(list, @"masterList"), @"incomingSectionList");
+        if (sRequest && (!wanted || (refresh && !OWHolds(incoming, sRequest)))) {
+            id old = sRequest;
+            OWSend(list, @"removeNotificationRequest:", old);
+            sRequest = nil;
+        }
+        if (wanted && !sRequest) {
+            sRequest = OWQuietRequest();
+            if (sRequest) OWSend(list, @"insertNotificationRequest:", sRequest);
+        }
+    } @catch (NSException *exception) {
+        NSLog(@"[OW15] Do Not Disturb: %@", exception);
     }
-    if ([adjunct respondsToSelector:@selector(_didUpdateDisplay)]) [adjunct _didUpdateDisplay];
+}
+
+static void OWQuietRun(id action) {
+    NSString *identifier = OWAsk(action, @"identifier");
+    if ([identifier isEqual:@"ow15.off"]) {
+        OWQuietOff();
+    } else if ([identifier isEqual:@"ow15.clear"]) {
+        sQuietCleared = YES;
+        dispatch_async(dispatch_get_main_queue(), ^{ OWQuietSync(NO); });
+    }
+}
+
+// ---------- Что система умеет развернуть сама ----------
+// мини-окно приложения (как у «Сообщений» и Telegram) даёт расширение уведомлений внутри приложения
+static BOOL OWHasExtension(NSString *bundle, NSString *category) {
+    if (![bundle isKindOfClass:NSString.class] || ![category isKindOfClass:NSString.class] || !category.length) return NO;
+    Class cls = NSClassFromString(@"LSApplicationProxy");
+    SEL find = NSSelectorFromString(@"applicationProxyForIdentifier:");
+    if (![cls respondsToSelector:find]) return NO;
+    id proxy = ((id (*)(id, SEL, id))[cls methodForSelector:find])(cls, find, bundle);
+    NSURL *app = OWAsk(proxy, @"bundleURL");
+    if (![app isKindOfClass:NSURL.class]) return NO;
+    NSString *folder = [app.path stringByAppendingPathComponent:@"PlugIns"];
+    for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:folder error:NULL]) {
+        NSString *path = [[folder stringByAppendingPathComponent:name] stringByAppendingPathComponent:@"Info.plist"];
+        NSDictionary *extension = [NSDictionary dictionaryWithContentsOfFile:path][@"NSExtension"];
+        if (![extension[@"NSExtensionPointIdentifier"] isEqual:@"com.apple.usernotifications.content-extension"]) continue;
+        id supported = extension[@"NSExtensionAttributes"][@"UNNotificationExtensionCategory"];
+        if ([supported isEqual:category]) return YES;
+        if ([supported isKindOfClass:NSArray.class] && [supported containsObject:category]) return YES;
+    }
+    return NO;
+}
+
+static BOOL OWSystemExpands(id request) {
+    if (OWIsQuiet(request)) return NO;
+    NSArray *actions = OWAsk(request, @"defaultEnvironmentActions");
+    if ([actions isKindOfClass:NSArray.class] && actions.count) return YES;
+    if (OWAsk(OWAsk(request, @"content"), @"attachmentImage")) return YES;
+    return OWHasExtension(OWAsk(request, @"sectionIdentifier"), OWAsk(request, @"categoryIdentifier"));
+}
+
+// ---------- Надпись «No Older Notifications» в шторке ----------
+// iOS 17 не раскрывает пустую историю, поэтому системная надпись не появляется — ставим свою.
+static NSUInteger OWOlderCount(void) {
+    id history = OWAsk(OWAsk(sList, @"masterList"), @"historySectionList");
+    SEL count = NSSelectorFromString(@"notificationCount");
+    if (![history respondsToSelector:count]) return 0;
+    return ((NSUInteger (*)(id, SEL))[history methodForSelector:count])(history, count);
+}
+
+static void OWWalk(UIView *view, UIView *list, CGFloat *bottom, BOOL *systemHint) {
+    if (view.hidden || view.alpha < 0.01 || view == sOlder) return;
+    NSString *name = NSStringFromClass([view class]);
+    if ([name isEqualToString:@"NCNotificationListCell"]) {
+        *bottom = MAX(*bottom, CGRectGetMaxY([view convertRect:view.bounds toView:list]));
+        return;
+    }
+    if ([name isEqualToString:@"NCNotificationListSectionRevealHintView"]) {
+        UIView *label = OWAsk(view, @"revealHintTitle");
+        if (label && !label.hidden && label.alpha > 0.01) *systemHint = YES;
+    }
+    for (UIView *sub in view.subviews) OWWalk(sub, list, bottom, systemHint);
+}
+
+static void OWOlderUpdate(void) {
+    UIView *list = OWAsk(sList, @"masterListView");
+    if (![list isKindOfClass:UIView.class]) return;
+    CGFloat bottom = 0;
+    BOOL systemHint = NO;
+    for (UIView *sub in list.subviews) OWWalk(sub, list, &bottom, &systemHint);
+    BOOL wanted = !OWUILocked() && !systemHint && OWOlderCount() == 0;
+    if (!wanted) {
+        sOlder.hidden = YES;
+        return;
+    }
+    if (!sOlder) {
+        sOlder = OWLabel(@"No Older Notifications", 16, UIColor.whiteColor);
+        sOlder.textAlignment = NSTextAlignmentCenter;
+        sOlder.layer.shadowColor = UIColor.blackColor.CGColor;
+        sOlder.layer.shadowOpacity = 0.25;
+        sOlder.layer.shadowRadius = 3;
+        sOlder.layer.shadowOffset = CGSizeZero;
+    }
+    if (sOlder.superview != list) [list addSubview:sOlder];
+    sOlder.hidden = NO;
+    CGFloat y = bottom > 0 ? bottom + 20 : round(list.bounds.size.height * 0.4);
+    CGRect frame = CGRectMake(0, y, list.bounds.size.width, 21);
+    if (!CGRectEqualToRect(sOlder.frame, frame)) sOlder.frame = frame;
+}
+
+static void OWOlderSoon(void) {
+    static BOOL queued;
+    if (queued) return;
+    queued = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        queued = NO;
+        OWOlderUpdate();
+    });
 }
 
 NSString *OWShadeReport(void) {
-    return [NSString stringWithFormat:@"shade: quiet=%d cleared=%d adjunct=%d card=%d frame=%@\n", sQuiet, sQuietCleared,
-        sAdjunct != nil, sCard.window != nil, NSStringFromCGRect([sCard convertRect:sCard.bounds toView:nil])];
-}
-
-// ---------- Надпись «No Older Notifications» сразу видна в шторке ----------
-static char kOWForcedKey;
-
-static void OWHistory(CSCombinedListViewController *list) {
-    if (![list respondsToSelector:@selector(forceNotificationHistoryRevealed:animated:)]) return;
-    BOOL unlocked = !OWUILocked();
-    BOOL forced = [objc_getAssociatedObject(list, &kOWForcedKey) boolValue];
-    if (!unlocked && !forced) return;
-    objc_setAssociatedObject(list, &kOWForcedKey, @(unlocked), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [list forceNotificationHistoryRevealed:unlocked animated:NO];
+    id master = OWAsk(sList, @"masterList");
+    return [NSString stringWithFormat:
+        @"shade: quiet=%d cleared=%d list=%d request=%d incoming=%d older=%lu label=%d shown=%d frame=%@\n",
+        sQuiet, sQuietCleared, sList != nil, sRequest != nil,
+        OWHolds(OWAsk(master, @"incomingSectionList"), sRequest), (unsigned long)OWOlderCount(),
+        sOlder.superview != nil, sOlder != nil && !sOlder.hidden, NSStringFromCGRect(sOlder.frame)];
 }
 
 %group OWShade
@@ -375,8 +418,9 @@ static void OWHistory(CSCombinedListViewController *list) {
 %hook NCNotificationGroupList
 // свайп вправо: «Open»
 - (BOOL)shouldShowDefaultActionForNotificationListCell:(id)cell {
-    if (%orig) return YES;
     id request = [self _requestForListCell:cell];
+    if (OWIsQuiet(request)) return NO;
+    if (%orig) return YES;
     return request && OWAsk(request, @"defaultAction") && [self _allowPanningForRequest:request];
 }
 - (id)defaultActionForNotificationListCell:(id)cell {
@@ -385,10 +429,10 @@ static void OWHistory(CSCombinedListViewController *list) {
     return %orig;
 }
 
-// «View»: показываем уведомление сами в развёрнутом виде iOS 13
+// «View»: сообщения и приложения с действиями разворачивает система, остальное — мы в виде iOS 13
 - (id)_presentLongLookActionWithViewTitleForRequest:(id)request {
     UIAction *original = %orig;
-    if (![original isKindOfClass:UIAction.class]) return original;
+    if (![original isKindOfClass:UIAction.class] || OWSystemExpands(request)) return original;
     __weak NCNotificationGroupList *weakSelf = self;
     return [UIAction actionWithTitle:original.title image:nil identifier:original.identifier handler:^(UIAction *action) {
         NCNotificationGroupList *list = weakSelf;
@@ -397,9 +441,57 @@ static void OWHistory(CSCombinedListViewController *list) {
 }
 %end
 
+%hook NCNotificationStructuredListViewController
+- (void)viewDidLoad {
+    %orig;
+    sList = self;
+    dispatch_async(dispatch_get_main_queue(), ^{ OWQuietSync(NO); });
+}
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    sList = self;
+    OWOlderSoon();
+}
+// действия нашего уведомления выполняем сами: приложения-отправителя у него нет
+- (void)notificationListComponent:(id)component requestPermissionToExecuteAction:(id)action
+        forNotificationRequest:(id)request withParameters:(id)parameters completion:(id)completion {
+    if (!OWIsQuiet(request)) { %orig; return; }
+    if (completion) ((void (^)(BOOL))completion)(YES);
+}
+- (void)notificationListComponent:(id)component requestsExecuteAction:(id)action forNotificationRequest:(id)request
+        requestAuthentication:(BOOL)authentication withParameters:(id)parameters completion:(id)completion {
+    if (!OWIsQuiet(request)) { %orig; return; }
+    OWQuietRun(action);
+    if (completion) ((void (^)(BOOL))completion)(YES);
+}
+%end
+
+%hook NCNotificationMasterList
+- (id)_sectionForNotificationRequest:(id)request {
+    if (OWIsQuiet(request)) {
+        id incoming = OWAsk(self, @"incomingSectionList");
+        if (incoming) return incoming;
+    }
+    return %orig;
+}
+%end
+
+%hook NCNotificationListView
+- (void)layoutSubviews {
+    %orig;
+    OWOlderSoon();
+}
+%end
+
 %hook CSCombinedListViewController
-- (void)viewWillAppear:(BOOL)animated { %orig; OWHistory(self); }
-- (void)viewDidAppear:(BOOL)animated { %orig; OWHistory(self); }
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        OWQuietSync(YES);
+        OWOlderSoon();
+    });
+}
+- (void)viewDidAppear:(BOOL)animated { %orig; OWOlderSoon(); }
 - (void)_updateActiveDNDState:(id)state {
     %orig;
     SEL active = NSSelectorFromString(@"isActive");
@@ -407,27 +499,7 @@ static void OWHistory(CSCombinedListViewController *list) {
     if ([state respondsToSelector:active]) quiet = ((BOOL (*)(id, SEL))[state methodForSelector:active])(state, active);
     if (quiet != sQuiet) sQuietCleared = NO;
     sQuiet = quiet;
-    dispatch_async(dispatch_get_main_queue(), ^{ OWQuietUpdate(); });
-}
-- (BOOL)interpretsViewAsAdjunctContent:(UIView *)view {
-    if (sCard && [view isDescendantOfView:sCard]) return YES;
-    return %orig;
-}
-%end
-
-%hook CSNotificationAdjunctListViewController
-- (void)viewDidLoad {
-    %orig;
-    sAdjunct = self;
-    dispatch_async(dispatch_get_main_queue(), ^{ OWQuietUpdate(); });
-}
-- (void)viewWillAppear:(BOOL)animated {
-    %orig;
-    sAdjunct = self;
-    OWQuietUpdate();
-}
-- (BOOL)isPresentingContent {
-    return %orig || sCard.superview != nil;
+    dispatch_async(dispatch_get_main_queue(), ^{ OWQuietSync(NO); });
 }
 %end
 
