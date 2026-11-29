@@ -218,16 +218,6 @@ static UIView *OWOverlay(BOOL lock, CGSize size) {
 // ---------- Настоящие «пузыри» Apple ----------
 // Способ запуска взят из LockScreenRestore (MIT License, Copyright (c) 2026 aronsz26),
 // https://github.com/Sini921/LockScreenRestore — текст лицензии см. в LICENSE-LockScreenRestore.
-@interface PBUIWallpaperConfiguration : NSObject
-- (instancetype)initWithVariant:(long long)variant type:(long long)type;
-- (void)setProceduralWallpaperInfo:(NSDictionary *)info;
-@end
-@interface PBUIBokehWallpaperView : UIView
-- (instancetype)initWithFrame:(CGRect)frame configuration:(id)configuration variant:(long long)variant
-                   cacheGroup:(id)group delegate:(id)delegate options:(unsigned long long)options;
-- (void)setAnimationEnabled:(BOOL)enabled;
-- (void)setWallpaperAnimationEnabled:(BOOL)enabled;
-@end
 @interface NSObject (OWBokeh)
 + (NSArray *)presetWallpaperOptions;
 @end
@@ -274,35 +264,6 @@ static UIImage *OWBokehThumb(NSDictionary *preset) {
     return [UIImage imageNamed:name inBundle:OWProcBundle() compatibleWithTraitCollection:nil];
 }
 
-static UIView *OWMakeBokeh(NSString *variant, CGRect frame) {
-    NSBundle *bundle = OWProcBundle();
-    Class configClass = NSClassFromString(@"PBUIWallpaperConfiguration");
-    Class viewClass = NSClassFromString(@"PBUIBokehWallpaperView");
-    BOOL a = [configClass instancesRespondToSelector:@selector(initWithVariant:type:)];
-    BOOL b = [configClass instancesRespondToSelector:@selector(setProceduralWallpaperInfo:)];
-    BOOL c = [viewClass instancesRespondToSelector:@selector(initWithFrame:configuration:variant:cacheGroup:delegate:options:)];
-    if (!bundle || !a || !b || !c) {
-        owBokehStatus = [NSString stringWithFormat:@"bundle=%d config=%d info=%d view=%d", bundle != nil, a, b, c];
-        return nil;
-    }
-    @try {
-        PBUIWallpaperConfiguration *config = [(PBUIWallpaperConfiguration *)[configClass alloc] initWithVariant:0 type:2];
-        [config setProceduralWallpaperInfo:@{
-            @"kSBUIMagicWallpaperIdentifierKey": @"Bokeh",
-            @"kSBUIMagicWallpaperPresetOptionsKey": @{@"bokehVariant": variant},
-        }];
-        PBUIBokehWallpaperView *view = [(PBUIBokehWallpaperView *)[viewClass alloc] initWithFrame:frame
-            configuration:config variant:0 cacheGroup:@"OldWallpaper15" delegate:nil options:0];
-        if ([view respondsToSelector:@selector(setAnimationEnabled:)]) [view setAnimationEnabled:YES];
-        else if ([view respondsToSelector:@selector(setWallpaperAnimationEnabled:)]) [view setWallpaperAnimationEnabled:YES];
-        if (!view) owBokehStatus = @"view=nil";
-        return view;
-    } @catch (NSException *e) {
-        owBokehStatus = e.description;
-        return nil;
-    }
-}
-
 // ---------- Предпросмотр: перемещение, масштаб, «Установить» ----------
 @interface OWPreviewController : UIViewController <UIScrollViewDelegate>
 @property (nonatomic, strong) UIImage *image;
@@ -310,11 +271,11 @@ static UIView *OWMakeBokeh(NSString *variant, CGRect frame) {
 @property (nonatomic, strong) UIImageView *imageView;
 @property (nonatomic, strong) id applier;   // удерживаем объект Apple до завершения
 @property (nonatomic, strong) UIButton *setButton;
-@property (nonatomic, copy) NSString *bokeh;          // имя варианта Dynamic
+@property (nonatomic, copy) NSDictionary *bokeh;      // цвета варианта Dynamic
 @property (nonatomic, strong) UIView *liveView;       // анимированный вид Apple
 @property (nonatomic, strong) UIImage *darkImage;     // тёмный вариант пары
 @property (nonatomic, copy) NSString *videoPath;      // ролик Live-обоев
-@property (nonatomic, strong) AVPlayerLayer *movie;
+@property (nonatomic, strong) OWMovieView *movie;
 @end
 
 @implementation OWPreviewController
@@ -335,7 +296,7 @@ static UIView *OWMakeBokeh(NSString *variant, CGRect frame) {
     [self.scroll addSubview:self.imageView];
 
     if (self.bokeh) {
-        self.liveView = OWMakeBokeh(self.bokeh, UIScreen.mainScreen.bounds);
+        self.liveView = [[OWBubblesView alloc] initWithFrame:UIScreen.mainScreen.bounds spec:self.bokeh];
         if (self.liveView) {
             self.scroll.hidden = YES;
             [self.view addSubview:self.liveView];
@@ -344,6 +305,8 @@ static UIView *OWMakeBokeh(NSString *variant, CGRect frame) {
 
     if (self.videoPath) {
         self.scroll.userInteractionEnabled = NO;
+        self.movie = [[OWMovieView alloc] initWithFrame:self.view.bounds path:self.videoPath];
+        [self.view addSubview:self.movie];
         [self.view addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(play:)]];
     }
 
@@ -391,6 +354,7 @@ static UIView *OWMakeBokeh(NSString *variant, CGRect frame) {
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     self.liveView.frame = self.view.bounds;
+    self.movie.frame = self.view.bounds;
     CGSize box = self.view.bounds.size;
     if (CGSizeEqualToSize(self.scroll.frame.size, box) && self.scroll.contentSize.width > 0) return;
     CGSize img = self.image.size;
@@ -404,11 +368,6 @@ static UIView *OWMakeBokeh(NSString *variant, CGRect frame) {
     self.scroll.contentOffset = CGPointMake((fill.width - box.width) / 2, (fill.height - box.height) / 2);
 }
 
-- (void)viewDidAppear:(BOOL)animated {
-    [super viewDidAppear:animated];
-    if (self.bokeh && !self.liveView && !self.presentedViewController)
-        OWAlert(self, @"Пузыри Apple не запустились", owBokehStatus);
-}
 
 - (UIView *)viewForZoomingInScrollView:(UIScrollView *)scrollView { return self.imageView; }
 - (BOOL)prefersStatusBarHidden { return YES; }
@@ -416,17 +375,8 @@ static UIView *OWMakeBokeh(NSString *variant, CGRect frame) {
 
 // Live-обои оживают при удержании пальца
 - (void)play:(UILongPressGestureRecognizer *)press {
-    if (press.state == UIGestureRecognizerStateChanged) return;
-    [self.movie removeFromSuperlayer];
-    self.movie = nil;
-    if (press.state != UIGestureRecognizerStateBegan) return;
-    AVPlayer *player = [AVPlayer playerWithURL:[NSURL fileURLWithPath:self.videoPath]];
-    player.muted = YES;
-    self.movie = [AVPlayerLayer playerLayerWithPlayer:player];
-    self.movie.videoGravity = AVLayerVideoGravityResizeAspectFill;
-    self.movie.frame = self.view.bounds;
-    [self.view.layer insertSublayer:self.movie above:self.scroll.layer];
-    [player play];
+    if (press.state == UIGestureRecognizerStateBegan) [self.movie start];
+    else if (press.state != UIGestureRecognizerStateChanged) [self.movie rewind];
 }
 
 - (UIImage *)croppedImage:(UIImage *)source {
@@ -481,7 +431,7 @@ static UIView *OWMakeBokeh(NSString *variant, CGRect frame) {
         if (self.videoPath) [self.videoPath writeToFile:video atomically:YES encoding:NSUTF8StringEncoding error:nil];
         else [NSFileManager.defaultManager removeItemAtPath:video error:nil];
         NSString *mark = [kSharedDir stringByAppendingPathComponent:loc == 1 ? @"Lock.bokeh" : @"Home.bokeh"];
-        if (self.bokeh) [self.bokeh writeToFile:mark atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        if (self.bokeh) [self.bokeh writeToFile:mark atomically:YES];
         else [NSFileManager.defaultManager removeItemAtPath:mark error:nil];
     }
     OWNotify(CFSTR("com.local.oldwallpaper15/wallpaper"));
@@ -595,7 +545,7 @@ static void OWPresentPreview(UIViewController *host, UIImage *image) {
     OWPreviewController *p = [OWPreviewController new];
     p.image = image;
     id item = self.items[ip.item];
-    if ([item isKindOfClass:NSDictionary.class]) p.bokeh = ((NSDictionary *)item)[@"bokehVariant"];
+    if ([item isKindOfClass:NSDictionary.class]) p.bokeh = OWBubbleSpec(image);
     if ([item isKindOfClass:NSString.class]) {
         NSString *dark = OWSibling(item, @"dark");
         if (dark) p.darkImage = [UIImage imageWithContentsOfFile:dark];
@@ -907,11 +857,31 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
         v.userInteractionEnabled = YES;
         // Служебное меню спрятано под долгим нажатием, чтобы экран выглядел как оригинал
         [v addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(tools:)]];
+        NSDictionary *spec = [NSDictionary dictionaryWithContentsOfFile:[kSharedDir
+            stringByAppendingPathComponent:loc == 1 ? @"Lock.bokeh" : @"Home.bokeh"]];
+        if (spec) {
+            // «Пузыри» рисуются в натуральную величину и уменьшаются целиком
+            OWBubblesView *bubbles = [[OWBubblesView alloc] initWithFrame:UIScreen.mainScreen.bounds spec:spec];
+            CGFloat k = size.width / screen.width;
+            bubbles.transform = CGAffineTransformMakeScale(k, k);
+            bubbles.center = CGPointMake(size.width / 2, size.height / 2);
+            [v addSubview:bubbles];
+        }
+        if (OWDarkNow() && [NSFileManager.defaultManager fileExistsAtPath:[kSharedDir stringByAppendingPathComponent:@"Dim"]]) {
+            UIView *dim = [[UIView alloc] initWithFrame:v.bounds];
+            dim.backgroundColor = [UIColor colorWithWhite:0 alpha:0.35];
+            [v addSubview:dim];
+        }
         [v addSubview:OWOverlay(loc == 1, size)];
         [v addSubview:OWStatusOverlay(size, loc == 2)];
         [c.contentView addSubview:v];
     }
     return c;
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    [self.tableView reloadData];
 }
 
 - (void)dimChanged:(UISwitch *)toggle {
@@ -920,6 +890,9 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
     if (toggle.on) [NSData.data writeToFile:path atomically:YES];
     else [NSFileManager.defaultManager removeItemAtPath:path error:nil];
     OWNotify(CFSTR("com.local.oldwallpaper15/wallpaper"));
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self.tableView reloadData];
+    });
 }
 
 - (void)tools:(UILongPressGestureRecognizer *)press {
