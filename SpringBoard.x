@@ -90,7 +90,7 @@ static char kOWWindowKey, kOWCoverKey, kOWCaptureKey;
     }
     self.photo.image = tilt ? image : nil;
     self.photo.hidden = !tilt;
-    OWSetPerspective(self.photo, tilt);
+    OWSetPerspective(self.photo, tilt, !lock);
     BOOL dimmed = sOWDim && night;
     self.dim.hidden = !dimmed;
     // Системные обои тоже затемняются: в окне обоев остаётся один полупрозрачный слой
