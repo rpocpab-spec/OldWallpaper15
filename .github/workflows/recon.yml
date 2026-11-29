@@ -12,8 +12,7 @@ jobs:
       - name: Install ipsw
         run: brew install blacktop/tap/ipsw && ipsw version
 
-      - name: iOS 17 classes
-        if: matrix.ios == '17.4.1'
+      - name: iOS 17 hint and lock state
         run: |
           set -u
           mkdir -p w && cd w
@@ -22,69 +21,31 @@ jobs:
           ipsw extract --dyld --dyld-arch arm64e --remote "$URL" -o out
           D=$(find out -name dyld_shared_cache_arm64e | head -1)
           P=/System/Library/PrivateFrameworks
-          dump() { ipsw class-dump "$D" "$P/$1.framework/$1" > "$1.h" 2>"$1.err" || true; wc -l "$1.h"; }
-          for f in CoverSheet SpringBoard UserNotificationsUIKit UserNotificationsKit; do dump $f; done
-          cat CoverSheet.h SpringBoard.h UserNotificationsUIKit.h UserNotificationsKit.h > nc.h
-          strip17() { grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -E '^bl|^b |OBJC|objc_msgSend|; |fmov' | grep -Ev 'objc_(retain|release|storeStrong|autorelease|unsafeClaim)|stack_chk'; }
+          for f in SpringBoard UserNotificationsUIKit; do ipsw class-dump "$D" "$P/$f.framework/$f" > "$f.h" 2>"$f.err" || true; done
+          cat SpringBoard.h UserNotificationsUIKit.h > nc.h
           full() { grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev '^(stp|ldp|pacibsp|retab|autibsp|nop)|objc_(retain|release|autorelease|unsafeClaim)|stack_chk' | cut -c1-170; }
-          cls() { awk -v k="$1" '$1=="@interface" && $2==k {p=1} p {print} p && /^@end/ {exit}' nc.h | grep -E '^@interface|^@property|^[-+]' | grep -vE 'cxx_|description|hash|superclass|debugDescription' | grep -Ei "${2:-.}" | cut -c1-170 | head -120; }
+          cls() { awk -v k="$1" '$1=="@interface" && $2==k {p=1} p {print} p && /^@end/ {exit}' nc.h | grep -E '^@interface|^[-+]' | grep -vE 'cxx_|description|superclass' | grep -Ei "${2:-.}" | cut -c1-170; }
+          dis() { ipsw dyld disass "$D" --symbol "$1" 2>/dev/null | full; }
           {
-            echo "### classes"
+            echo "### lock manager"
             echo '~~~'
-            cls NCNotificationListSectionRevealHintView
-            cls NCNotificationShortLookView 'backgroundMaterial|ContentView|@interface'
-            for k in NCNotificationStructuredSectionList NCNotificationRootList NCNotificationMasterList NCNotificationStructuredListViewController CSCombinedListViewController NCNotificationListView SBLockScreenManager SBCoverSheetPresentationManager; do
-              echo "=== $k"; cls $k 'reveal|hint|histor|older|isUILocked|isLockScreen|isPresented|isVisible|notificationCenter|@interface'
+            cls SBLockScreenManager 'interface|init|shared|isUILocked'
+            for s in '+[SBLockScreenManager sharedInstance]' '+[SBLockScreenManager sharedInstanceIfExists]' '+[SBLockScreenManager _sharedInstanceCreateIfNeeded:]'; do
+              echo "=== $s"; dis "$s" | head -50
             done
             echo '~~~'
-            echo "### disassembly notifications"
+            echo "### hint callers"
             echo '~~~'
-            {
-              printf '%s\n' '-[NCNotificationShortLookView isNotificationContentViewHidden]' '-[NCNotificationShortLookView setNotificationContentViewHidden:]' '-[NCNotificationShortLookView layoutSubviews]' '-[NCNotificationShortLookView _layoutNotificationContentView]' '-[NCNotificationShortLookView sizeThatFitsContentWithSize:]' '-[SBLockScreenManager isUILocked]'
-              grep -E '^[-+]\[NCNotificationListSectionRevealHintView ' nc.h
-              grep -E '^[-+]\[(NCNotificationStructuredSectionList|NCNotificationRootList|NCNotificationMasterList|NCNotificationStructuredListViewController|CSCombinedListViewController|NCNotificationListView) ' nc.h | grep -E 'RevealHint|revealHint|orceRevealed|evealPercentage|HistoryReveal|historyReveal|headerViewForNotificationList|HintView'
-            } | sed 's/;$//' | awk '!seen[$0]++' > syms.txt
-            cat syms.txt
+            for k in NCNotificationRootList NCNotificationMasterList NCNotificationStructuredSectionList; do
+              cls $k > "$k.m"; cat "$k.m"
+            done
+            cat NCNotificationRootList.m NCNotificationMasterList.m NCNotificationStructuredSectionList.m | grep -E '^[-+]\[' | sed 's/;$//' | awk '!seen[$0]++' > syms.txt
+            wc -l < syms.txt
             while IFS= read -r s; do
-              echo "=== $s"
-              ipsw dyld disass "$D" --symbol "$s" 2>/dev/null | full | head -110
-            done < syms.txt | head -c 500000
+              dis "$s" > one.txt
+              if echo "$s" | grep -qE 'init|SectionList|sectionList|headerViewForNotificationList|updateSectionList' || grep -qE 'EmptySectionHint|RevealHint|forceRevealed|ForceRevealed' one.txt; then
+                echo "=== $s"; head -130 one.txt
+              fi
+            done < syms.txt | head -c 400000
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: iOS 13 layout
-        if: matrix.ios == '13.7'
-        run: |
-          set -u
-          mkdir -p w13/mnt w13/dsc && cd w13
-          URL=$(ipsw download ipsw --device iPhone12,8 --version 13.7 --urls | grep -Eo 'https://[^ "]+\.ipsw' | head -1)
-          case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*) ;; *) echo "not an Apple URL"; exit 1;; esac
-          curl -sSfL -o fw.ipsw "$URL"
-          DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1" "$4}' | sort -rn | head -1 | cut -d' ' -f2)
-          unzip -q fw.ipsw "$DMG" && rm fw.ipsw
-          hdiutil attach -readonly -nobrowse -mountpoint "$PWD/mnt" "$DMG"
-          cp mnt/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e* dsc/
-          chmod u+w dsc/*
-          D=dsc/dyld_shared_cache_arm64e
-          P=/System/Library/PrivateFrameworks
-          ipsw class-dump "$D" $P/UserNotificationsUIKit.framework/UserNotificationsUIKit > un.h 2>un.err || true
-          ipsw class-dump "$D" $P/PlatterKit.framework/PlatterKit > pk.h 2>pk.err || true
-          cat un.h pk.h > all.h
-          K='NCNotificationContentView|NCNotificationShortLookView|PLPlatterView|PLTitledPlatterView|PLPlatterHeaderContentView|PLPlatterActionButton|PLPlatterActionButtonsView|NCNotificationListCell|NCNotificationListCellActionButton|NCNotificationListCellActionButtonsView|NCNotificationListSectionRevealHintView|NCNotificationListHeaderTitleView|NCNotificationListCoalescingControlsView|NCNotificationListView'
-          grep -hE '^[-+]\[' all.h | grep -E "^.\[($K) " | grep -E '[Ii]nsets|[Rr]adius|Height|[Mm]argin|Font|_layout[A-Z]|layoutSubviews|Spacing|Padding|_new[A-Z][A-Za-z]*Label|Recipe|_configure[A-Za-z]*(Label|Button)' | sed 's/;$//' > syms.txt
-          strip13() { grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev '^(stp|ldp|pacibsp|retab|autibsp) |objc_(retain|release)'; }
-          {
-            echo "### symbols"
-            echo '~~~'
-            wc -l all.h syms.txt; cat syms.txt
-            echo '~~~'
-            echo "### disassembly"
-            echo '~~~'
-            while IFS= read -r s; do
-              echo "=== $s"
-              ipsw dyld disass "$D" --symbol "$s" 2>/dev/null | strip13 | head -170
-            done < syms.txt | head -c 600000
-            echo '~~~'
-          } >> "$GITHUB_STEP_SUMMARY"
-          cd .. && hdiutil detach w13/mnt || true
-          rm -rf w13
