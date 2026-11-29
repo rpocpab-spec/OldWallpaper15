@@ -8,6 +8,6 @@ include $(THEOS)/makefiles/common.mk
 TWEAK_NAME = OldWallpaper15
 OldWallpaper15_FILES = Tweak.x Diag.x
 OldWallpaper15_CFLAGS = -fobjc-arc -Wno-deprecated-declarations
-OldWallpaper15_FRAMEWORKS = UIKit PhotosUI CoreGraphics
+OldWallpaper15_FRAMEWORKS = UIKit PhotosUI CoreGraphics Photos
 
 include $(THEOS_MAKE_PATH)/tweak.mk
