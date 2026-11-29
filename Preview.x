@@ -27,6 +27,28 @@ static UIImage *OWExportedImage(NSString *identifier) {
     return [UIImage imageWithContentsOfFile:[[kOWShared stringByAppendingPathComponent:@"Icons"] stringByAppendingPathComponent:file]];
 }
 
+// Идентификатор значка: строка или словарь необычного вида (не папка и не виджет)
+NSString *OWItemIdentifier(id item) {
+    if ([item isKindOfClass:NSString.class]) return item;
+    if (![item isKindOfClass:NSDictionary.class]) return nil;
+    NSDictionary *dict = item;
+    if (dict[@"gridSize"] || [dict[@"iconLists"] isKindOfClass:NSArray.class]) return nil;
+    for (NSString *key in @[@"displayIdentifier", @"bundleIdentifier", @"applicationBundleIdentifier", @"leafIdentifier",
+                            @"webClipIdentifier", @"containerBundleIdentifier"]) {
+        id value = dict[key];
+        if ([value isKindOfClass:NSString.class] && [(NSString *)value length]) return value;
+    }
+    for (id value in dict.allValues) {
+        NSArray *nested = [value isKindOfClass:NSArray.class] ? value : @[value];
+        for (id sub in nested) {
+            if (![sub isKindOfClass:NSDictionary.class]) continue;
+            NSString *found = OWItemIdentifier(sub);
+            if (found) return found;
+        }
+    }
+    return nil;
+}
+
 NSString *OWIconSummary(void) {
     NSDictionary *state = OWIconState();
     NSArray *lists = state[@"iconLists"];
@@ -37,8 +59,12 @@ NSString *OWIconSummary(void) {
         for (id item in first) {
             if ([item isKindOfClass:NSString.class])
                 [out appendFormat:@"\n%@ %d", item, OWExportedImage(item) != nil];
-            else if ([item isKindOfClass:NSDictionary.class])
-                [out appendFormat:@"\n{%@}", [((NSDictionary *)item).allKeys componentsJoinedByString:@","]];
+            else if ([item isKindOfClass:NSDictionary.class]) {
+                NSString *slot = [NSString stringWithFormat:@"@page%lu", (unsigned long)[first indexOfObjectIdenticalTo:item]];
+                NSString *text = [item description];
+                [out appendFormat:@"\n{%@} %@ %d\n%@", [((NSDictionary *)item).allKeys componentsJoinedByString:@","], slot,
+                    OWExportedImage(slot) != nil, text.length > 700 ? [text substringToIndex:700] : text];
+            }
         }
     }
     return out;
@@ -104,24 +130,43 @@ static UIView *OWFolderIcon(NSDictionary *folder, CGRect frame) {
     v.backgroundColor = [UIColor colorWithWhite:0.85 alpha:0.55];
     v.layer.cornerRadius = 13.5;
     NSArray *lists = folder[@"iconLists"];
-    NSArray *first = [lists isKindOfClass:NSArray.class] && lists.count ? lists.firstObject : nil;
+    NSArray *first = nil;
+    if ([lists isKindOfClass:NSArray.class]) {
+        for (id list in lists) {
+            if (![list isKindOfClass:NSArray.class] || ![(NSArray *)list count]) continue;
+            first = list;
+            break;
+        }
+    }
     NSInteger i = 0;
     for (id item in first) {
         if (i >= 9) break;
-        if (![item isKindOfClass:NSString.class]) continue;
-        [v addSubview:OWAppIcon(item, CGRectMake(7 + (i % 3) * 16.5, 7 + (i / 3) * 16.5, 13, 13))];
+        NSString *identifier = OWItemIdentifier(item);
+        if (!identifier) continue;
+        [v addSubview:OWAppIcon(identifier, CGRectMake(7 + (i % 3) * 16.5, 7 + (i / 3) * 16.5, 13, 13))];
         i++;
     }
     return v;
 }
 
-static void OWPlaceItem(UIView *page, id item, CGRect frame, BOOL named) {
+static void OWPlaceItem(UIView *page, id item, NSInteger slot, CGRect frame, BOOL named) {
     NSString *name = nil;
     if ([item isKindOfClass:NSString.class]) {
         [page addSubview:OWAppIcon(item, frame)];
         name = OWAppName(item);
     } else if ([item isKindOfClass:NSDictionary.class]) {
-        [page addSubview:OWFolderIcon(item, frame)];
+        id lists = ((NSDictionary *)item)[@"iconLists"];
+        BOOL folder = [lists isKindOfClass:NSArray.class] && [(NSArray *)lists count];
+        NSString *identifier = folder ? nil : OWItemIdentifier(item);
+        // необычный значок: берём картинку, которую SpringBoard нарисовал для этого места
+        NSString *place = !folder && slot >= 0 ? [NSString stringWithFormat:@"@page%ld", (long)slot] : nil;
+        if (place && OWExportedImage(place) && !(identifier && OWExportedImage(identifier))) identifier = place;
+        if (identifier) {
+            [page addSubview:OWAppIcon(identifier, frame)];
+            name = OWAppName(identifier);
+        } else {
+            [page addSubview:OWFolderIcon(item, frame)];
+        }
         id title = ((NSDictionary *)item)[@"displayName"];
         if ([title isKindOfClass:NSString.class]) name = title;
     }
@@ -189,7 +234,7 @@ UIView *OWHomeOverlay(CGSize size) {
                     v.layer.cornerRadius = 20;
                     [page addSubview:v];
                 } else {
-                    OWPlaceItem(page, item, frame, YES);
+                    OWPlaceItem(page, item, (NSInteger)[first indexOfObjectIdenticalTo:item], frame, YES);
                 }
             }
         }
@@ -200,7 +245,7 @@ UIView *OWHomeOverlay(CGSize size) {
     NSInteger n = MIN((NSInteger)dockItems.count, 4);
     CGFloat x0 = (screen.width - (n * side + (n - 1) * gapX)) / 2;
     for (NSInteger i = 0; i < n; i++)
-        OWPlaceItem(page, dockItems[i], CGRectMake(x0 + i * (side + gapX), screen.height - 79, side, side), NO);
+        OWPlaceItem(page, dockItems[i], -1, CGRectMake(x0 + i * (side + gapX), screen.height - 79, side, side), NO);
     NSInteger pages = MIN((NSInteger)lists.count, 10);
     for (NSInteger i = 0; i < pages; i++) {
         UIView *dot = [[UIView alloc] initWithFrame:CGRectMake((screen.width - (pages * 16 - 9)) / 2 + i * 16, screen.height - 112, 7, 7)];
