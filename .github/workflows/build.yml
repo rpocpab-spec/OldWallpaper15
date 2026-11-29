@@ -13,7 +13,7 @@ jobs:
         id: wallpapers
         with:
           path: layout
-          key: wallpapers-ios13.7-${{ hashFiles('scripts/wallpapers.sh') }}
+          key: wallpapers-ios13.7-${{ hashFiles('scripts/wallpapers.sh', 'scripts/carpng.m') }}
       - name: Extract iOS 13 wallpapers
         if: steps.wallpapers.outputs.cache-hit != 'true'
         run: bash scripts/wallpapers.sh
