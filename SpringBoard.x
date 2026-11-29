@@ -35,7 +35,6 @@ static char kOWWindowKey, kOWCoverKey, kOWCaptureKey;
 // role 0: окно обоев, 1: всегда экран блокировки, 2: копия для дока (без роликов)
 @interface OWWallView : UIImageView
 @property (nonatomic) NSInteger role;
-@property (nonatomic) NSInteger mode;   // 1: все обои, кроме Live, 2: только Live
 @property (nonatomic, strong) OWBubblesView *bubbles;
 @property (nonatomic, copy) NSDictionary *spec;
 @property (nonatomic, strong) UIView *dim;
@@ -107,8 +106,7 @@ static char kOWWindowKey, kOWCoverKey, kOWCaptureKey;
     BOOL dimmed = sOWDim && night;
     self.dim.hidden = !dimmed;
     // Системные обои тоже затемняются: в окне обоев остаётся один полупрозрачный слой
-    BOOL moving = sOWLockLive != nil;
-    self.hidden = (image == nil && !(dimmed && self.role == 0)) || (self.mode == 1 && moving) || (self.mode == 2 && !moving);
+    self.hidden = image == nil && !(dimmed && self.role == 0);
 
     NSDictionary *wanted = image ? (lock ? sOWLockBokeh : sOWHomeBokeh) : nil;
     if (wanted != self.spec && ![wanted isEqual:self.spec]) {
@@ -188,7 +186,7 @@ static void OWCoverCaptures(UIView *view, NSInteger depth) {
     for (UIView *sub in [view.subviews copy]) OWCoverCaptures(sub, depth - 1);
 }
 
-// Копии обоев, которые экран блокировки сдвигает при разблокировке. С ними Stills и Dynamic
+// Копии обоев, которые экран блокировки сдвигает при разблокировке. С ними все обои
 // сохраняют системный переход шторки: размытие, пока палец не отпущен.
 static void OWCoverEffect(UIView *effect) {
     if (![effect.window isKindOfClass:NSClassFromString(@"SBCoverSheetWindow")]) return;
@@ -202,31 +200,10 @@ static void OWCoverEffect(UIView *effect) {
     OWWallView *view = objc_getAssociatedObject(effect, &kOWCoverKey);
     if (!view) {
         view = [[OWWallView alloc] initWithFrame:host.bounds role:1];
-        view.mode = 1;
-        [view reload];
         objc_setAssociatedObject(effect, &kOWCoverKey, view, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         sOWCovers++;
     }
     if (view.superview != host) [host addSubview:view];
-    if (!CGRectEqualToRect(view.frame, host.bounds)) view.frame = host.bounds;
-}
-
-// Live лежит внутри самой шторки, под часами и уведомлениями: едет за пальцем и закрывает
-// размытый фон, иначе ролик, пока палец не отпущен, выглядит темнее
-static void OWCoverSheet(UIViewController *controller) {
-    UIView *host = controller.viewIfLoaded;
-    if (!host) return;
-    OWWallView *view = objc_getAssociatedObject(host, &kOWCoverKey);
-    if (!view) {
-        if (!sOWLock) return;
-        view = [[OWWallView alloc] initWithFrame:host.bounds role:1];
-        view.layer.zPosition = -1000;
-        view.mode = 2;
-        [view reload];
-        objc_setAssociatedObject(host, &kOWCoverKey, view, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        sOWCovers++;
-    }
-    if (view.superview != host) [host insertSubview:view atIndex:0];
     if (!CGRectEqualToRect(view.frame, host.bounds)) view.frame = host.bounds;
 }
 
@@ -345,7 +322,7 @@ static void OWWriteReport(void) {
     sOWReady = YES;
     OWCopyIcons(YES);
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"OW15 1.4.2 SB, iOS %@\n", UIDevice.currentDevice.systemVersion];
+    [out appendFormat:@"OW15 1.4.3 SB, iOS %@\n", UIDevice.currentDevice.systemVersion];
     [out appendFormat:@"lockImg=%d homeImg=%d lockShown=%d\n", sOWLock != nil, sOWHome != nil, sOWLockShown];
     [out appendFormat:@"dim=%d night=%d bubblesLock=%d bubblesHome=%d\n", sOWDim, OWSystemDark(), sOWLockBokeh != nil, sOWHomeBokeh != nil];
     [out appendFormat:@"tiltLock=%d tiltHome=%d icons=%ld\n", sOWLockTilt, sOWHomeTilt, (long)sOWIcons];
@@ -582,19 +559,10 @@ static void OWAddPress(UIView *view) {
 %end
 
 %hook CSCoverSheetViewController
-- (void)viewWillAppear:(BOOL)animated {
-    %orig;
-    OWCoverSheet(self);
-}
-- (void)viewDidLayoutSubviews {
-    %orig;
-    OWCoverSheet(self);
-}
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
     sOWAppear++;
     OWShow(YES);
-    OWCoverSheet(self);
     OWAddPress(self.view);
 }
 - (void)viewWillDisappear:(BOOL)animated {
