@@ -35,6 +35,7 @@ static char kOWWindowKey, kOWCoverKey, kOWCaptureKey;
 // role 0: окно обоев, 1: всегда экран блокировки, 2: копия для дока (без роликов)
 @interface OWWallView : UIImageView
 @property (nonatomic) NSInteger role;
+@property (nonatomic) NSInteger mode;   // 1: только для неподвижных обоев, 2: только для Dynamic и Live
 @property (nonatomic, strong) OWBubblesView *bubbles;
 @property (nonatomic, copy) NSDictionary *spec;
 @property (nonatomic, strong) UIView *dim;
@@ -77,7 +78,7 @@ static char kOWWindowKey, kOWCoverKey, kOWCaptureKey;
 - (void)play:(NSNotification *)note {
     if (!self.movie) return;
     if (![note.object boolValue]) [self.movie rewind];
-    else if (!self.movie.hidden && self.window) [self.movie start];
+    else if (!self.hidden && !self.movie.hidden && self.window) [self.movie start];
 }
 - (void)reload {
     BOOL lock = self.role == 1 || sOWLockShown;
@@ -106,7 +107,8 @@ static char kOWWindowKey, kOWCoverKey, kOWCaptureKey;
     BOOL dimmed = sOWDim && night;
     self.dim.hidden = !dimmed;
     // Системные обои тоже затемняются: в окне обоев остаётся один полупрозрачный слой
-    self.hidden = image == nil && !(dimmed && self.role == 0);
+    BOOL moving = sOWLockBokeh != nil || sOWLockLive != nil;
+    self.hidden = (image == nil && !(dimmed && self.role == 0)) || (self.mode == 1 && moving) || (self.mode == 2 && !moving);
 
     NSDictionary *wanted = image ? (lock ? sOWLockBokeh : sOWHomeBokeh) : nil;
     if (wanted != self.spec && ![wanted isEqual:self.spec]) {
@@ -186,8 +188,31 @@ static void OWCoverCaptures(UIView *view, NSInteger depth) {
     for (UIView *sub in [view.subviews copy]) OWCoverCaptures(sub, depth - 1);
 }
 
-// Обои лежат внутри самой шторки, под часами и уведомлениями: едут за пальцем, как на iOS 13,
-// и закрывают системный размытый фон, который iOS 17 показывает, пока палец не отпущен
+// Копии обоев, которые экран блокировки сдвигает при разблокировке. С ними неподвижные обои
+// сохраняют системный переход шторки: размытие, пока палец не отпущен.
+static void OWCoverEffect(UIView *effect) {
+    if (![effect.window isKindOfClass:NSClassFromString(@"SBCoverSheetWindow")]) return;
+    CGSize screen = UIScreen.mainScreen.bounds.size;
+    CGSize have = effect.bounds.size;
+    if (fabs(have.width - screen.width) > 1 || fabs(have.height - screen.height) > 1) return;
+    UIView *host = effect;
+    for (UIView *sub in effect.subviews) {
+        if ([NSStringFromClass([sub class]) isEqualToString:@"LSRStillCoverView"]) host = sub;
+    }
+    OWWallView *view = objc_getAssociatedObject(effect, &kOWCoverKey);
+    if (!view) {
+        view = [[OWWallView alloc] initWithFrame:host.bounds role:1];
+        view.mode = 1;
+        [view reload];
+        objc_setAssociatedObject(effect, &kOWCoverKey, view, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        sOWCovers++;
+    }
+    if (view.superview != host) [host addSubview:view];
+    if (!CGRectEqualToRect(view.frame, host.bounds)) view.frame = host.bounds;
+}
+
+// Dynamic и Live лежат внутри самой шторки, под часами и уведомлениями: едут за пальцем и закрывают
+// размытый фон, иначе анимация начинается только после отпускания, а Live выглядит темнее
 static void OWCoverSheet(UIViewController *controller) {
     UIView *host = controller.viewIfLoaded;
     if (!host) return;
@@ -196,6 +221,8 @@ static void OWCoverSheet(UIViewController *controller) {
         if (!sOWLock) return;
         view = [[OWWallView alloc] initWithFrame:host.bounds role:1];
         view.layer.zPosition = -1000;
+        view.mode = 2;
+        [view reload];
         objc_setAssociatedObject(host, &kOWCoverKey, view, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         sOWCovers++;
     }
@@ -318,7 +345,7 @@ static void OWWriteReport(void) {
     sOWReady = YES;
     OWCopyIcons(YES);
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"OW15 1.4 SB, iOS %@\n", UIDevice.currentDevice.systemVersion];
+    [out appendFormat:@"OW15 1.4.1 SB, iOS %@\n", UIDevice.currentDevice.systemVersion];
     [out appendFormat:@"lockImg=%d homeImg=%d lockShown=%d\n", sOWLock != nil, sOWHome != nil, sOWLockShown];
     [out appendFormat:@"dim=%d night=%d bubblesLock=%d bubblesHome=%d\n", sOWDim, OWSystemDark(), sOWLockBokeh != nil, sOWHomeBokeh != nil];
     [out appendFormat:@"tiltLock=%d tiltHome=%d icons=%ld\n", sOWLockTilt, sOWHomeTilt, (long)sOWIcons];
@@ -417,6 +444,10 @@ static void OWShow(BOOL lock) {
 @interface _SBWallpaperWindow : UIWindow
 @end
 @interface CSCoverSheetViewController : UIViewController
+@end
+@interface SBWallpaperEffectView : UIView
+@end
+@interface SBDashBoardWallpaperEffectView : UIView
 @end
 
 // Удержание пальца на экране блокировки
@@ -570,6 +601,28 @@ static void OWAddPress(UIView *view) {
     %orig;
     sOWDisappear++;
     OWShow(NO);
+}
+%end
+
+%hook SBWallpaperEffectView
+- (void)layoutSubviews {
+    %orig;
+    if (sOWLock) OWCoverEffect(self);
+}
+- (void)didMoveToWindow {
+    %orig;
+    if (sOWLock) OWCoverEffect(self);
+}
+%end
+
+%hook SBDashBoardWallpaperEffectView
+- (void)layoutSubviews {
+    %orig;
+    if (sOWLock) OWCoverEffect(self);
+}
+- (void)didMoveToWindow {
+    %orig;
+    if (sOWLock) OWCoverEffect(self);
 }
 %end
 
