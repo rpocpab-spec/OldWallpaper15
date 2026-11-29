@@ -2,25 +2,23 @@
 #import <UIKit/UIKit.h>
 #import <PhotosUI/PhotosUI.h>
 #import <Photos/Photos.h>
+#import <CoreText/CoreText.h>
 #import <dlfcn.h>
 
 #define OWLog(fmt, ...) NSLog(@"[OldWallpaper15] " fmt, ##__VA_ARGS__)
 
 static NSString *const kStillsDir = @"/var/jb/Library/OldWallpaper15/Stills";
 
-// ---------- Приватные интерфейсы (проверяются во время работы) ----------
-@interface SBSUIWallpaperPreviewViewController : UIViewController
-- (instancetype)initWithImage:(UIImage *)image video:(id)video variant:(NSInteger)variant
-                      options:(id)options disableSegmentedControl:(BOOL)a
-                enableButtons:(BOOL)b disableContents:(BOOL)c;
-- (void)setWallpaperForLocations:(NSInteger)locations completionHandler:(void (^)(void))completion;
-@end
+// Картинки, которые читает SpringBoard
+static NSString *const kSharedDir = @"/var/mobile/Library/OldWallpaper15";
 
 // ---------- Служебные функции ----------
 static NSString *OWPreviewPath(NSInteger location) {
-    NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
-    NSString *name = location == 1 ? @"ow15-lock.jpg" : @"ow15-home.jpg";
-    return [caches stringByAppendingPathComponent:name];
+    return [kSharedDir stringByAppendingPathComponent:location == 1 ? @"Lock.jpg" : @"Home.jpg"];
+}
+
+static void OWNotify(CFStringRef name) {
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), name, NULL, NULL, YES);
 }
 
 static void OWAlert(UIViewController *host, NSString *title, NSString *message) {
@@ -68,19 +66,89 @@ static UILabel *OWLabel(NSString *text, UIFont *font, CGRect frame) {
     return l;
 }
 
+// ---------- Часы как у LockScreenRestore ----------
+// Размеры и шрифт взяты из LockScreenRestore (MIT License, Copyright (c) 2026 aronsz26).
+static CGFloat OWClockFactor(void) {
+    for (NSString *path in @[@"/var/jb/var/mobile/Library/Preferences/com.aronsz26.lockscreenrestore.plist",
+                             @"/var/mobile/Library/Preferences/com.aronsz26.lockscreenrestore.plist"]) {
+        NSDictionary *prefs = [NSDictionary dictionaryWithContentsOfFile:path];
+        if (!prefs) continue;
+        id value = prefs[@"clockSize"];
+        if ([value isKindOfClass:NSNumber.class]) return MIN(MAX([value doubleValue], 0.7), 1.5);
+        break;
+    }
+    return 1.0;
+}
+
+static UIFont *OWWeightFont(CGFloat size, CGFloat weight) {
+    UIFont *base = [UIFont systemFontOfSize:size];
+    UIFontDescriptor *d = [base.fontDescriptor fontDescriptorByAddingAttributes:@{
+        (__bridge NSString *)kCTFontVariationAttribute: @{ @((uint32_t)0x77676874): @(weight) },
+    }];
+    return [UIFont fontWithDescriptor:d size:size];
+}
+
+static UIFont *OWClockFont(CGFloat size) {
+    CFStringRef *grade = (CFStringRef *)dlsym(RTLD_DEFAULT, "kCTFontGradeTrait");
+    CFStringRef *design = (CFStringRef *)dlsym(RTLD_DEFAULT, "kCTFontUIFontDesignTrait");
+    CFStringRef *soft = (CFStringRef *)dlsym(RTLD_DEFAULT, "kCTFontUIFontDesignSoft");
+    CTFontRef base = (grade && design && soft) ? CTFontCreateUIFontForLanguage((CTFontUIFontType)140, size, NULL) : NULL;
+    if (!base) return OWWeightFont(size, 170);
+    NSDictionary *attributes = @{ (__bridge NSString *)kCTFontTraitsAttribute: @{
+        (__bridge NSString *)*grade: @2,
+        (__bridge NSString *)*design: (__bridge NSString *)*soft,
+    } };
+    CTFontDescriptorRef d = CTFontDescriptorCreateWithAttributes((__bridge CFDictionaryRef)attributes);
+    CTFontRef font = CTFontCreateCopyWithAttributes(base, 0.0, NULL, d);
+    CFRelease(d);
+    CFRelease(base);
+    return (__bridge_transfer UIFont *)font;
+}
+
+// Подпись, базовая линия которой лежит на заданной высоте
+static UILabel *OWBaselineLabel(NSString *text, UIFont *font, CGFloat baseline, CGFloat width) {
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(0, baseline - font.ascender, width, font.lineHeight)];
+    l.text = text;
+    l.font = font;
+    l.textColor = UIColor.whiteColor;
+    l.textAlignment = NSTextAlignmentCenter;
+    return l;
+}
+
+static void OWAddClock(UIView *parent, CGFloat k) {
+    CGSize screen = UIScreen.mainScreen.bounds.size;
+    CGFloat height = MAX(screen.width, screen.height);
+    BOOL faceID = height >= 812;
+    CGFloat base = height <= 667 ? 70 : (height == 736 ? 86 : (height <= 844 ? 80 : 90));
+    CGFloat factor = OWClockFactor();
+    CGFloat size = round(base * factor);
+    CGFloat minimum = faceID ? 175 : (height >= 736 ? 154 : 140);
+    CGFloat timeY = MAX(minimum, (faceID ? 92 : 68) + size);
+
+    // Рисуем в натуральную величину и уменьшаем целиком, чтобы цифры совпадали с настоящими
+    UIView *page = [[UIView alloc] initWithFrame:CGRectMake(0, 0, screen.width, screen.height)];
+    NSDateFormatter *f = [NSDateFormatter new];
+    [f setLocalizedDateFormatFromTemplate:@"jmm"];
+    f.AMSymbol = @"";
+    f.PMSymbol = @"";
+    NSString *time = [[f stringFromDate:NSDate.date] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    [f setLocalizedDateFormatFromTemplate:@"EEEEMMMMd"];
+    CGFloat dateSize = round([[UIFontMetrics metricsForTextStyle:UIFontTextStyleBody] scaledValueForValue:22] * 2) / 2;
+    [page addSubview:OWBaselineLabel(time, OWClockFont(size), timeY, screen.width)];
+    [page addSubview:OWBaselineLabel([f stringFromDate:NSDate.date], OWWeightFont(dateSize, 400),
+                                     timeY + 36 * factor, screen.width)];
+    page.transform = CGAffineTransformMakeScale(k, k);
+    page.center = CGPointMake(screen.width * k / 2, screen.height * k / 2);
+    [parent addSubview:page];
+}
+
 // Часы экрана блокировки или значки экрана «Домой» поверх картинки
 static UIView *OWOverlay(BOOL lock, CGSize size) {
     UIView *v = [[UIView alloc] initWithFrame:CGRectMake(0, 0, size.width, size.height)];
     v.userInteractionEnabled = NO;
     CGFloat k = size.width / 375.0;
     if (lock) {
-        NSDateFormatter *f = [NSDateFormatter new];
-        f.timeStyle = NSDateFormatterShortStyle;
-        NSString *time = [[f stringFromDate:NSDate.date] componentsSeparatedByCharactersInSet:NSCharacterSet.letterCharacterSet].firstObject;
-        f.timeStyle = NSDateFormatterNoStyle;
-        [f setLocalizedDateFormatFromTemplate:@"EEEEdMMMM"];
-        [v addSubview:OWLabel(time, [UIFont systemFontOfSize:82 * k weight:UIFontWeightThin], CGRectMake(0, 38 * k, size.width, 96 * k))];
-        [v addSubview:OWLabel([f stringFromDate:NSDate.date], [UIFont systemFontOfSize:22 * k], CGRectMake(0, 132 * k, size.width, 28 * k))];
+        OWAddClock(v, size.width / UIScreen.mainScreen.bounds.size.width);
         return v;
     }
     for (NSInteger i = 0; i < 24; i++) {
@@ -318,79 +386,25 @@ static UIView *OWMakeBokeh(NSString *variant, CGRect frame) {
         [s addAction:[UIAlertAction actionWithTitle:titles[i] style:UIAlertActionStyleDefault
                                             handler:^(UIAlertAction *a) { [self apply:i + 1]; }]];
     }
-    [s addAction:[UIAlertAction actionWithTitle:L(@"Apple Preview (test)", @"Предпросмотр Apple (тест)")
-                                          style:UIAlertActionStyleDefault
-                                        handler:^(UIAlertAction *a) { [self showApplePreview]; }]];
     [s addAction:[UIAlertAction actionWithTitle:L(@"Cancel", @"Отменить") style:UIAlertActionStyleCancel handler:nil]];
     s.popoverPresentationController.sourceView = self.setButton;
     [self presentViewController:s animated:YES completion:nil];
 }
 
-// Системное окно Apple; открывается листом, чтобы его можно было смахнуть вниз
-- (void)showApplePreview {
-    dlopen("/System/Library/PrivateFrameworks/SpringBoardUIServices.framework/SpringBoardUIServices", RTLD_NOW);
-    Class cls = NSClassFromString(@"SBSUIWallpaperPreviewViewController");
-    SEL initSel = @selector(initWithImage:video:variant:options:disableSegmentedControl:enableButtons:disableContents:);
-    if (![cls instancesRespondToSelector:initSel]) {
-        OWAlert(self, @"Ошибка", @"Системного предпросмотра нет.");
-        return;
-    }
-    @try {
-        SBSUIWallpaperPreviewViewController *p =
-            [(SBSUIWallpaperPreviewViewController *)[cls alloc] initWithImage:[self croppedImage] video:nil variant:0 options:nil
-                disableSegmentedControl:NO enableButtons:YES disableContents:NO];
-        p.modalPresentationStyle = UIModalPresentationPageSheet;
-        [self presentViewController:p animated:YES completion:nil];
-    } @catch (NSException *e) {
-        OWAlert(self, @"Ошибка", e.reason ?: e.name);
-    }
-}
-
-// 1 = блокировка, 2 = «Домой», 3 = оба
+// 1 = блокировка, 2 = «Домой», 3 = оба. Картинку на экран выводит часть твика в SpringBoard.
 - (void)apply:(NSInteger)locations {
-    dlopen("/System/Library/PrivateFrameworks/SpringBoardUIServices.framework/SpringBoardUIServices", RTLD_NOW);
-    Class cls = NSClassFromString(@"SBSUIWallpaperPreviewViewController");
-    SEL initSel = @selector(initWithImage:video:variant:options:disableSegmentedControl:enableButtons:disableContents:);
-    SEL setSel = @selector(setWallpaperForLocations:completionHandler:);
-    BOOL hasInit = [cls instancesRespondToSelector:initSel];
-    BOOL hasSet = [cls instancesRespondToSelector:setSel];
-    OWLog(@"class=%@ init=%d set=%d", cls, hasInit, hasSet);
-    if (!cls || !hasInit || !hasSet) {
-        OWAlert(self, L(@"Not Supported", @"Не поддерживается"),
-                [NSString stringWithFormat:@"Нет нужного API.\nclass=%d init=%d set=%d", cls != nil, hasInit, hasSet]);
+    NSData *jpg = UIImageJPEGRepresentation([self croppedImage], 0.95);
+    NSError *error = nil;
+    BOOL ok = jpg && [NSFileManager.defaultManager createDirectoryAtPath:kSharedDir withIntermediateDirectories:YES
+                                                              attributes:nil error:&error];
+    if (ok && (locations & 1)) ok = [jpg writeToFile:OWPreviewPath(1) options:NSDataWritingAtomic error:&error];
+    if (ok && (locations & 2)) ok = [jpg writeToFile:OWPreviewPath(2) options:NSDataWritingAtomic error:&error];
+    if (!ok) {
+        OWAlert(self, L(@"Error", @"Ошибка"), error.localizedDescription ?: @"Не удалось сохранить картинку.");
         return;
     }
-
-    UIImage *result = [self croppedImage];
-    __block BOOL finished = NO;
-    self.setButton.enabled = NO;
-    @try {
-        SBSUIWallpaperPreviewViewController *p =
-            [(SBSUIWallpaperPreviewViewController *)[cls alloc] initWithImage:result video:nil variant:0 options:nil
-                disableSegmentedControl:NO enableButtons:NO disableContents:NO];
-        self.applier = p;
-        [p loadViewIfNeeded];
-        [p setWallpaperForLocations:locations completionHandler:^{
-            dispatch_async(dispatch_get_main_queue(), ^{
-                finished = YES;
-                NSData *jpg = UIImageJPEGRepresentation(result, 0.85);
-                if (locations & 1) [jpg writeToFile:OWPreviewPath(1) atomically:YES];
-                if (locations & 2) [jpg writeToFile:OWPreviewPath(2) atomically:YES];
-                [self dismissViewControllerAnimated:YES completion:nil];
-            });
-        }];
-    } @catch (NSException *e) {
-        finished = YES;
-        self.setButton.enabled = YES;
-        OWLog(@"apply failed: %@", e);
-        OWAlert(self, @"Ошибка", e.reason ?: e.name);
-        return;
-    }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        if (finished || !self.view.window) return;
-        self.setButton.enabled = YES;
-        OWAlert(self, L(@"No Response", @"Нет ответа"), @"Система не подтвердила установку обоев за 8 секунд.");
-    });
+    OWNotify(CFSTR("com.local.oldwallpaper15/wallpaper"));
+    [self dismissViewControllerAnimated:YES completion:nil];
 }
 @end
 
@@ -751,8 +765,8 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
 
 - (instancetype)init { return [super initWithStyle:UITableViewStyleGrouped]; }
 - (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self.tableView reloadData]; }
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 ? 2 : 1; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 3; }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 1 ? 1 : 2; }
 - (CGFloat)tableView:(UITableView *)t heightForRowAtIndexPath:(NSIndexPath *)ip {
     return ip.section == 0 && ip.row == 1 ? 292 : 44;
 }
@@ -766,6 +780,12 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
         toggle.enabled = NO;   // пока не реализовано
         c.accessoryView = toggle;
         c.selectionStyle = UITableViewCellSelectionStyleNone;
+        return c;
+    }
+    if (ip.section == 2) {
+        c.textLabel.text = ip.row == 0 ? L(@"Use System Wallpaper", @"Вернуть системные обои")
+                                       : L(@"Copy Diagnostic Report", @"Скопировать отчёт");
+        c.textLabel.textColor = UIColor.systemBlueColor;
         return c;
     }
     if (ip.row == 0) {
@@ -783,7 +803,6 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
         v.image = [UIImage imageWithContentsOfFile:OWPreviewPath(loc)];
         v.contentMode = UIViewContentModeScaleAspectFill;
         v.clipsToBounds = YES;
-        v.layer.cornerRadius = 0;
         v.backgroundColor = UIColor.systemGray3Color;
         [v addSubview:OWOverlay(loc == 1, size)];
         [c.contentView addSubview:v];
@@ -791,8 +810,28 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
     return c;
 }
 
+- (void)copyReport {
+    NSString *path = [kSharedDir stringByAppendingPathComponent:@"status.txt"];
+    [NSFileManager.defaultManager createDirectoryAtPath:kSharedDir withIntermediateDirectories:YES attributes:nil error:nil];
+    [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+    OWNotify(CFSTR("com.local.oldwallpaper15/report"));
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        NSString *report = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+        if (report) UIPasteboard.generalPasteboard.string = report;
+        OWAlert(self, report ? L(@"Report Copied", @"Отчёт скопирован") : L(@"No Report", @"Нет отчёта"),
+                report ? L(@"Paste it into the chat.", @"Вставьте его в чат.")
+                       : L(@"SpringBoard did not answer. Respring and try again.", @"SpringBoard не ответил. Сделайте респринг и повторите."));
+    });
+}
+
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [t deselectRowAtIndexPath:ip animated:YES];
     if (ip.section == 0 && ip.row == 0) [self.navigationController pushViewController:[OWChooserController new] animated:YES];
+    if (ip.section != 2) return;
+    if (ip.row == 1) { [self copyReport]; return; }
+    [NSFileManager.defaultManager removeItemAtPath:OWPreviewPath(1) error:nil];
+    [NSFileManager.defaultManager removeItemAtPath:OWPreviewPath(2) error:nil];
+    OWNotify(CFSTR("com.local.oldwallpaper15/wallpaper"));
+    [t reloadData];
 }
 @end
