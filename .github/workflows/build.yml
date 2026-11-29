@@ -9,6 +9,14 @@ jobs:
         run: brew install make ldid dpkg
       - name: Install Theos
         run: git clone --recursive --depth=1 https://github.com/theos/theos.git "$HOME/theos"
+      - uses: actions/cache@v4
+        id: wallpapers
+        with:
+          path: layout
+          key: wallpapers-ios13.7-${{ hashFiles('scripts/wallpapers.sh') }}
+      - name: Extract iOS 13 wallpapers
+        if: steps.wallpapers.outputs.cache-hit != 'true'
+        run: bash scripts/wallpapers.sh
       - name: Build
         run: |
           export THEOS="$HOME/theos"
