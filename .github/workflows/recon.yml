@@ -3,51 +3,23 @@ on: workflow_dispatch
 jobs:
   recon:
     runs-on: macos-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - name: Install ipsw
         run: brew install blacktop/tap/ipsw && ipsw version
 
-      - name: iOS 13.4.1 perspective
+      - name: iOS 17.4.1 parallax effect class
         run: |
           set -u
-          mkdir -p w13/mnt w13/dsc && cd w13
-          URL=$(ipsw download ipsw --device iPhone12,8 --version 13.4.1 --urls | grep -Eo 'https://[^ "]+\.ipsw' | head -1)
+          mkdir -p w17 && cd w17
+          URL=$(ipsw download ipsw --device iPhone12,8 --version 17.4.1 --urls | grep -Eo 'https://[^ "]+\.ipsw' | head -1)
           case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*) ;; *) echo "not an Apple URL"; exit 1;; esac
-          curl -sSfL -o fw.ipsw "$URL"
-          DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1" "$4}' | sort -rn | head -1 | cut -d' ' -f2)
-          unzip -q fw.ipsw "$DMG" && rm fw.ipsw
-          hdiutil attach -readonly -nobrowse -mountpoint "$PWD/mnt" "$DMG"
-          cp mnt/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e* dsc/
-          chmod u+w dsc/*
-          D=dsc/dyld_shared_cache_arm64e
-          cat > rd.py <<'PY'
-          import struct, sys
-          f = open(sys.argv[1], 'rb')
-          off, n = struct.unpack('<II', f.read(24)[16:24])
-          maps = []
-          for i in range(n):
-              f.seek(off + 32 * i)
-              maps.append(struct.unpack('<QQQ', f.read(24)))
-          for a in sys.argv[2:]:
-              v = int(a, 16)
-              for addr, size, fo in maps:
-                  if addr <= v < addr + size:
-                      f.seek(fo + v - addr)
-                      d = f.read(16)
-                      print(a, 'doubles', struct.unpack('<dd', d), d.hex())
-          PY
+          ipsw extract --dyld --dyld-arch arm64e --remote "$URL" -o out
+          D=$(find out -name dyld_shared_cache_arm64e | head -1)
+          F=/System/Library/PrivateFrameworks/UIKitCore.framework/UIKitCore
           {
-            echo "### phone settings"
+            echo "### _UIParallaxMotionEffect"
             echo '~~~'
-            python3 rd.py "$D" 0x193d08438 0x193d08440 0x193d08448 0x193d08450 0x193d08458 0x193d08460 0x193d08468 0x193d08470 0x193d08478 0x193d08480
-            ipsw dyld disass "$D" --symbol '-[SBFWallpaperSettings setDefaultValues]' 2>/dev/null | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' > ws.txt
-            wc -l ws.txt
-            sed -n '/^0x193c8564c/,$p' ws.txt | grep -vE 'objc_release|retainAutoreleased|mov\s+fp, fp' | head -330
-            echo "=== apply tail"
-            ipsw dyld disass "$D" --symbol '_SBFApplyParallaxSettingsToViewWithFactor' 2>/dev/null | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -n '/^0x193c81a14/,+75p'
+            ipsw class-dump "$D" "$F" --class _UIParallaxMotionEffect 2>&1 | head -90
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
-          cd .. && hdiutil detach w13/mnt || true
-          rm -rf w13
-
