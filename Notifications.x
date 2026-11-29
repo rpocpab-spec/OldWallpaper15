@@ -25,6 +25,8 @@
 @end
 @interface NCNotificationListCell : UIView
 @end
+@interface NCNotificationGroupList : NSObject
+@end
 @interface PLPlatterActionButton : UIControl
 - (UILabel *)titleLabel;
 @end
@@ -322,6 +324,14 @@ static void OWDress(NCNotificationShortLookView *look) {
     %orig;
     UIFont *font = [UIFont systemFontOfSize:15];
     if (![self.titleLabel.font isEqual:font]) self.titleLabel.font = font;
+}
+%end
+
+// ---------- Кнопка «View» при смахивании, как в iOS 13 ----------
+// В iOS 17 она есть в списке действий между «Options» и «Clear», но обычно выключена.
+%hook NCNotificationGroupList
+- (BOOL)_shouldShowViewActionForRequest:(id)request {
+    return YES;
 }
 %end
 
