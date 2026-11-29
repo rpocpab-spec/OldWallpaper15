@@ -21,44 +21,42 @@ jobs:
           cp mnt/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e* dsc/
           chmod u+w dsc/*
           D=dsc/dyld_shared_cache_arm64e
-          ipsw dyld disass "$D" --symbol '-[SBFParallaxSettings setDefaultValues]' > first.txt 2>&1 || true
+          cat > rd.py <<'PY'
+          import struct, sys
+          f = open(sys.argv[1], 'rb')
+          off, n = struct.unpack('<II', f.read(24)[16:24])
+          maps = []
+          for i in range(n):
+              f.seek(off + 32 * i)
+              maps.append(struct.unpack('<QQQ', f.read(24)))
+          for a in sys.argv[2:]:
+              v = int(a, 16)
+              for addr, size, fo in maps:
+                  if addr <= v < addr + size:
+                      f.seek(fo + v - addr)
+                      d = f.read(16)
+                      print(a, 'doubles', struct.unpack('<dd', d), d.hex())
+          PY
+          ipsw class-dump "$D" /System/Library/PrivateFrameworks/SpringBoardFoundation.framework/SpringBoardFoundation > sbf.h 2>sbf.err || true
+          strip13() { grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//'; }
           {
-            echo "### disassembly"
+            echo "### constants"
             echo '~~~'
-            for s in '-[SBFParallaxSettings setDefaultValues]' '-[SBFWallpaperParallaxSettings setDefaultValues]' '+[SBFWallpaperParallaxSettings overhangSizeForDeviceType:]' '+[SBFWallpaperParallaxSettings _requiredOverhangSizeForDeviceType:]' '+[SBFWallpaperParallaxSettings _currentDeviceType]' '-[SBFWallpaperView _applyParallaxSettings]' '-[SBFWallpaperView _addParallax]'; do
+            python3 rd.py "$D" 0x193d087d8 0x193d08050 0x193d08138 0x193d08428 0x193d08430 0x193d08068
+            echo '~~~'
+            echo "### methods"
+            echo '~~~'
+            wc -l sbf.h; tail -c 200 sbf.err
+            awk '/^@interface/{c=$0} /^[-+].*([Pp]arallax|[Oo]verhang|ScaleFactor|[Zz]oomScale|[Pp]erspective)/{ if (c!=p) {print c; p=c} print }' sbf.h | cut -c1-200 | grep -v 'SBFParallaxSettings set' | head -90
+            echo '~~~'
+            echo "### disassembly 2"
+            echo '~~~'
+            for s in '+[SBFWallpaperParallaxSettings _requiredOverhangSizeForCurrentDevice]' '___32-[SBFWallpaperView _addParallax]_block_invoke' '-[SBFWallpaperView _updateScaleFactor]' '-[SBFWallpaperView setParallaxFactor:]' '+[SBFWallpaperParallaxSettings minimumWallpaperSizeForCurrentDevice]' '+[SBFWallpaperParallaxSettings minimumZoomScaleForWallpaperSize:parallaxFactor:deviceType:]' '+[SBFWallpaperParallaxSettings minimumZoomScaleForWallpaperSize:parallaxFactor:]' '-[SBFWallpaperView _updateParallaxSettings]' '-[SBFWallpaperView _scaledSizeForContentView]' '-[SBFWallpaperView _setUpContentViewFrame]' '-[SBFWallpaperView _scaleFactor]' '-[SBFStaticWallpaperView _newImageViewForImage:]' '-[SBFWallpaperView initWithFrame:variant:cacheGroup:delegate:options:]'; do
               echo "=== $s"
-              ipsw dyld disass "$D" --symbol "$s" 2>/dev/null | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | head -170
-            done | head -c 90000
+              ipsw dyld disass "$D" --symbol "$s" 2>/dev/null | strip13 | head -200
+            done | head -c 80000
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
           cd .. && hdiutil detach w13/mnt || true
           rm -rf w13
 
-      - name: iOS 17.4.1 parallax and settings classes
-        run: |
-          set -u
-          mkdir -p w17 && cd w17
-          URL=$(ipsw download ipsw --device iPhone12,8 --version 17.4.1 --urls | grep -Eo 'https://[^ "]+\.ipsw' | head -1)
-          case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*) ;; *) echo "not an Apple URL"; exit 1;; esac
-          ipsw extract --dyld --dyld-arch arm64e --remote "$URL" -o out
-          D=$(find out -name dyld_shared_cache_arm64e | head -1)
-          P=/System/Library/PrivateFrameworks
-          {
-            echo "### 17.4.1 parallax"
-            echo '~~~'
-            for lib in SpringBoardHome SpringBoard SpringBoardFoundation; do
-              ipsw class-dump "$D" "$P/$lib.framework/$lib" > "$lib.h" 2>"$lib.err" || true
-              echo "== $lib $(wc -l < $lib.h)"; tail -c 300 "$lib.err"
-              awk '/^@interface/{c=$0} /^[-+].*([Pp]arallax|MotionEffect)/{ if (c!=p) {print c; p=c} print }' "$lib.h" | cut -c1-170 | head -80
-            done
-            echo '~~~'
-            echo "### 17.4.1 DisplayAndBrightnessSettings"
-            echo '~~~'
-            F="$P/Settings/DisplayAndBrightnessSettings.framework/DisplayAndBrightnessSettings"
-            ipsw class-dump "$D" "$F" > dbs.h 2>dbs.err || true
-            wc -l dbs.h; tail -c 300 dbs.err
-            grep -E '^@interface' dbs.h | cut -c1-140 | head -70
-            awk '/^@interface/{c=$0} /^[-+].*([Ss]pecifier|[Aa]ppearance|[Tt]extSize|[Bb]oldText)/{ if (c!=p) {print c; p=c} print }' dbs.h | cut -c1-170 | head -90
-            ipsw dyld macho "$D" "$F" --strings 2>/dev/null | grep -E 'BOLD|TEXT_SIZE|TEXT_GROUP|APPEARANCE|Bold|TextSize|DynamicType' | head -50
-            echo '~~~'
-          } >> "$GITHUB_STEP_SUMMARY"
