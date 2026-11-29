@@ -92,6 +92,25 @@ static void OWLoop(CALayer *layer, CAKeyframeAnimation *a, NSString *key, CFTime
     [layer addAnimation:a forKey:key];
 }
 
+// ---------- Перспектива: обои чуть увеличены и смещаются при наклоне ----------
+void OWSetPerspective(UIView *view, BOOL on) {
+    for (UIMotionEffect *effect in [view.motionEffects copy]) [view removeMotionEffect:effect];
+    if (NSProcessInfo.processInfo.lowPowerModeEnabled) on = NO;
+    view.transform = on ? CGAffineTransformMakeScale(1.12, 1.12) : CGAffineTransformIdentity;
+    if (!on) return;
+    NSMutableArray *effects = [NSMutableArray array];
+    for (NSInteger axis = 0; axis < 2; axis++) {
+        UIInterpolatingMotionEffect *m = [[UIInterpolatingMotionEffect alloc] initWithKeyPath:axis ? @"center.y" : @"center.x"
+            type:axis ? UIInterpolatingMotionEffectTypeTiltAlongVerticalAxis : UIInterpolatingMotionEffectTypeTiltAlongHorizontalAxis];
+        m.minimumRelativeValue = @(-18);
+        m.maximumRelativeValue = @(18);
+        [effects addObject:m];
+    }
+    UIMotionEffectGroup *group = [UIMotionEffectGroup new];
+    group.motionEffects = effects;
+    [view addMotionEffect:group];
+}
+
 @implementation OWBubblesView {
     NSDictionary *_spec;
     CGSize _built;
@@ -142,6 +161,7 @@ static void OWLoop(CALayer *layer, CAKeyframeAnimation *a, NSString *key, CFTime
     if (![colors isKindOfClass:NSArray.class] || !colors.count) return;
     BOOL still = NSProcessInfo.processInfo.lowPowerModeEnabled;
     uint32_t seed = 2166136261u;
+    CFTimeInterval born = CACurrentMediaTime();
     for (NSArray *c in colors) seed = (seed ^ (uint32_t)([c.firstObject doubleValue] * 997)) * 16777619u;
 
     // три слоя глубины: чем ближе пузырь, тем сильнее он смещается при наклоне телефона
@@ -178,7 +198,10 @@ static void OWLoop(CALayer *layer, CAKeyframeAnimation *a, NSString *key, CFTime
             dot.locations = @[@0, @(depth == 0 ? 0.7 : 0.9), @1];
             dot.bounds = CGRectMake(0, 0, d, d);
             dot.position = start;
-            [plane.layer addSublayer:dot];
+            CALayer *holder = [CALayer layer];
+            holder.frame = plane.bounds;
+            [holder addSublayer:dot];
+            [plane.layer addSublayer:holder];
 
             NSMutableArray *path = [NSMutableArray arrayWithObject:[NSValue valueWithCGPoint:start]];
             CGFloat reach = size.width * 0.35;
@@ -190,7 +213,19 @@ static void OWLoop(CALayer *layer, CAKeyframeAnimation *a, NSString *key, CFTime
             CFTimeInterval moveTime = OWRandom(&seed, 18, 32) + depth * 5;
             CFTimeInterval fadeTime = OWRandom(&seed, 6, 14), growTime = OWRandom(&seed, 9, 18);
             CFTimeInterval phase = OWRandom(&seed, 0, 30);
+            CFTimeInterval delay = OWRandom(&seed, 0.5, 2.8);
             if (still) continue;
+            // Плавное появление, как на iOS 12–13: пузыри проступают по очереди
+            if (self.window) {
+                CABasicAnimation *appear = [CABasicAnimation animationWithKeyPath:@"opacity"];
+                appear.fromValue = @0;
+                appear.toValue = @1;
+                appear.beginTime = born + delay;
+                appear.duration = 1.6;
+                appear.fillMode = kCAFillModeBackwards;
+                appear.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+                [holder addAnimation:appear forKey:@"appear"];
+            }
             CAKeyframeAnimation *move = [CAKeyframeAnimation animationWithKeyPath:@"position"];
             move.values = path;
             move.calculationMode = kCAAnimationCubicPaced;
