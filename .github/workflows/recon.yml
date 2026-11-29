@@ -7,7 +7,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ios: ['17.4.1', '13.7']
+        ios: ['17.4.1']
     steps:
       - name: Install ipsw
         run: brew install blacktop/tap/ipsw && ipsw version
@@ -23,38 +23,24 @@ jobs:
           D=$(find out -name dyld_shared_cache_arm64e | head -1)
           P=/System/Library/PrivateFrameworks
           dump() { ipsw class-dump "$D" "$P/$1.framework/$1" > "$1.h" 2>"$1.err" || true; wc -l "$1.h"; }
-          for f in CoverSheet SpringBoard SpringBoardFoundation PaperBoardUI UserNotificationsUIKit PlatterKit; do dump $f; done
-          cls() { awk -v k="$1" '$1=="@interface" && $2==k {p=1} p {print} p && /^@end/ {exit}' $2 | grep -E '^@interface|^@property|^[-+]' | grep -vE 'cxx_|description|hash|superclass|debugDescription' | cut -c1-160 | head -150; }
+          for f in CoverSheet SpringBoard UserNotificationsUIKit UserNotificationsKit; do dump $f; done
+          cat CoverSheet.h SpringBoard.h UserNotificationsUIKit.h UserNotificationsKit.h > nc.h
+          strip17() { grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -E '^bl|^b |OBJC|objc_msgSend|; |fmov' | grep -Ev 'objc_(retain|release|storeStrong|autorelease|unsafeClaim)|stack_chk'; }
           {
-            echo "### camera: CoverSheet"
+            echo "### disassembly camera"
             echo '~~~'
-            grep -hE '^[-+]\[' CoverSheet.h | grep -Ei 'wallpaper|portal|replica|poster|floating|slideable' | head -150
-            echo '~~~'
-            echo "### camera: SpringBoard"
-            echo '~~~'
-            grep -hE '^[-+]\[' SpringBoard.h | grep -Ei '^.\[[A-Za-z_]*(coversheet|wallpaper|dashboard|poster|portal)[A-Za-z_()]* ' | grep -Ei 'wallpaper|portal|replica|poster|camera' | head -160
-            echo '~~~'
-            echo "### camera: SpringBoardFoundation / PaperBoardUI"
-            echo '~~~'
-            grep -hE '^[-+]\[' SpringBoardFoundation.h PaperBoardUI.h | grep -Ei 'portal|replica|coversheet|lockscreen' | head -80
-            echo '~~~'
-            echo "### wallpaper class names"
-            echo '~~~'
-            cat CoverSheet.h SpringBoard.h SpringBoardFoundation.h PaperBoardUI.h | grep -E '^@interface' | awk '{print $2":"$4}' | grep -Ei 'wallpaper|portal|replica' | tr '\n' ' '
-            echo
-            echo '~~~'
-            echo "### CSCoverSheetView"
-            echo '~~~'
-            cls CSCoverSheetView CoverSheet.h
-            echo '~~~'
-            cat UserNotificationsUIKit.h PlatterKit.h > nc.h
-            for k in NCNotificationListCoalescingControlsView NCNotificationListCoalescingHeaderCell NCNotificationListHeaderTitleView PLPlatterActionButton PLPlatterActionButtonsView PLPlatterView NCNotificationRequest; do
-              echo "### $k"; echo '~~~'; cls $k nc.h | head -60; echo '~~~'
+            for s in '-[CSCoverSheetViewController _updateWallpaperEffectView]' '-[CSCoverSheetViewController _updateWallpaper]' '-[CSCoverSheetViewController _updateWallpaperFloatingLayerContainerView]' '-[CSCoverSheetViewController updateFloatingLayerOrdering]' '-[CSCoverSheetView _layoutWallpaperEffectView]' '-[CSCoverSheetView setWallpaperEffectView:]' '-[CSCoverSheetView _layoutWallpaperFloatingLayerContainerView]' '-[SBCoverSheetPrimarySlidingViewController _createPanelWallpaperEffectViewIfNeeded]' '-[SBCoverSheetPrimarySlidingViewController _updatePanelWallpaperEffectView]' '-[SBDashBoardWallpaperProvider createCoverSheetWallpaperViewWithTransformOptions:]' '-[SBDashBoardWallpaperProvider createWallpaperFloatingViewForReason:ignoreReplica:]' '-[SBDashBoardWallpaperProvider setWallpaperFloatingLayerContainerView:forReason:withAnimationFactory:]' '-[SBDashBoardCameraPageViewController viewWillAppear:]' '-[CSCameraViewController viewWillAppear:]' '-[CSCameraViewController viewDidLoad]'; do
+              echo "=== $s"
+              ipsw dyld disass "$D" --symbol "$s" 2>/dev/null | strip17 | cut -c1-190 | head -90
             done
-            echo "### reveal hint users"
             echo '~~~'
-            grep -hE '^[-+]\[' UserNotificationsUIKit.h CoverSheet.h | grep -Ei 'revealhint|hintview|nooldernotif|sectionreveal' | head -60
-            echo '~~~'
+            cls() { awk -v k="$1" '$1=="@interface" && $2==k {p=1} p {print} p && /^@end/ {exit}' nc.h | grep -E '^@interface|^@property|^[-+]' | grep -vE 'cxx_|description|hash|superclass|debugDescription' | grep -Ei "${2:-.}" | cut -c1-160 | head -70; }
+            for k in CSBackgroundContentViewController CSBackgroundContentView CSCameraViewController SBDashBoardWallpaperProvider NCNotificationContent NCNotificationRequest; do
+              echo "### $k"; echo '~~~'; cls $k; echo '~~~'
+            done
+            for k in CSCombinedListViewController NCNotificationStructuredListViewController NCNotificationRootList NCNotificationStructuredSectionList NCNotificationGroupList; do
+              echo "### $k"; echo '~~~'; cls $k 'inset|date|offset|minimum|bottom|top|reveal|histor|coalesc|header'; echo '~~~'
+            done
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: iOS 13 layout
