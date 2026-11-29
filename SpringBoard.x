@@ -22,6 +22,8 @@ static NSString *const kOWPlay = @"OW15Play";
 static char kOWPressKey;
 static NSDictionary *sOWLockBokeh = nil, *sOWHomeBokeh = nil;
 static BOOL sOWNight = NO;
+static BOOL sOWLockTilt = NO, sOWHomeTilt = NO;
+static NSInteger sOWIcons = 0;
 
 static BOOL OWSystemDark(void) { return UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark; }
 
@@ -34,6 +36,7 @@ static char kOWWindowKey, kOWCoverKey, kOWCaptureKey;
 @property (nonatomic, copy) NSDictionary *spec;
 @property (nonatomic, strong) UIView *dim;
 @property (nonatomic, strong) OWMovieView *movie;
+@property (nonatomic, strong) UIImageView *photo;   // картинка с перспективой
 - (void)reload;
 @end
 
@@ -59,6 +62,11 @@ static char kOWWindowKey, kOWCoverKey, kOWCaptureKey;
     return self;
 }
 - (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    self.photo.bounds = self.bounds;
+    self.photo.center = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
+}
 // Live-обои: вперёд, пока палец удерживается, и обратной перемоткой после отпускания
 - (void)play:(NSNotification *)note {
     if (!self.movie) return;
@@ -71,7 +79,17 @@ static char kOWWindowKey, kOWCoverKey, kOWCaptureKey;
     UIImage *image = lock ? sOWLock : sOWHome;
     UIImage *darkImage = lock ? sOWLockDark : sOWHomeDark;
     if (image && night && darkImage) image = darkImage;
-    self.image = image;
+    BOOL tilt = image != nil && (lock ? sOWLockTilt : sOWHomeTilt) && !NSProcessInfo.processInfo.lowPowerModeEnabled;
+    self.image = tilt ? nil : image;
+    if (tilt && !self.photo) {
+        self.photo = [[UIImageView alloc] initWithFrame:self.bounds];
+        self.photo.contentMode = UIViewContentModeScaleAspectFill;
+        self.photo.clipsToBounds = YES;
+        [self insertSubview:self.photo atIndex:0];
+    }
+    self.photo.image = tilt ? image : nil;
+    self.photo.hidden = !tilt;
+    OWSetPerspective(self.photo, tilt);
     BOOL dimmed = sOWDim && night;
     self.dim.hidden = !dimmed;
     // Системные обои тоже затемняются: в окне обоев остаётся один полупрозрачный слой
@@ -173,12 +191,77 @@ static void OWCoverEffect(UIView *effect) {
     if (!CGRectEqualToRect(view.frame, host.bounds)) view.frame = host.bounds;
 }
 
-// Копия раскладки значков для миниатюры в «Настройках»
-static void OWCopyIcons(void) {
+// ---------- Раскладка и значки для миниатюры в «Настройках» ----------
+// Значки рисует сам SpringBoard, поэтому в миниатюре есть всё, включая веб-ярлыки.
+typedef struct { CGSize size; CGFloat scale; CGFloat continuousCornerRadius; } OWIconImageInfo;
+
+static id OWSend(id target, NSString *name) {
+    SEL selector = NSSelectorFromString(name);
+    return [target respondsToSelector:selector] ? ((id (*)(id, SEL))objc_msgSend)(target, selector) : nil;
+}
+
+static id OWSendObject(id target, NSString *name, id argument) {
+    SEL selector = NSSelectorFromString(name);
+    return [target respondsToSelector:selector] ? ((id (*)(id, SEL, id))objc_msgSend)(target, selector, argument) : nil;
+}
+
+// Идентификаторы значков первой страницы, дока и папок на них
+static void OWCollect(id items, NSMutableArray *out, BOOL folders) {
+    if (![items isKindOfClass:NSArray.class]) return;
+    for (id item in (NSArray *)items) {
+        if ([item isKindOfClass:NSString.class]) {
+            [out addObject:item];
+        } else if (folders && [item isKindOfClass:NSDictionary.class]) {
+            id lists = ((NSDictionary *)item)[@"iconLists"];
+            if ([lists isKindOfClass:NSArray.class] && [(NSArray *)lists count]) OWCollect(((NSArray *)lists)[0], out, NO);
+        }
+    }
+}
+
+static NSInteger OWExportIcons(NSDictionary *state) {
+    id controller = OWSend(NSClassFromString(@"SBIconController"), @"sharedInstance");
+    id model = OWSend(controller, @"model") ?: OWSend(OWSend(controller, @"iconManager"), @"iconModel");
+    if (!model) return 0;
+    NSMutableArray *wanted = [NSMutableArray array];
+    id lists = state[@"iconLists"];
+    if ([lists isKindOfClass:NSArray.class] && [(NSArray *)lists count]) OWCollect(((NSArray *)lists)[0], wanted, YES);
+    OWCollect(state[@"buttonBar"], wanted, YES);
+    NSString *dir = [kOWDir stringByAppendingPathComponent:@"Icons"];
+    [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    NSMutableDictionary *names = [NSMutableDictionary dictionary];
+    OWIconImageInfo info = { CGSizeMake(60, 60), UIScreen.mainScreen.scale, 13.5 };
+    SEL draw = NSSelectorFromString(@"iconImageWithInfo:");
+    for (NSString *identifier in wanted) {
+        @try {
+            id icon = OWSendObject(model, @"expectedIconForDisplayIdentifier:", identifier)
+                ?: OWSendObject(model, @"applicationIconForBundleIdentifier:", identifier)
+                ?: OWSendObject(model, @"leafIconForIdentifier:", identifier);
+            if (![icon respondsToSelector:draw]) continue;
+            UIImage *image = ((UIImage *(*)(id, SEL, OWIconImageInfo))objc_msgSend)(icon, draw, info);
+            NSData *png = image ? UIImagePNGRepresentation(image) : nil;
+            NSString *file = [[identifier stringByReplacingOccurrencesOfString:@"/" withString:@"_"] stringByAppendingPathExtension:@"png"];
+            if (![png writeToFile:[dir stringByAppendingPathComponent:file] atomically:YES]) continue;
+            id name = OWSend(icon, @"displayName");
+            names[identifier] = [name isKindOfClass:NSString.class] ? name : @"";
+        } @catch (NSException *e) {
+        }
+    }
+    if (names.count) [names writeToFile:[kOWDir stringByAppendingPathComponent:@"Icons.plist"] atomically:YES];
+    return names.count;
+}
+
+static void OWCopyIcons(BOOL force) {
     NSData *data = [NSData dataWithContentsOfFile:@"/var/mobile/Library/SpringBoard/IconState.plist"];
     if (!data) return;
     [NSFileManager.defaultManager createDirectoryAtPath:kOWDir withIntermediateDirectories:YES attributes:nil error:nil];
-    [data writeToFile:[kOWDir stringByAppendingPathComponent:@"IconState.plist"] atomically:YES];
+    NSString *copy = [kOWDir stringByAppendingPathComponent:@"IconState.plist"];
+    NSData *old = [NSData dataWithContentsOfFile:copy];
+    BOOL same = old && [data isEqualToData:old];
+    [data writeToFile:copy atomically:YES];
+    // Значки перерисовываются только после изменения раскладки
+    if (!force && same && sOWIcons > 0) return;
+    id state = [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:NULL error:NULL];
+    if ([state isKindOfClass:NSDictionary.class]) sOWIcons = OWExportIcons(state);
 }
 
 // ---------- Отчёт: что на самом деле есть в SpringBoard ----------
@@ -190,11 +273,12 @@ static void OWDumpView(UIView *view, NSInteger depth, NSMutableString *out) {
 }
 
 static void OWWriteReport(void) {
-    OWCopyIcons();
+    OWCopyIcons(YES);
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"OW15 1.1 SB, iOS %@\n", UIDevice.currentDevice.systemVersion];
+    [out appendFormat:@"OW15 1.2 SB, iOS %@\n", UIDevice.currentDevice.systemVersion];
     [out appendFormat:@"lockImg=%d homeImg=%d lockShown=%d\n", sOWLock != nil, sOWHome != nil, sOWLockShown];
     [out appendFormat:@"dim=%d night=%d bubblesLock=%d bubblesHome=%d\n", sOWDim, OWSystemDark(), sOWLockBokeh != nil, sOWHomeBokeh != nil];
+    [out appendFormat:@"tiltLock=%d tiltHome=%d icons=%ld\n", sOWLockTilt, sOWHomeTilt, (long)sOWIcons];
     [out appendFormat:@"darkLock=%d darkHome=%d liveLock=%@ liveHome=%@\n", sOWLockDark != nil, sOWHomeDark != nil, sOWLockLive.lastPathComponent, sOWHomeLive.lastPathComponent];
     [out appendFormat:@"winLayouts=%ld covers=%ld captures=%ld appear=%ld disappear=%ld\n",
         (long)sOWWindowLayouts, (long)sOWCovers, (long)sOWCaptures, (long)sOWAppear, (long)sOWDisappear];
@@ -222,7 +306,9 @@ static NSString *OWReadText(NSString *name) {
 }
 
 static void OWReload(void) {
-    OWCopyIcons();
+    OWCopyIcons(NO);
+    sOWLockTilt = [NSFileManager.defaultManager fileExistsAtPath:[kOWDir stringByAppendingPathComponent:@"Lock.perspective"]];
+    sOWHomeTilt = [NSFileManager.defaultManager fileExistsAtPath:[kOWDir stringByAppendingPathComponent:@"Home.perspective"]];
     sOWDim = [NSFileManager.defaultManager fileExistsAtPath:[kOWDir stringByAppendingPathComponent:@"Dim"]];
     sOWLockDark = [UIImage imageWithContentsOfFile:[kOWDir stringByAppendingPathComponent:@"LockDark.jpg"]];
     sOWHomeDark = [UIImage imageWithContentsOfFile:[kOWDir stringByAppendingPathComponent:@"HomeDark.jpg"]];
@@ -254,6 +340,11 @@ static void OWReportRequested(CFNotificationCenterRef center, void *observer, CF
     dispatch_async(dispatch_get_main_queue(), ^{ OWWriteReport(); });
 }
 
+static void OWIconsRequested(CFNotificationCenterRef center, void *observer, CFStringRef name,
+                             const void *object, CFDictionaryRef userInfo) {
+    dispatch_async(dispatch_get_main_queue(), ^{ OWCopyIcons(NO); });
+}
+
 static void OWWindowLaidOut(UIWindow *window) {
     sOWWindowLayouts++;
     if (!sOWLock && !sOWHome && !sOWDim && !objc_getAssociatedObject(window, &kOWWindowKey)) return;
@@ -264,7 +355,7 @@ static void OWWindowLaidOut(UIWindow *window) {
 static void OWShow(BOOL lock) {
     if (sOWLockShown == lock) return;
     sOWLockShown = lock;
-    if (!lock) OWCopyIcons();
+    if (!lock) OWCopyIcons(NO);
     [NSNotificationCenter.defaultCenter postNotificationName:kOWUpdate object:nil];
 }
 
@@ -408,6 +499,13 @@ static void OWAddPress(UIView *view) {
         CFSTR("com.local.oldwallpaper15/wallpaper"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, OWReportRequested,
         CFSTR("com.local.oldwallpaper15/report"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, OWIconsRequested,
+        CFSTR("com.local.oldwallpaper15/icons"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    // В режиме энергосбережения перспектива выключается
+    [NSNotificationCenter.defaultCenter addObserverForName:NSProcessInfoPowerStateDidChangeNotification object:nil
+        queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            [NSNotificationCenter.defaultCenter postNotificationName:kOWUpdate object:nil];
+        }];
     dispatch_async(dispatch_get_main_queue(), ^{
         OWReload();
         // следим за сменой светлого и тёмного оформления
