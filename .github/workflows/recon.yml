@@ -3,23 +3,42 @@ on: workflow_dispatch
 jobs:
   recon:
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        ios: ['17.4.1', '13.7']
     steps:
       - name: Install ipsw
         run: brew install blacktop/tap/ipsw && ipsw version
 
-      - name: iOS 17.4.1 parallax effect class
+      - name: Notification classes
+        env:
+          IOS: ${{ matrix.ios }}
         run: |
           set -u
-          mkdir -p w17 && cd w17
-          URL=$(ipsw download ipsw --device iPhone12,8 --version 17.4.1 --urls | grep -Eo 'https://[^ "]+\.ipsw' | head -1)
+          mkdir -p w && cd w
+          URL=$(ipsw download ipsw --device iPhone12,8 --version "$IOS" --urls | grep -Eo 'https://[^ "]+\.ipsw' | head -1)
           case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*) ;; *) echo "not an Apple URL"; exit 1;; esac
           ipsw extract --dyld --dyld-arch arm64e --remote "$URL" -o out
           D=$(find out -name dyld_shared_cache_arm64e | head -1)
-          F=/System/Library/PrivateFrameworks/UIKitCore.framework/UIKitCore
+          UN=/System/Library/PrivateFrameworks/UserNotificationsUIKit.framework/UserNotificationsUIKit
+          PK=/System/Library/PrivateFrameworks/PlatterKit.framework/PlatterKit
+          ipsw class-dump "$D" "$UN" > un.h 2>un.err || true
+          ipsw class-dump "$D" "$PK" > pk.h 2>pk.err || true
+          cat un.h pk.h > all.h
           {
-            echo "### _UIParallaxMotionEffect"
+            echo "## iOS $IOS: class list"
             echo '~~~'
-            ipsw class-dump "$D" "$F" --class _UIParallaxMotionEffect 2>&1 | head -90
+            grep -E '^@interface' all.h | awk '{print $2":"$4}' | grep -Ei 'notification(shortlook|longlook|seamless|content|list|view|request|structured|combined|summary)|platter|hint|actionbutton|coalesc|header' | tr '\n' ' '
+            echo
             echo '~~~'
+            for K in NCNotificationShortLookView NCNotificationSeamlessContentView NCNotificationContentView NCNotificationViewController NCNotificationShortLookViewController NCNotificationListCell NCNotificationListCellActionButton NCNotificationListCellActionButtonsView NCNotificationListSectionRevealHintView NCNotificationListRevealHintView NCNotificationRootList NCNotificationListView NCNotificationContent PLPlatterView PLTitledPlatterView PLPlatterHeaderContentView NCNotificationListCoalescingControlsView NCNotificationListHeaderTitleView; do
+              if grep -qE "^@interface $K " all.h; then
+                echo "### $K"
+                echo '~~~'
+                awk -v k="$K" '$1=="@interface" && $2==k {p=1} p {print} p && /^@end/ {exit}' all.h | grep -E '^@interface|^@property|^[-+]' | grep -vE 'cxx_|description|hash|superclass|debugDescription' | cut -c1-170 | head -110
+                echo '~~~'
+              fi
+            done
           } >> "$GITHUB_STEP_SUMMARY"
