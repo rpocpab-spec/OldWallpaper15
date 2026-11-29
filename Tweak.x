@@ -294,6 +294,8 @@ static UIColor *OWAccent(UIImage *image) {
 @property (nonatomic, strong) UIView *stage;          // слой с картинкой: на нём перспектива
 @property (nonatomic, assign) BOOL perspective;
 @property (nonatomic, assign) BOOL fixed;             // обои из прошивки: сдвигать и увеличивать нельзя
+@property (nonatomic, assign) BOOL natural;           // картинка с запасом: показывать в её родном размере
+@property (nonatomic, strong) UIView *zoomer;         // приближение своего фото в режиме перспективы
 @property (nonatomic, assign) NSInteger location;     // 0: новые обои, 1 или 2: просмотр установленных
 @property (nonatomic, strong) NSArray<UIButton *> *modes;
 @property (nonatomic, strong) UIColor *modeColor;
@@ -314,7 +316,10 @@ static UIColor *OWAccent(UIImage *image) {
     self.scroll.userInteractionEnabled = !self.fixed;
     self.stage = [[UIView alloc] initWithFrame:self.view.bounds];
     [self.view addSubview:self.stage];
-    [self.stage addSubview:self.scroll];
+    self.zoomer = [[UIView alloc] initWithFrame:self.view.bounds];
+    [self.stage addSubview:self.zoomer];
+    [self.zoomer addSubview:self.scroll];
+    self.scroll.clipsToBounds = NO;   // запас картинки за краями экрана нужен для перспективы
 
     self.imageView = [[UIImageView alloc] initWithImage:(self.darkImage && OWDarkNow()) ? self.darkImage : self.image];
     [self.scroll addSubview:self.imageView];
@@ -420,7 +425,10 @@ static UIColor *OWAccent(UIImage *image) {
 - (void)chooseMode:(UIButton *)sender {
     self.perspective = sender.tag == 1;
     [self updateModes];
-    [UIView animateWithDuration:0.35 animations:^{ OWSetPerspective(self.stage, self.perspective, self.location == 2); }];
+    [UIView animateWithDuration:0.35 animations:^{
+        OWSetPerspective(self.stage, self.perspective, self.location == 2);
+        [self refreshZoom];
+    }];
 }
 
 - (UIButton *)buttonWithTitle:(NSString *)title action:(SEL)action {
@@ -439,17 +447,44 @@ static UIColor *OWAccent(UIImage *image) {
     CGSize box = self.view.bounds.size;
     self.stage.bounds = self.view.bounds;
     self.stage.center = CGPointMake(box.width / 2, box.height / 2);
+    self.zoomer.bounds = self.view.bounds;
+    self.zoomer.center = self.stage.center;
     if (CGSizeEqualToSize(self.scroll.frame.size, box) && self.scroll.contentSize.width > 0) return;
     CGSize img = self.image.size;
     if (img.width <= 0 || img.height <= 0) return;
     self.scroll.frame = self.view.bounds;
     self.scroll.zoomScale = 1.0;
     CGFloat k = MAX(box.width / img.width, box.height / img.height);
+    // обои из прошивки всегда в родном размере, как в iOS 13: одинаково в Still и Perspective
+    if ((self.fixed || self.natural) && !self.videoPath) k = MAX(k, self.image.scale / UIScreen.mainScreen.scale);
     CGSize fill = CGSizeMake(img.width * k, img.height * k);
     self.imageView.frame = CGRectMake(0, 0, fill.width, fill.height);
     self.scroll.contentSize = fill;
     self.scroll.contentOffset = CGPointMake((fill.width - box.width) / 2, (fill.height - box.height) / 2);
+    [self refreshZoom];
 }
+
+// Как в iOS: своё фото приближается, только если за краями экрана не хватает запаса 26×64 точки
+- (CGFloat)coverZoom {
+    if (self.fixed) return 1;
+    CGSize box = self.view.bounds.size;
+    CGRect shown = self.imageView.frame;
+    CGFloat left = MIN(MAX(self.scroll.contentOffset.x, 0), MAX(shown.size.width - box.width, 0));
+    CGFloat top = MIN(MAX(self.scroll.contentOffset.y, 0), MAX(shown.size.height - box.height, 0));
+    CGFloat x = MIN(box.width / 2 + left, shown.size.width - left - box.width / 2);
+    CGFloat y = MIN(box.height / 2 + top, shown.size.height - top - box.height / 2);
+    if (x <= 1 || y <= 1) return 1;
+    return MAX(1, MAX((box.width / 2 + 26) / x, (box.height / 2 + 64) / y));
+}
+
+- (void)refreshZoom {
+    BOOL on = self.perspective && !NSProcessInfo.processInfo.lowPowerModeEnabled;
+    CGFloat zoom = on ? [self coverZoom] : 1;
+    self.zoomer.transform = CGAffineTransformMakeScale(zoom, zoom);
+}
+
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView { [self refreshZoom]; }
+- (void)scrollViewDidZoom:(UIScrollView *)scrollView { [self refreshZoom]; }
 
 
 - (UIView *)viewForZoomingInScrollView:(UIScrollView *)scrollView { return self.imageView; }
@@ -488,10 +523,31 @@ static UIColor *OWAccent(UIImage *image) {
     [self presentViewController:s animated:YES completion:nil];
 }
 
+// Картинка с запасом по краям, которую двигает перспектива. Обои из прошивки — целиком в родном размере.
+- (UIImage *)canvasImage:(UIImage *)source {
+    CGSize box = self.view.bounds.size;
+    CGPoint off = self.scroll.contentOffset;
+    CGSize shown = self.imageView.frame.size;
+    CGSize canvas = self.fixed ? shown : CGSizeMake(box.width + 52, box.height + 128);
+    CGFloat zoom = [self coverZoom];
+    CGRect rect = self.fixed ? CGRectMake(0, 0, shown.width, shown.height)
+        : CGRectMake(canvas.width / 2 - zoom * (off.x + box.width / 2), canvas.height / 2 - zoom * (off.y + box.height / 2),
+                     zoom * shown.width, zoom * shown.height);
+    UIGraphicsImageRendererFormat *f = [UIGraphicsImageRendererFormat defaultFormat];
+    f.scale = UIScreen.mainScreen.scale;
+    f.opaque = YES;
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:canvas format:f];
+    return [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) { [source drawInRect:rect]; }];
+}
+
 // 1 = блокировка, 2 = «Домой», 3 = оба. Картинку на экран выводит часть твика в SpringBoard.
 - (void)apply:(NSInteger)locations {
     NSData *jpg = UIImageJPEGRepresentation([self croppedImage:self.image], 0.95);
     NSData *night = self.darkImage ? UIImageJPEGRepresentation([self croppedImage:self.darkImage], 0.95) : nil;
+    // большая картинка нужна перспективе, а для обоев из прошивки — и повторному предпросмотру
+    BOOL roomy = !self.bokeh && !self.videoPath && (self.fixed || self.perspective);
+    NSData *big = roomy ? UIImageJPEGRepresentation([self canvasImage:self.image], 0.95) : nil;
+    NSData *bigNight = roomy && self.darkImage ? UIImageJPEGRepresentation([self canvasImage:self.darkImage], 0.95) : nil;
     NSError *error = nil;
     BOOL ok = jpg && [NSFileManager.defaultManager createDirectoryAtPath:kSharedDir withIntermediateDirectories:YES
                                                               attributes:nil error:&error];
@@ -506,6 +562,14 @@ static UIColor *OWAccent(UIImage *image) {
         NSString *dark = [kSharedDir stringByAppendingPathComponent:loc == 1 ? @"LockDark.jpg" : @"HomeDark.jpg"];
         if (night) [night writeToFile:dark atomically:YES];
         else [NSFileManager.defaultManager removeItemAtPath:dark error:nil];
+        NSArray *extra = @[@[loc == 1 ? @"Lock.full.jpg" : @"Home.full.jpg", big ?: (id)NSNull.null],
+                           @[loc == 1 ? @"LockDark.full.jpg" : @"HomeDark.full.jpg", bigNight ?: (id)NSNull.null],
+                           @[loc == 1 ? @"Lock.fixed" : @"Home.fixed", self.fixed ? NSData.data : (id)NSNull.null]];
+        for (NSArray *pair in extra) {
+            NSString *path = [kSharedDir stringByAppendingPathComponent:pair[0]];
+            if ([pair[1] isKindOfClass:NSData.class]) [(NSData *)pair[1] writeToFile:path atomically:YES];
+            else [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+        }
         NSString *video = [kSharedDir stringByAppendingPathComponent:loc == 1 ? @"Lock.live" : @"Home.live"];
         if (self.videoPath) [self.videoPath writeToFile:video atomically:YES encoding:NSUTF8StringEncoding error:nil];
         else [NSFileManager.defaultManager removeItemAtPath:video error:nil];
@@ -990,6 +1054,13 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
     p.videoPath = [NSString stringWithContentsOfFile:[base stringByAppendingPathExtension:@"live"]
                                             encoding:NSUTF8StringEncoding error:nil];
     p.perspective = [NSFileManager.defaultManager fileExistsAtPath:[base stringByAppendingPathExtension:@"perspective"]];
+    UIImage *full = [UIImage imageWithContentsOfFile:[base stringByAppendingString:@".full.jpg"]];
+    if (full) {
+        p.image = full;
+        p.darkImage = [UIImage imageWithContentsOfFile:[base stringByAppendingString:@"Dark.full.jpg"]];
+        p.natural = YES;
+        p.fixed = [NSFileManager.defaultManager fileExistsAtPath:[base stringByAppendingPathExtension:@"fixed"]];
+    }
     p.modalPresentationStyle = UIModalPresentationFullScreen;
     [self presentViewController:p animated:YES completion:nil];
 }
@@ -1024,7 +1095,8 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
 }
 
 - (void)reset {
-    for (NSString *name in @[@"Lock.jpg", @"Home.jpg", @"LockDark.jpg", @"HomeDark.jpg", @"Lock.bokeh", @"Home.bokeh", @"Lock.live", @"Home.live", @"Lock.perspective", @"Home.perspective"])
+    for (NSString *name in @[@"Lock.jpg", @"Home.jpg", @"LockDark.jpg", @"HomeDark.jpg", @"Lock.bokeh", @"Home.bokeh", @"Lock.live", @"Home.live", @"Lock.perspective", @"Home.perspective",
+                             @"Lock.full.jpg", @"Home.full.jpg", @"LockDark.full.jpg", @"HomeDark.full.jpg", @"Lock.fixed", @"Home.fixed"])
         [NSFileManager.defaultManager removeItemAtPath:[kSharedDir stringByAppendingPathComponent:name] error:nil];
     OWNotify(CFSTR("com.local.oldwallpaper15/wallpaper"));
     [self.tableView reloadData];
