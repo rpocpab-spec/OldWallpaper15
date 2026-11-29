@@ -335,6 +335,11 @@ static UIColor *OWAccent(UIImage *image) {
     CGSize full = UIScreen.mainScreen.bounds.size;
     // предпросмотр экрана «Домой» показывает только обои, без значков
     if (self.location != 2) [self.view addSubview:OWOverlay(YES, full)];
+    // подпись сверху, как в iOS 13
+    UILabel *heading = OWLabel(L(@"Wallpaper Preview", @"Просмотр обоев"), [UIFont systemFontOfSize:14], CGRectMake(0, 6, full.width, 18));
+    heading.textColor = UIColor.whiteColor;
+    heading.textAlignment = NSTextAlignmentCenter;
+    [self.view addSubview:heading];
 
     UIVisualEffectView *bar = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialLight]];
     bar.translatesAutoresizingMaskIntoConstraints = NO;
@@ -733,6 +738,8 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
     OWBarStyle(self);
     self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
     self.tableView.sectionHeaderTopPadding = 0;
+    // без пустой полосы над «Dynamic / Stills / Live»
+    self.tableView.tableHeaderView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 0, CGFLOAT_MIN)];
     self.tableView.backgroundColor = UIColor.systemGroupedBackgroundColor;
     PHAuthorizationStatus status = [PHPhotoLibrary authorizationStatusForAccessLevel:PHAccessLevelReadWrite];
     if (status == PHAuthorizationStatusAuthorized || status == PHAuthorizationStatusLimited) {
