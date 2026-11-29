@@ -1,5 +1,6 @@
 // 1.1: анимации, общие для «Настроек» и SpringBoard: «пузыри» и ролики Live-обоев.
 #import "OW.h"
+#import <objc/message.h>
 #import <AVFoundation/AVFoundation.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -92,18 +93,36 @@ static void OWLoop(CALayer *layer, CAKeyframeAnimation *a, NSString *key, CFTime
     [layer addAnimation:a forKey:key];
 }
 
-// ---------- Перспектива: обои чуть увеличены и смещаются при наклоне ----------
-void OWSetPerspective(UIView *view, BOOL on) {
+// ---------- Перспектива по значениям из прошивки iOS 13.4.1 для iPhone SE 2020 ----------
+// SBFWallpaperSettings: экран блокировки 30×36, «Домой» 10×12, направление обратное; движение — половина этих величин
+// и добавка по вертикали при большом наклоне. Приближение меньше заводского (9% вместо 19%), поэтому
+// вертикальный ход ограничен 30 точками, а объёмный поворот не применяется: иначе были бы видны края.
+void OWSetPerspective(UIView *view, BOOL on, BOOL home) {
     for (UIMotionEffect *effect in [view.motionEffects copy]) [view removeMotionEffect:effect];
     if (NSProcessInfo.processInfo.lowPowerModeEnabled) on = NO;
-    view.transform = on ? CGAffineTransformMakeScale(1.05, 1.05) : CGAffineTransformIdentity;
+    view.transform = on ? CGAffineTransformMakeScale(1.09, 1.09) : CGAffineTransformIdentity;
     if (!on) return;
+    CGFloat x = home ? 5 : 15, y = home ? 6 : 18, limit = 30;
+
+    // тот же эффект, которым обои двигала сама iOS 13
+    id parallax = [NSClassFromString(@"_UIParallaxMotionEffect") new];
+    SEL magnitude = NSSelectorFromString(@"setSlideMagnitude:");
+    SEL boost = NSSelectorFromString(@"setVerticalSlideAccelerationBoostFactor:");
+    if ([parallax respondsToSelector:magnitude] && [parallax respondsToSelector:boost]) {
+        ((void (*)(id, SEL, CGSize))objc_msgSend)(parallax, magnitude, CGSizeMake(-x, -y));
+        ((void (*)(id, SEL, double))objc_msgSend)(parallax, boost, (limit - y) / y);
+        [view addMotionEffect:parallax];
+        return;
+    }
+
+    // запасной путь обычными средствами
     NSMutableArray *effects = [NSMutableArray array];
     for (NSInteger axis = 0; axis < 2; axis++) {
         UIInterpolatingMotionEffect *m = [[UIInterpolatingMotionEffect alloc] initWithKeyPath:axis ? @"center.y" : @"center.x"
             type:axis ? UIInterpolatingMotionEffectTypeTiltAlongVerticalAxis : UIInterpolatingMotionEffectTypeTiltAlongHorizontalAxis];
-        m.minimumRelativeValue = @(-9);
-        m.maximumRelativeValue = @(9);
+        CGFloat reach = axis ? limit : x;
+        m.minimumRelativeValue = @(reach);
+        m.maximumRelativeValue = @(-reach);
         [effects addObject:m];
     }
     UIMotionEffectGroup *group = [UIMotionEffectGroup new];
