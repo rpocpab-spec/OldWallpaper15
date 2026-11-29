@@ -1,0 +1,66 @@
+#!/bin/bash
+# Берёт стандартные обои из официальной прошивки iOS 13.7 для iPhone SE (2-го поколения)
+# и кладёт их в пакет. Только для личного использования, в репозитории картинки не хранятся.
+set -eu
+ROOT="$PWD"
+OUT="$ROOT/layout/Library/OldWallpaper15"
+WORK=$(mktemp -d)
+cd "$WORK"
+mkdir mnt
+
+brew install blacktop/tap/ipsw
+URL=$(ipsw download ipsw --device iPhone12,8 --version 13.7 --urls | grep -Eo 'https://[^ "]+\.ipsw' | head -1)
+echo "$URL"
+case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*) ;; *) echo "not an Apple URL"; exit 1;; esac
+curl -sSfL -o fw.ipsw "$URL"
+DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1" "$4}' | sort -rn | head -1 | cut -d' ' -f2)
+unzip -q fw.ipsw "$DMG" && rm fw.ipsw
+hdiutil attach -readonly -nobrowse -mountpoint "$WORK/mnt" "$DMG"
+W="$WORK/mnt/Library/Wallpaper"
+mkdir -p "$OUT/Stills" "$OUT/Live"
+
+# первый файл по шаблону; пропуск файла считается ошибкой
+pick() {
+    local f
+    f=$(find "$1" -type f -name "$2" ! -name "$3" | sort | head -1)
+    [ -n "$f" ] || { echo "missing $2 in $1" >&2; exit 1; }
+    echo "$f"
+}
+put() { cp "$1" "$2.${1##*.}"; }
+folder() {
+    local d
+    d=$(find "$W/$1/iPhone" -maxdepth 1 -type d -name "$2.*" | head -1)
+    [ -n "$d" ] || { echo "missing wallpaper $2" >&2; exit 1; }
+    echo "$d"
+}
+
+# порядок как на экране Stills в iOS 13
+n=0
+for id in 1210 1230 1220 1240 500 395 365 370 375 380 385 390 1370 1375 1380 1405 1410 1415 400 335 340 345 350 355 360 305 310 315; do
+    d=$(folder Stills "$id")
+    n=$((n + 1))
+    p="$OUT/Stills/$(printf '%02d' "$n")"
+    if [ -n "$(find "$d" -name '*_Dark-375w*')" ]; then
+        f=$(pick "$d" '*_Light-375w*' '*thumbnail*'); put "$f" "$p"
+        f=$(pick "$d" '*_Dark-375w*' '*thumbnail*'); put "$f" "$p~dark"
+        f=$(pick "$d" '*_Light.thumbnail*' '*.plist'); put "$f" "$p~thumb"
+        f=$(pick "$d" '*_Dark.thumbnail*' '*.plist'); put "$f" "$p~darkthumb"
+    else
+        f=$(pick "$d" '*-375w-667h*' '*thumbnail*'); put "$f" "$p"
+        f=$(pick "$d" '*.thumbnail*' '*.plist'); put "$f" "$p~thumb"
+    fi
+done
+
+n=0
+for id in 1100 1105 1110; do
+    d=$(folder Live "$id")
+    n=$((n + 1))
+    p="$OUT/Live/$(printf '%02d' "$n")"
+    f=$(pick "$d" '*.jpg' '*thumbnail*'); put "$f" "$p"
+    f=$(pick "$d" '*.m4v' '*thumbnail*'); put "$f" "$p"
+    f=$(pick "$d" '*.thumbnail*' '*.plist'); put "$f" "$p~thumb"
+done
+
+hdiutil detach "$WORK/mnt" || true
+rm -rf "$WORK" || true
+ls -l "$OUT/Stills" "$OUT/Live"
