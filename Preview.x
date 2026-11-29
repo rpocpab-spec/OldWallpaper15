@@ -16,13 +16,37 @@ static NSDictionary *OWIconState(void) {
     return state ?: [NSDictionary dictionaryWithContentsOfFile:@"/var/mobile/Library/SpringBoard/IconState.plist"];
 }
 
+// Значки и подписи, которые SpringBoard нарисовал сам (в том числе веб-ярлыки)
+static NSDictionary *OWExported(void) {
+    return [NSDictionary dictionaryWithContentsOfFile:[kOWShared stringByAppendingPathComponent:@"Icons.plist"]];
+}
+
+static UIImage *OWExportedImage(NSString *identifier) {
+    if (!OWExported()[identifier]) return nil;
+    NSString *file = [[identifier stringByReplacingOccurrencesOfString:@"/" withString:@"_"] stringByAppendingPathExtension:@"png"];
+    return [UIImage imageWithContentsOfFile:[[kOWShared stringByAppendingPathComponent:@"Icons"] stringByAppendingPathComponent:file]];
+}
+
 NSString *OWIconSummary(void) {
     NSDictionary *state = OWIconState();
     NSArray *lists = state[@"iconLists"];
-    return [NSString stringWithFormat:@"iconState=%d pages=%lu", state != nil, (unsigned long)lists.count];
+    NSMutableString *out = [NSMutableString stringWithFormat:@"iconState=%d pages=%lu exported=%lu", state != nil,
+                            (unsigned long)lists.count, (unsigned long)OWExported().count];
+    NSArray *first = [lists isKindOfClass:NSArray.class] && lists.count ? lists.firstObject : nil;
+    if ([first isKindOfClass:NSArray.class]) {
+        for (id item in first) {
+            if ([item isKindOfClass:NSString.class])
+                [out appendFormat:@"\n%@ %d", item, OWExportedImage(item) != nil];
+            else if ([item isKindOfClass:NSDictionary.class])
+                [out appendFormat:@"\n{%@}", [((NSDictionary *)item).allKeys componentsJoinedByString:@","]];
+        }
+    }
+    return out;
 }
 
 static NSString *OWAppName(NSString *identifier) {
+    NSString *exported = OWExported()[identifier];
+    if ([exported isKindOfClass:NSString.class] && exported.length) return exported;
     Class cls = NSClassFromString(@"LSApplicationProxy");
     if (![cls respondsToSelector:@selector(applicationProxyForIdentifier:)]) return nil;
     return [[cls applicationProxyForIdentifier:identifier] localizedName];
@@ -59,6 +83,13 @@ static UIView *OWCalendarIcon(CGRect frame) {
 static UIView *OWAppIcon(NSString *identifier, CGRect frame) {
     if ([identifier isEqualToString:@"com.apple.mobilecal"]) return OWCalendarIcon(frame);
     UIImageView *v = [[UIImageView alloc] initWithFrame:frame];
+    UIImage *ready = OWExportedImage(identifier);
+    if (ready) {
+        v.image = ready;
+        v.layer.cornerRadius = frame.size.width * 0.225;
+        v.clipsToBounds = YES;
+        return v;
+    }
     if ([UIImage respondsToSelector:@selector(_applicationIconImageForBundleIdentifier:format:scale:)])
         v.image = [UIImage _applicationIconImageForBundleIdentifier:identifier format:2 scale:UIScreen.mainScreen.scale];
     if (!v.image) {
@@ -208,12 +239,6 @@ UIView *OWStatusOverlay(CGSize size, BOOL home) {
         NSDateFormatter *f = [NSDateFormatter new];
         f.timeStyle = NSDateFormatterShortStyle;
         [page addSubview:OWText([f stringFromDate:NSDate.date], 12, UIFontWeightSemibold, CGRectMake(screen.width / 2 - 45, 3, 90, 15))];
-    } else {
-        UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(screen.width / 2 - 13, screen.height - 14, 7, 7)];
-        dot.backgroundColor = UIColor.whiteColor;
-        dot.layer.cornerRadius = 3.5;
-        [page addSubview:dot];
-        OWSymbol(page, @"camera.fill", CGRectMake(screen.width / 2 + 2, screen.height - 18, 18, 14));
     }
     return box;
 }
