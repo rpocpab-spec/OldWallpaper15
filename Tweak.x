@@ -1,6 +1,7 @@
 // OldWallpaper15: экран «Обои» в стиле iOS 15 внутри приложения «Настройки».
 #import <UIKit/UIKit.h>
 #import <PhotosUI/PhotosUI.h>
+#import <Photos/Photos.h>
 #import <dlfcn.h>
 
 #define OWLog(fmt, ...) NSLog(@"[OldWallpaper15] " fmt, ##__VA_ARGS__)
@@ -393,6 +394,35 @@ static UIView *OWMakeBokeh(NSString *variant, CGRect frame) {
 }
 @end
 
+// ---------- Разметка, снятая с WallpaperSettings из iPadOS 16.6 ----------
+static CGFloat OWGap(void) { return UIScreen.mainScreen.scale > 2 ? 9.0 : 8.5; }
+
+// Размер миниатюры: поля по 15 пт, три в ряд, пропорции экрана
+static CGSize OWCanonicalSize(CGFloat width) {
+    CGFloat scale = UIScreen.mainScreen.scale;
+    CGSize screen = UIScreen.mainScreen.bounds.size;
+    CGFloat w = floor((width - 30 - 2 * OWGap()) / 3 * scale) / scale;
+    CGFloat h = round(w * MAX(screen.width, screen.height) / MIN(screen.width, screen.height) * scale) / scale;
+    return CGSizeMake(w, h);
+}
+
+static void OWBorder(UIView *view) {
+    view.layer.borderWidth = 1.0 / UIScreen.mainScreen.scale;
+    view.layer.borderColor = UIColor.tertiaryLabelColor.CGColor;
+}
+
+static void OWPresentPreview(UIViewController *host, UIImage *image) {
+    if (!image) {
+        OWAlert(host, L(@"Error", @"Ошибка"), L(@"Could not open the image.", @"Не удалось открыть изображение."));
+        return;
+    }
+    if (host.presentedViewController) return;
+    OWPreviewController *p = [OWPreviewController new];
+    p.image = image;
+    p.modalPresentationStyle = UIModalPresentationFullScreen;
+    [host presentViewController:p animated:YES completion:nil];
+}
+
 // ---------- Сетка: Dynamic / Stills / Live ----------
 @interface OWGridController : UICollectionViewController
 @property (nonatomic, assign) NSInteger kind;
@@ -403,12 +433,10 @@ static UIView *OWMakeBokeh(NSString *variant, CGRect frame) {
 
 - (instancetype)initWithKind:(NSInteger)kind {
     UICollectionViewFlowLayout *layout = [UICollectionViewFlowLayout new];
-    CGSize screen = UIScreen.mainScreen.bounds.size;
-    CGFloat w = floor((screen.width - 32) / 3);
-    layout.itemSize = CGSizeMake(w, floor(w * screen.height / screen.width));
-    layout.minimumInteritemSpacing = 8;
-    layout.minimumLineSpacing = 8;
-    layout.sectionInset = UIEdgeInsetsMake(8, 8, 8, 8);
+    layout.itemSize = OWCanonicalSize(UIScreen.mainScreen.bounds.size.width);
+    layout.minimumInteritemSpacing = OWGap();
+    layout.minimumLineSpacing = 15;
+    layout.sectionInset = UIEdgeInsetsMake(15, 15, 15, 15);
     if ((self = [super initWithCollectionViewLayout:layout])) _kind = kind;
     return self;
 }
@@ -416,7 +444,8 @@ static UIView *OWMakeBokeh(NSString *variant, CGRect frame) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @[L(@"Dynamic", @"Динамические"), L(@"Stills", @"Снимки"), @"Live"][self.kind];
-    self.collectionView.backgroundColor = UIColor.systemBackgroundColor;
+    self.collectionView.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    self.collectionView.alwaysBounceVertical = YES;
     [self.collectionView registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"ow"];
     NSMutableArray *found = [NSMutableArray array];
     if (self.kind == 1) {
@@ -459,6 +488,7 @@ static UIView *OWMakeBokeh(NSString *variant, CGRect frame) {
     UIImageView *v = [[UIImageView alloc] initWithImage:[self imageForItem:self.items[ip.item] size:cell.bounds.size]];
     v.contentMode = UIViewContentModeScaleAspectFill;
     v.clipsToBounds = YES;
+    OWBorder(v);
     cell.backgroundView = v;
     return cell;
 }
@@ -475,51 +505,209 @@ static UIView *OWMakeBokeh(NSString *variant, CGRect frame) {
 }
 @end
 
+// ---------- Фотоальбом: сетка снимков ----------
+static UIImage *OWSquare(UIImage *image, CGSize size) {
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:size];
+    return [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        // две «карточки» позади, как у стопки альбома
+        [UIColor.systemGray4Color setFill];
+        UIRectFill(CGRectMake(6, 0, size.width - 12, 2));
+        [UIColor.systemGray3Color setFill];
+        UIRectFill(CGRectMake(3, 3, size.width - 6, 2));
+        CGRect box = CGRectMake(0, 6, size.width, size.height - 6);
+        UIRectFill(box);
+        if (!image || image.size.width <= 0 || image.size.height <= 0) return;
+        CGContextClipToRect(ctx.CGContext, box);
+        CGFloat k = MAX(box.size.width / image.size.width, box.size.height / image.size.height);
+        CGSize d = CGSizeMake(image.size.width * k, image.size.height * k);
+        [image drawInRect:CGRectMake(CGRectGetMidX(box) - d.width / 2, CGRectGetMidY(box) - d.height / 2, d.width, d.height)];
+    }];
+}
+
+@interface OWAlbumController : UICollectionViewController
+@property (nonatomic, strong) PHFetchResult<PHAsset *> *assets;
+@property (nonatomic, assign) BOOL scrolled;
+@end
+
+@implementation OWAlbumController
+
+- (instancetype)initWithAssets:(PHFetchResult<PHAsset *> *)assets {
+    UICollectionViewFlowLayout *layout = [UICollectionViewFlowLayout new];
+    CGFloat w = floor((UIScreen.mainScreen.bounds.size.width - 3) / 4);
+    layout.itemSize = CGSizeMake(w, w);
+    layout.minimumInteritemSpacing = 1;
+    layout.minimumLineSpacing = 1;
+    if ((self = [super initWithCollectionViewLayout:layout])) _assets = assets;
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.collectionView.backgroundColor = UIColor.systemBackgroundColor;
+    self.collectionView.alwaysBounceVertical = YES;
+    [self.collectionView registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"owa"];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    if (self.scrolled || !self.assets.count || self.collectionView.bounds.size.height <= 0) return;
+    self.scrolled = YES;
+    [self.collectionView layoutIfNeeded];
+    [self.collectionView scrollToItemAtIndexPath:[NSIndexPath indexPathForItem:self.assets.count - 1 inSection:0]
+                                atScrollPosition:UICollectionViewScrollPositionBottom animated:NO];
+}
+
+- (NSInteger)collectionView:(UICollectionView *)c numberOfItemsInSection:(NSInteger)s { return self.assets.count; }
+
+- (UICollectionViewCell *)collectionView:(UICollectionView *)c cellForItemAtIndexPath:(NSIndexPath *)ip {
+    UICollectionViewCell *cell = [c dequeueReusableCellWithReuseIdentifier:@"owa" forIndexPath:ip];
+    UIImageView *v = [UIImageView new];
+    v.contentMode = UIViewContentModeScaleAspectFill;
+    v.clipsToBounds = YES;
+    v.backgroundColor = UIColor.secondarySystemFillColor;
+    cell.backgroundView = v;
+    CGFloat side = cell.bounds.size.width * UIScreen.mainScreen.scale;
+    [PHImageManager.defaultManager requestImageForAsset:self.assets[ip.item] targetSize:CGSizeMake(side, side)
+        contentMode:PHImageContentModeAspectFill options:nil
+        resultHandler:^(UIImage *image, NSDictionary *info) { if (image) v.image = image; }];
+    return cell;
+}
+
+- (void)collectionView:(UICollectionView *)c didSelectItemAtIndexPath:(NSIndexPath *)ip {
+    PHImageRequestOptions *options = [PHImageRequestOptions new];
+    options.networkAccessAllowed = YES;
+    options.deliveryMode = PHImageRequestOptionsDeliveryModeHighQualityFormat;
+    CGSize screen = UIScreen.mainScreen.bounds.size;
+    CGFloat k = UIScreen.mainScreen.scale * 1.5;
+    __weak OWAlbumController *weakSelf = self;
+    [PHImageManager.defaultManager requestImageForAsset:self.assets[ip.item]
+        targetSize:CGSizeMake(screen.width * k, screen.height * k) contentMode:PHImageContentModeAspectFill options:options
+        resultHandler:^(UIImage *image, NSDictionary *info) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                OWAlbumController *me = weakSelf;
+                if (me.view.window) OWPresentPreview(me, image);
+            });
+        }];
+}
+@end
+
 // ---------- «Выбрать новые обои» ----------
 @interface OWChooserController : UITableViewController <PHPickerViewControllerDelegate>
+@property (nonatomic, strong) NSArray<NSDictionary *> *albums;
 @end
 
 @implementation OWChooserController
 
 - (instancetype)init { return [super initWithStyle:UITableViewStyleGrouped]; }
-- (void)viewDidLoad { [super viewDidLoad]; self.title = L(@"Choose", @"Выбор"); }
 
-- (CGFloat)tileWidth { return floor((UIScreen.mainScreen.bounds.size.width - 64) / 3); }
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = L(@"Choose", @"Выбор");
+    self.tableView.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    PHAuthorizationStatus status = [PHPhotoLibrary authorizationStatusForAccessLevel:PHAccessLevelReadWrite];
+    if (status == PHAuthorizationStatusAuthorized || status == PHAuthorizationStatusLimited) {
+        [self loadAlbums];
+    } else if (status == PHAuthorizationStatusNotDetermined &&
+               [NSBundle.mainBundle objectForInfoDictionaryKey:@"NSPhotoLibraryUsageDescription"]) {
+        // без этой строки в Info.plist запрос доступа завершил бы «Настройки» аварийно
+        __weak OWChooserController *weakSelf = self;
+        [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelReadWrite handler:^(PHAuthorizationStatus result) {
+            if (result != PHAuthorizationStatusAuthorized && result != PHAuthorizationStatusLimited) return;
+            dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf loadAlbums]; });
+        }];
+    }
+}
+
+- (void)addCollections:(PHFetchResult<PHAssetCollection *> *)collections keepEmpty:(BOOL)keep to:(NSMutableArray *)list {
+    PHFetchOptions *options = [PHFetchOptions new];
+    options.predicate = [NSPredicate predicateWithFormat:@"mediaType == %d", (int)PHAssetMediaTypeImage];
+    for (PHAssetCollection *collection in collections) {
+        PHFetchResult *assets = [PHAsset fetchAssetsInAssetCollection:collection options:options];
+        if (!assets.count && !keep) continue;
+        [list addObject:@{@"title": collection.localizedTitle ?: @"", @"assets": assets}];
+    }
+}
+
+- (void)loadAlbums {
+    NSMutableArray *list = [NSMutableArray array];
+    [self addCollections:[PHAssetCollection fetchAssetCollectionsWithType:PHAssetCollectionTypeSmartAlbum
+        subtype:PHAssetCollectionSubtypeSmartAlbumUserLibrary options:nil] keepEmpty:YES to:list];
+    [self addCollections:[PHAssetCollection fetchAssetCollectionsWithType:PHAssetCollectionTypeSmartAlbum
+        subtype:PHAssetCollectionSubtypeSmartAlbumFavorites options:nil] keepEmpty:NO to:list];
+    [self addCollections:[PHAssetCollection fetchAssetCollectionsWithType:PHAssetCollectionTypeAlbum
+        subtype:PHAssetCollectionSubtypeAny options:nil] keepEmpty:NO to:list];
+    self.albums = list;
+    [self.tableView reloadData];
+}
+
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return 1; }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
+    return s == 0 ? 1 : MAX((NSInteger)self.albums.count, 1);
+}
 - (CGFloat)tableView:(UITableView *)t heightForRowAtIndexPath:(NSIndexPath *)ip {
-    return ip.section == 0 ? floor([self tileWidth] * 667 / 375) + 56 : 76;
+    // 15 пт сверху и снизу + 30 пт на подпись, как в оригинале
+    return ip.section == 0 ? OWCanonicalSize(UIScreen.mainScreen.bounds.size.width).height + 60 : 76;
+}
+- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
+    return s == 0 ? L(@"Apple Wallpaper", @"Обои Apple") : L(@"Photos", @"Фото");
+}
+- (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
+    if (s != 1 || self.albums.count) return nil;
+    return [NSString stringWithFormat:@"Список альбомов недоступен (статус доступа: %ld).",
+            (long)[PHPhotoLibrary authorizationStatusForAccessLevel:PHAccessLevelReadWrite]];
 }
 
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
-    UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    c.backgroundColor = UIColor.systemGroupedBackgroundColor;
     if (ip.section == 1) {
-        c.textLabel.text = L(@"All Photos", @"Все фото");
-        c.imageView.image = OWArt(5, NO, CGSizeMake(60, 60));   // квадратная миниатюра альбома
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        CGSize box = CGSizeMake(60, 66);
+        if (!self.albums.count) {
+            c.textLabel.text = L(@"All Photos", @"Все фото");
+            c.imageView.image = OWSquare(nil, box);
+            return c;
+        }
+        NSDictionary *album = self.albums[ip.row];
+        PHFetchResult<PHAsset *> *assets = album[@"assets"];
+        c.textLabel.text = album[@"title"];
+        c.detailTextLabel.text = [NSString stringWithFormat:@"%lu", (unsigned long)assets.count];
+        c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+        c.imageView.image = OWSquare(nil, box);
+        if (assets.lastObject) {
+            __weak UITableViewCell *weakCell = c;
+            [PHImageManager.defaultManager requestImageForAsset:assets.lastObject targetSize:CGSizeMake(180, 180)
+                contentMode:PHImageContentModeAspectFill options:nil
+                resultHandler:^(UIImage *image, NSDictionary *info) {
+                    if (image) weakCell.imageView.image = OWSquare(image, box);
+                }];
+        }
         return c;
     }
     c.selectionStyle = UITableViewCellSelectionStyleNone;
     NSArray *names = @[L(@"Dynamic", @"Динамические"), L(@"Stills", @"Снимки"), @"Live"];
-    CGFloat w = [self tileWidth], h = floor(w * 667 / 375);
+    CGSize size = OWCanonicalSize(UIScreen.mainScreen.bounds.size.width);
     for (NSInteger i = 0; i < 3; i++) {
-        CGFloat x = 16 + i * (w + 16);
-        UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
-        b.frame = CGRectMake(x, 16, w, h);
-        b.tag = i;
+        CGFloat x = 15 + i * (size.width + OWGap());
         UIImage *tile = i == 0 ? OWBokehThumb(OWBokehPresets().firstObject) : nil;
-        [b setBackgroundImage:tile ?: OWArt(i == 0 ? 2 : i * 3, i == 0, CGSizeMake(w, h)) forState:UIControlStateNormal];
+        UIImageView *v = [[UIImageView alloc] initWithFrame:CGRectMake(x, 15, size.width, size.height)];
+        v.image = tile ?: OWArt(i == 0 ? 2 : i * 3, i == 0, size);
+        v.contentMode = UIViewContentModeScaleAspectFill;
+        v.clipsToBounds = YES;
+        OWBorder(v);
+        [c.contentView addSubview:v];
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+        b.frame = v.frame;
+        b.tag = i;
+        b.accessibilityLabel = names[i];
         [b addTarget:self action:@selector(openKind:) forControlEvents:UIControlEventTouchUpInside];
         [c.contentView addSubview:b];
-        UILabel *l = OWLabel(names[i], [UIFont systemFontOfSize:17], CGRectMake(x - 8, h + 24, w + 16, 22));
+        UILabel *l = OWLabel(names[i], [UIFont systemFontOfSize:17], CGRectMake(x, size.height + 23, size.width, 22));
         l.textColor = UIColor.labelColor;
+        l.adjustsFontSizeToFitWidth = YES;
         [c.contentView addSubview:l];
     }
     return c;
-}
-
-- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
-    return s == 1 ? L(@"Photos", @"Фото") : nil;
 }
 
 - (void)openKind:(UIButton *)sender {
@@ -529,6 +717,13 @@ static UIView *OWMakeBokeh(NSString *variant, CGRect frame) {
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [t deselectRowAtIndexPath:ip animated:YES];
     if (ip.section != 1) return;
+    if (self.albums.count) {
+        NSDictionary *album = self.albums[ip.row];
+        OWAlbumController *grid = [[OWAlbumController alloc] initWithAssets:album[@"assets"]];
+        grid.title = album[@"title"];
+        [self.navigationController pushViewController:grid animated:YES];
+        return;
+    }
     PHPickerConfiguration *cfg = [PHPickerConfiguration new];
     cfg.filter = [PHPickerFilter imagesFilter];
     cfg.selectionLimit = 1;
@@ -537,20 +732,12 @@ static UIView *OWMakeBokeh(NSString *variant, CGRect frame) {
     [self presentViewController:picker animated:YES completion:nil];
 }
 
-- (void)showImage:(UIImage *)image {
-    if (!image) { OWAlert(self, L(@"Error", @"Ошибка"), L(@"Could not open the image.", @"Не удалось открыть изображение.")); return; }
-    OWPreviewController *p = [OWPreviewController new];
-    p.image = image;
-    p.modalPresentationStyle = UIModalPresentationFullScreen;
-    [self presentViewController:p animated:YES completion:nil];
-}
-
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
     NSItemProvider *item = results.firstObject.itemProvider;
     [picker dismissViewControllerAnimated:YES completion:^{
         if (![item canLoadObjectOfClass:UIImage.class]) return;
         [item loadObjectOfClass:UIImage.class completionHandler:^(id<NSItemProviderReading> obj, NSError *err) {
-            dispatch_async(dispatch_get_main_queue(), ^{ [self showImage:(UIImage *)obj]; });
+            dispatch_async(dispatch_get_main_queue(), ^{ OWPresentPreview(self, (UIImage *)obj); });
         }];
     }];
 }
