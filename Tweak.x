@@ -315,7 +315,14 @@ static UIColor *OWAccent(UIImage *image) {
     self.scroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     self.scroll.userInteractionEnabled = !self.fixed;
     self.stage = [[UIView alloc] initWithFrame:self.view.bounds];
-    [self.view addSubview:self.stage];
+    // Объёмный поворот перспективы должен оставаться внутри плоского слоя, позади часов и кнопок:
+    // иначе повёрнутая картинка «прорезает» всё, что лежит над ней
+    UIView *flat = [[UIView alloc] initWithFrame:self.view.bounds];
+    flat.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    flat.clipsToBounds = YES;
+    flat.layer.zPosition = -1000;
+    [self.view addSubview:flat];
+    [flat addSubview:self.stage];
     self.zoomer = [[UIView alloc] initWithFrame:self.view.bounds];
     [self.stage addSubview:self.zoomer];
     [self.zoomer addSubview:self.scroll];
