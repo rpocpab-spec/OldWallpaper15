@@ -31,20 +31,6 @@ static BOOL OWEmbed(UIViewController *vc) {
     return YES;
 }
 
-static void OWReportPage(UIViewController *vc) {
-    static BOOL reported = NO;
-    if (reported || !OWIsPage(vc) || vc.navigationController.viewControllers.count < 2 || vc.presentedViewController) return;
-    reported = YES;
-    NSString *report = [NSString stringWithFormat:@"OW15 0.7\nclass=%@\ntitle=%@\nnavTitle=%@",
-                        NSStringFromClass([vc class]), vc.title, vc.navigationItem.title];
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Экран не распознан" message:report
-                                                        preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:@"Копировать отчёт" style:UIAlertActionStyleDefault
-                                        handler:^(UIAlertAction *x) { UIPasteboard.generalPasteboard.string = report; }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"Закрыть" style:UIAlertActionStyleCancel handler:nil]];
-    [vc presentViewController:a animated:YES completion:nil];
-}
-
 // Перехват только в «Настройках»: в SpringBoard он не нужен
 %group OWSettings
 
@@ -62,7 +48,7 @@ static void OWReportPage(UIViewController *vc) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         UIViewController *vc = weakSelf;
         if (!vc || !vc.view.window) return;
-        if (!OWEmbed(vc)) OWReportPage(vc);
+        OWEmbed(vc);
     });
 }
 
