@@ -61,6 +61,13 @@ for id in 1100 1105 1110; do
     f=$(pick "$d" '*.thumbnail*' '*.plist'); put "$f" "$p~thumb"
 done
 
+# миниатюры светлой и тёмной темы с экрана «Экран и яркость» iOS 13
+mkdir -p "$OUT/Appearance"
+CAR="$WORK/mnt/System/Library/PrivateFrameworks/Settings/DisplayAndBrightnessSettings.framework/Assets.car"
+[ -f "$CAR" ] || { echo "missing appearance assets" >&2; exit 1; }
+clang -fobjc-arc -framework AppKit "$ROOT/scripts/carpng.m" -o "$WORK/carpng"
+"$WORK/carpng" "$CAR" "$OUT/Appearance"
+
 hdiutil detach "$WORK/mnt" || true
 rm -rf "$WORK" || true
-ls -l "$OUT/Stills" "$OUT/Live"
+ls -l "$OUT/Stills" "$OUT/Live" "$OUT/Appearance"
