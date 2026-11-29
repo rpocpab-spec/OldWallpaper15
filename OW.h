@@ -24,4 +24,5 @@ NSDictionary *OWBubbleSpec(UIImage *thumb);
 @end
 // есть ли на экране занятый ролик
 BOOL OWMoviesBusy(void);
-void OWSetPerspective(UIView *view, BOOL on);
+// home: экран «Домой» двигается слабее экрана блокировки
+void OWSetPerspective(UIView *view, BOOL on, BOOL home);
