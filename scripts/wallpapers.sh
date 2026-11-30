@@ -88,6 +88,20 @@ cp -R "$WORK/mnt/System/Library/PrivateFrameworks/MediaControls.framework/AudioR
 test -f "$OUT/Control/AudioRoutingCorner.ca/main.caml"
 # молния справа от батареи при зарядке на iPhone с кнопкой «Домой» (для CC12)
 "$WORK/carpng" "$WORK/mnt/System/Library/PrivateFrameworks/UIKitCore.framework/Artwork.bundle/Assets.car" "$OUT/Control" named Black_lightning
+# значки устройств из списка AirPlay iOS 13 (MediaPlayer.framework), для CC12 и плеера на экране блокировки
+mkdir -p "$OUT/Routes"
+for name in iphone airpods speaker genericBluetooth headphones appleTV homePod; do
+    "$WORK/carpng" "$WORK/mnt/System/Library/Frameworks/MediaPlayer.framework/Assets.car" "$OUT/Routes" named "$name" || echo "no route icon $name" >&2
+done
+test -f "$OUT/Routes/iphone@2x.png"
+# значки главного списка настроек: пока только перечень имён в сводку сборки
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    for car in PrivateFrameworks/PreferencesUI.framework PrivateFrameworks/Preferences.framework; do
+        d="$WORK/mnt/System/Library/$car"
+        { echo "### names $car"; echo '~~~'; ls "$d" | grep -v lproj; [ -f "$d/Assets.car" ] && xcrun assetutil --info "$d/Assets.car" | grep '"Name"' | sort -u; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY" || true
+    done
+    { echo "### names Preferences.app"; echo '~~~'; ls "$WORK/mnt/Applications/Preferences.app" | grep -v lproj; xcrun assetutil --info "$WORK/mnt/Applications/Preferences.app/Assets.car" | grep '"Name"' | sort -u; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY" || true
+fi
 # плитка «Dynamic» в выборе обоев, вариант для экрана 4,7 дюйма
 mkdir -p "$OUT/Dynamic"
 cp "$WORK/mnt/System/Library/ProceduralWallpaper/ProceduralWallpapers.bundle/NewBokeh-Dark-Mixed_thumb-667h.png" "$OUT/Dynamic/tile.png"
