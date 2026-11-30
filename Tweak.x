@@ -264,6 +264,16 @@ static UIImage *OWBokehThumb(NSDictionary *preset) {
     return [UIImage imageNamed:name inBundle:OWProcBundle() compatibleWithTraitCollection:nil];
 }
 
+// плитка «Dynamic» на iOS 13 — голубые пузыри, а не первый вариант списка
+static NSDictionary *OWCategoryPreset(void) {
+    NSArray *presets = OWBokehPresets();
+    for (NSDictionary *preset in presets) {
+        NSString *name = preset[@"thumbnailImageName"] ?: preset[@"kSBUIMagicWallpaperThumbnailNameKey"];
+        if ([name isKindOfClass:NSString.class] && [name containsString:@"Light-Default_thumb"]) return preset;
+    }
+    return presets.firstObject;
+}
+
 // ---------- Предпросмотр: перемещение, масштаб, «Установить» ----------
 @interface OWPreviewController : UIViewController <UIScrollViewDelegate>
 @property (nonatomic, strong) UIImage *image;
@@ -885,6 +895,23 @@ static UIImage *OWStack(NSArray *shots, CGSize size) {
 @end
 
 // ---------- «Выбрать новые обои» ----------
+// строка альбома: положения сняты со скриншота iOS 13
+@interface OWAlbumCell : UITableViewCell
+@end
+
+@implementation OWAlbumCell
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat middle = self.contentView.bounds.size.height / 2;
+    CGRect image = self.imageView.frame;
+    image.origin.x = 15;
+    self.imageView.frame = image;
+    CGFloat width = self.contentView.bounds.size.width - 109;
+    self.textLabel.frame = CGRectMake(101, middle - 17, width, 18);
+    self.detailTextLabel.frame = CGRectMake(101, middle + 3, width, 18);
+}
+@end
+
 @interface OWChooserController : UITableViewController <PHPickerViewControllerDelegate>
 @property (nonatomic, strong) NSArray<NSDictionary *> *albums;
 @end
@@ -943,8 +970,8 @@ static UIImage *OWStack(NSArray *shots, CGSize size) {
     return 1 + MAX((NSInteger)self.albums.count, 1);
 }
 - (CGFloat)tableView:(UITableView *)t heightForRowAtIndexPath:(NSIndexPath *)ip {
-    // категории: 15 pt сверху, 30 pt подпись и 10 pt до первого альбома; строка альбома — 89 pt
-    return ip.row == 0 ? OWCanonicalSize(UIScreen.mainScreen.bounds.size.width).height + 55 : 89;
+    // категории: 15 pt сверху, подпись и отступ до первого альбома; строка альбома — 90 pt
+    return ip.row == 0 ? OWCanonicalSize(UIScreen.mainScreen.bounds.size.width).height + 54.5 : 90;
 }
 - (CGFloat)tableView:(UITableView *)t heightForHeaderInSection:(NSInteger)s { return CGFLOAT_MIN; }
 - (CGFloat)tableView:(UITableView *)t heightForFooterInSection:(NSInteger)s {
@@ -957,9 +984,13 @@ static UIImage *OWStack(NSArray *shots, CGSize size) {
 }
 
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
-    UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    Class kind = ip.row ? OWAlbumCell.class : UITableViewCell.class;
+    UITableViewCell *c = [(UITableViewCell *)[kind alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
     c.backgroundColor = UIColor.systemGroupedBackgroundColor;
     if (ip.row > 0) {
+        // в прошивке iOS 13.4.1 обе подписи — Subheadline, 15 pt
+        c.textLabel.font = [UIFont systemFontOfSize:15];
+        c.detailTextLabel.font = [UIFont systemFontOfSize:15];
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         CGSize box = CGSizeMake(70, 74);   // обложка 70×70 и края стопки
         if (!self.albums.count) {
@@ -992,7 +1023,7 @@ static UIImage *OWStack(NSArray *shots, CGSize size) {
     CGSize size = OWCanonicalSize(UIScreen.mainScreen.bounds.size.width);
     for (NSInteger i = 0; i < 3; i++) {
         CGFloat x = 15 + i * (size.width + OWGap());
-        UIImage *tile = i == 0 ? OWBokehThumb(OWBokehPresets().firstObject) : nil;
+        UIImage *tile = i == 0 ? OWBokehThumb(OWCategoryPreset()) : nil;
         UIImageView *v = [[UIImageView alloc] initWithFrame:CGRectMake(x, 15, size.width, size.height)];
         NSString *first = i ? OWFiles(i == 1 ? kStillsDir : kLiveDir).firstObject : nil;
         if (first) tile = [UIImage imageWithContentsOfFile:OWSibling(first, @"thumb") ?: first];
@@ -1007,8 +1038,8 @@ static UIImage *OWStack(NSArray *shots, CGSize size) {
         b.accessibilityLabel = names[i];
         [b addTarget:self action:@selector(openKind:) forControlEvents:UIControlEventTouchUpInside];
         [c.contentView addSubview:b];
-        // подпись 15 pt по центру полосы в 30 pt под миниатюрой
-        UILabel *l = OWLabel(names[i], [UIFont systemFontOfSize:15], CGRectMake(x, size.height + 15, size.width, 30));
+        // как в iOS 13.4.1: 15 pt, под миниатюрой с системным отступом 8 pt
+        UILabel *l = OWLabel(names[i], [UIFont systemFontOfSize:15], CGRectMake(x, size.height + 23, size.width, 18));
         l.textColor = UIColor.labelColor;
         l.textAlignment = NSTextAlignmentLeft;   // по левому краю миниатюры
         l.adjustsFontSizeToFitWidth = YES;
