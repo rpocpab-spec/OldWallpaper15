@@ -50,25 +50,46 @@ static CGImageRef OWTrim(CGImageRef image) {
     return CGImageCreateWithImageInRect(image, CGRectMake(left, top, right - left + 1, bottom - top + 1));
 }
 
+// сколько закрашенных точек в левой (0) или правой (1) половине
+static size_t OWInk(CGImageRef image, int half) {
+    size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image), count = 0;
+    NSMutableData *pixels = [NSMutableData dataWithLength:width * height * 4];
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(pixels.mutableBytes, width, height, 8, width * 4, space,
+                                                 (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    CGContextDrawImage(context, CGRectMake(0, 0, width, height), image);
+    CGContextRelease(context);
+    const uint8_t *data = pixels.bytes;
+    for (size_t y = 0; y < height; y++)
+        for (size_t x = half ? width / 2 : 0; x < (half ? width : width / 2); x++)
+            if (data[(y * width + x) * 4 + 3] > 128) count++;
+    return count;
+}
+
 // значки плеера из набора SF Symbols самой iOS 13: в iOS 17 они нарисованы иначе
 static int OWGlyphs(NSObject *catalog, NSString *folder) {
     for (NSString *name in @[@"backward.fill", @"forward.fill", @"play.fill", @"pause.fill",
                              @"airplayaudio", @"speaker.1.fill", @"speaker.2.fill"]) {
-        CGImageRef image = NULL;
-        NSObject *glyph = nil;
-        // динамики в разных наборах называются «speaker.1» или «speaker.wave.1»
-        NSString *other = [name stringByReplacingOccurrencesOfString:@"speaker." withString:@"speaker.wave."];
-        for (NSString *spelling in @[name, other]) {
-            for (long long idiom = 0; idiom < 2 && !image; idiom++) {
-                glyph = [catalog namedVectorGlyphWithName:spelling scaleFactor:2 deviceIdiom:idiom layoutDirection:0
-                    glyphSize:2 glyphWeight:4 glyphPointSize:60 appearanceName:nil];
-                if ([glyph respondsToSelector:@selector(image)]) image = [glyph image];
+        CGImageRef tight = NULL;
+        // у динамиков есть зеркальные варианты, и без указания направления письма они не находятся
+        for (long long direction = 0; direction <= 6 && !tight; direction++)
+            for (long long idiom = 0; idiom < 2 && !tight; idiom++) {
+                NSObject *glyph = [catalog namedVectorGlyphWithName:name scaleFactor:2 deviceIdiom:idiom
+                    layoutDirection:direction glyphSize:2 glyphWeight:4 glyphPointSize:60 appearanceName:nil];
+                CGImageRef image = [glyph respondsToSelector:@selector(image)] ? [glyph image] : NULL;
+                if (!image) continue;
+                CGImageRef found = OWTrim(image);
+                // у обычного динамика корпус слева: закрашено там больше, чем справа
+                if (found && [name hasPrefix:@"speaker"] && OWInk(found, 0) <= OWInk(found, 1)) {
+                    CGImageRelease(found);
+                    continue;
+                }
+                tight = found;
+                if (tight) NSLog(@"%@: direction %lld idiom %lld", name, direction, idiom);
             }
-        }
-        CGImageRef tight = image ? OWTrim(image) : NULL;
         if (!tight) {
-            NSLog(@"missing glyph %@; have %@", name, [[catalog allImageNames]
-                filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF CONTAINS 'speaker'"]]);
+            NSLog(@"missing glyph %@: %@", name, [catalog imagesWithName:name]);
             return 1;
         }
         int failed = OWSave(tight, [folder stringByAppendingFormat:@"/%@.png", name]);
