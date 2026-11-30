@@ -5,6 +5,7 @@
 #import <dlfcn.h>
 
 BOOL OWUILocked(void);
+BOOL OWReallyLocked(void);
 BOOL OWIsQuiet(id request);
 NSString *const OWQuietText = @"Calls and notifications will be silenced while your iPhone is locked.";
 
@@ -22,6 +23,8 @@ NSString *const OWQuietText = @"Calls and notifications will be silenced while y
 @interface NCNotificationListView : UIScrollView
 @end
 @interface CSCombinedListViewController : UIViewController
+@end
+@interface CSFocusActivityIndicator : UIView
 @end
 
 static id OWAsk(id target, NSString *name) {
@@ -221,6 +224,7 @@ static BOOL sQuiet, sQuietCleared;
 static __weak NCNotificationStructuredListViewController *sList;
 static id sRequest;
 static UILabel *sOlder;
+static __weak CSCombinedListViewController *sCombined;
 
 BOOL OWIsQuiet(id request) {
     NSString *identifier = OWAsk(request, @"notificationIdentifier");
@@ -287,7 +291,8 @@ static id OWQuietRequest(void) {
     return request;
 }
 
-static NSString *sQuietError;
+static NSString *sQuietError, *sOlderTick;
+static NSUInteger sUserClears, sKept;
 
 // refresh: вернуть карточку наверх, если после разблокировки система убрала её к старым уведомлениям
 static void OWQuietSync(BOOL refresh) {
@@ -299,8 +304,13 @@ static void OWQuietSync(BOOL refresh) {
         // забываем карточку до удаления: если система на нём споткнётся, следующая всё равно появится
         id old = sRequest;
         sRequest = nil;
+        id history = OWAsk(OWAsk(list, @"masterList"), @"historySectionList");
+        BOOL knows = [incoming respondsToSelector:NSSelectorFromString(@"containsNotificationRequest:")];
         @try {
-            OWSend(list, @"removeNotificationRequest:", old);
+            // удаление карточки, которой в списке уже нет, роняет внутренний словарь системы
+            if (!knows || OWHolds(incoming, old)) OWSend(list, @"removeNotificationRequest:", old);
+            // при удалении система может переложить её к старым уведомлениям
+            if (OWHolds(history, old)) OWSend(history, @"removeNotificationRequest:", old);
         } @catch (NSException *exception) {
             sQuietError = exception.reason;
         }
@@ -321,6 +331,7 @@ static void OWQuietRun(id action) {
         OWQuietOff();
     } else if ([identifier isEqual:@"ow15.clear"]) {
         sQuietCleared = YES;
+        sUserClears++;
         dispatch_async(dispatch_get_main_queue(), ^{ OWQuietSync(NO); });
     }
 }
@@ -344,9 +355,21 @@ static void OWQuietCleared(id requests) {
     for (id request in requests) {
         if (!OWIsQuiet(request)) continue;
         sQuietCleared = YES;
+        sUserClears++;
         dispatch_async(dispatch_get_main_queue(), ^{ OWQuietSync(NO); });
         return;
     }
+}
+
+// после разблокировки iOS 17 сама «очищает» новые уведомления — это не смахивание пользователем
+static NSArray *OWWithoutQuiet(NSArray *requests) {
+    if (![requests isKindOfClass:NSArray.class]) return requests;
+    NSMutableArray *others = [NSMutableArray array];
+    for (id request in requests) {
+        if (OWIsQuiet(request)) sKept++;
+        else [others addObject:request];
+    }
+    return others.count == requests.count ? requests : others;
 }
 
 // ---------- Что система умеет развернуть сама ----------
@@ -407,7 +430,8 @@ static void OWOlderUpdate(void) {
     if (![list isKindOfClass:UIView.class]) return;
     // системную подсказку прячет Notifications.x: на её видимость здесь не смотрим,
     // иначе после первой же прокрутки наша надпись пропадала
-    if (OWUILocked() || OWOlderCount() != 0) {
+    // полностью открытую шторку система тоже считает «заблокированной», поэтому смотрим на настоящую блокировку
+    if (OWReallyLocked() || OWOlderCount() != 0) {
         sOlder.hidden = YES;
         return;
     }
@@ -420,12 +444,16 @@ static void OWOlderUpdate(void) {
         sOlder.layer.shadowRadius = 3;
         sOlder.layer.shadowOffset = CGSizeZero;
     }
-    if (sOlder.superview != list) [list addSubview:sOlder];
+    // надпись держим вне списка: опустевший список система после остановки шторки может прятать
+    UIView *host = sCombined.viewIfLoaded ?: list;
+    if (sOlder.superview != host) [host addSubview:sOlder];
     if (sOlder.hidden) sOlder.hidden = NO;
+    if (sOlder.alpha < 1) sOlder.alpha = 1;
     CGFloat bottom = 0;
     for (UIView *sub in list.subviews) bottom = MAX(bottom, OWBottom(sub, list));
     // как на iOS 12/13: под последней карточкой, а в пустом списке — сразу под датой
-    CGRect frame = CGRectMake(0, bottom + 20, list.bounds.size.width, 20.5);
+    CGFloat y = [list convertPoint:CGPointMake(0, bottom + 20) toView:host].y;
+    CGRect frame = CGRectMake(0, y, host.bounds.size.width, 20.5);
     if (!CGRectEqualToRect(sOlder.frame, frame)) sOlder.frame = frame;
 }
 
@@ -436,6 +464,10 @@ static void OWOlderWatch(BOOL watch) {
     [sTimer invalidate];
     sTimer = watch ? [NSTimer scheduledTimerWithTimeInterval:0.2 repeats:YES block:^(NSTimer *timer) {
         OWOlderUpdate();
+        UIView *list = OWAsk(sList, @"masterListView");
+        sOlderTick = [NSString stringWithFormat:@"ui=%d real=%d older=%lu hidden=%d y=%.0f list=%d/%.2f root=%.2f",
+            OWUILocked(), OWReallyLocked(), (unsigned long)OWOlderCount(), sOlder.hidden,
+            sOlder.frame.origin.y, list.hidden, list.alpha, sList.viewIfLoaded.alpha];
     }] : nil;
 }
 
@@ -452,7 +484,9 @@ static void OWOlderSoon(void) {
 NSString *OWShadeReport(void) {
     id master = OWAsk(sList, @"masterList");
     return [NSString stringWithFormat:
-        @"shade: quiet=%d cleared=%d list=%d request=%d incoming=%d older=%lu label=%d shown=%d frame=%@ error=%@\n",
+        @"open: %@ userClears=%lu kept=%lu\n"
+         "shade: quiet=%d cleared=%d list=%d request=%d incoming=%d older=%lu label=%d shown=%d frame=%@ error=%@\n",
+        sOlderTick ?: @"-", (unsigned long)sUserClears, (unsigned long)sKept,
         sQuiet, sQuietCleared, sList != nil, sRequest != nil,
         OWHolds(OWAsk(master, @"incomingSectionList"), sRequest), (unsigned long)OWOlderCount(),
         sOlder.superview != nil, sOlder != nil && !sOlder.hidden, NSStringFromCGRect(sOlder.frame), sQuietError ?: @"-"];
@@ -531,12 +565,13 @@ NSString *OWShadeReport(void) {
 %hook CSCombinedListViewController
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
+    sCombined = self;
     dispatch_async(dispatch_get_main_queue(), ^{
         OWQuietSync(YES);
         OWOlderSoon();
     });
 }
-- (void)viewDidAppear:(BOOL)animated { %orig; OWOlderSoon(); OWOlderWatch(YES); }
+- (void)viewDidAppear:(BOOL)animated { %orig; sCombined = self; OWOlderSoon(); OWOlderWatch(YES); }
 - (void)viewDidDisappear:(BOOL)animated { %orig; OWOlderWatch(NO); }
 - (void)_updateActiveDNDState:(id)state {
     %orig;
@@ -557,9 +592,20 @@ NSString *OWShadeReport(void) {
 }
 - (void)notificationStructuredListViewController:(id)controller
         requestsClearingFromIncomingSectionNotificationRequests:(id)requests {
-    %orig;
-    OWQuietCleared(requests);
+    NSArray *others = OWWithoutQuiet(requests);
+    if (others == requests) { %orig; return; }
+    if (others.count) %orig(controller, others);
 }
+// значка фокусирования внизу экрана в iOS 13 нет — вместо него карточка в списке
+- (void)focusActivityViewChangedToVisible:(BOOL)visible {
+    %orig(NO);
+}
+%end
+
+%hook CSFocusActivityIndicator
+- (void)setAlpha:(CGFloat)alpha { %orig(0); }
+- (void)didMoveToWindow { %orig; self.alpha = 0; }
+- (void)layoutSubviews { %orig; self.alpha = 0; }
 %end
 
 %end
