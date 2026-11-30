@@ -29,6 +29,8 @@ NSString *const OWQuietText = @"Calls and notifications will be silenced while y
 @interface CSCoverSheetView : UIView
 @end
 
+void OWRemoveStart(NSString *identifier);   // Notifications.x
+
 static id OWAsk(id target, NSString *name) {
     SEL selector = NSSelectorFromString(name);
     if (![target respondsToSelector:selector]) return nil;
@@ -62,14 +64,20 @@ static UIVisualEffectView *OWMaterial(UIBlurEffectStyle style, CGFloat radius) {
 @implementation OW13LongLook {
     NSArray<void (^)(void)> *_handlers;
     UIView *_content;
+    UIVisualEffectView *_back, *_circle;
+    NSString *_identifier;      // уведомление, из которого развёрнута карточка
+    NSIndexSet *_removing;      // действия, которые его убирают
 }
 
 + (void)showIn:(UIWindow *)window icon:(UIImage *)icon app:(NSString *)app title:(NSString *)title
-          body:(NSString *)body actions:(NSArray<NSString *> *)titles handlers:(NSArray<void (^)(void)> *)handlers {
+          body:(NSString *)body actions:(NSArray<NSString *> *)titles handlers:(NSArray<void (^)(void)> *)handlers
+     identifier:(NSString *)identifier removing:(NSIndexSet *)removing {
     if (!window) return;
     for (UIView *old in window.subviews) if ([old isKindOfClass:self]) [old removeFromSuperview];
     OW13LongLook *view = [[self alloc] initWithFrame:window.bounds];
     view->_handlers = [handlers copy];
+    view->_identifier = [identifier copy];
+    view->_removing = [removing copy];
     [view build:icon app:app title:title body:body actions:titles];
     [window addSubview:view];
     view.alpha = 0;
@@ -87,6 +95,7 @@ static UIVisualEffectView *OWMaterial(UIBlurEffectStyle style, CGFloat radius) {
     UIVisualEffectView *back = OWMaterial(UIBlurEffectStyleSystemUltraThinMaterial, 0);
     back.frame = self.bounds;
     [self addSubview:back];
+    _back = back;
     UIButton *outside = [UIButton buttonWithType:UIButtonTypeCustom];
     outside.frame = self.bounds;
     [outside addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
@@ -165,6 +174,32 @@ static UIVisualEffectView *OWMaterial(UIBlurEffectStyle style, CGFloat radius) {
     [cross addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
     [circle.contentView addSubview:cross];
     [self addSubview:circle];
+    _circle = circle;
+}
+
+// действие убрало уведомление: как в 13.4.1, окно уезжает вниз, уменьшаясь до 0,9, а размытие гаснет;
+// само действие и перестроение списка идут после этого
+- (void)leave:(void (^)(void))handler {
+    self.userInteractionEnabled = NO;
+    OWRemoveStart(_identifier);
+    UISpringTimingParameters *spring = [[UISpringTimingParameters alloc] initWithMass:2 stiffness:300
+        damping:2 * sqrt(600) initialVelocity:CGVectorMake(0, 0)];
+    UIViewPropertyAnimator *animator = [[UIViewPropertyAnimator alloc] initWithDuration:0 timingParameters:spring];
+    CGPoint middle = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
+    CGFloat down = self.bounds.size.height;
+    NSArray<UIView *> *moving = @[_content, _circle];
+    UIVisualEffectView *back = _back;
+    [animator addAnimations:^{
+        for (UIView *view in moving)
+            view.transform = CGAffineTransformMake(0.9, 0, 0, 0.9, 0.1 * (middle.x - view.center.x),
+                0.1 * (middle.y - view.center.y) + down);
+        back.effect = nil;
+    }];
+    [animator addCompletion:^(UIViewAnimatingPosition position) {
+        [self removeFromSuperview];
+        if (handler) handler();
+    }];
+    [animator startAnimation];
 }
 
 - (void)close {
@@ -174,6 +209,10 @@ static UIVisualEffectView *OWMaterial(UIBlurEffectStyle style, CGFloat radius) {
 
 - (void)run:(UIButton *)button {
     void (^handler)(void) = button.tag < (NSInteger)_handlers.count ? _handlers[button.tag] : nil;
+    if ([_removing containsIndex:button.tag]) {
+        [self leave:handler];
+        return;
+    }
     [self close];
     if (handler) handler();
 }
@@ -193,9 +232,11 @@ static UIView *OWFindView(UIView *view, Class wanted) {
 static void OWShowRequest(NCNotificationGroupList *list, id request) {
     UIView *cell = [list _currentCellForNotificationRequest:request];
     if (![cell isKindOfClass:UIView.class] || !cell.window) return;
+    NSString *identifier = OWAsk(request, @"notificationIdentifier");
     if (OWIsQuiet(request)) {
         [OW13LongLook showIn:cell.window icon:nil app:@"Do Not Disturb" title:nil body:OWQuietText
-            actions:@[@"Turn Off"] handlers:@[^{ OWQuietOff(); }]];
+            actions:@[@"Turn Off"] handlers:@[^{ OWQuietOff(); }]
+            identifier:identifier removing:[NSIndexSet indexSetWithIndex:0]];
         return;
     }
     UIView *look = OWFindView(cell, NSClassFromString(@"NCNotificationShortLookView"));
@@ -206,16 +247,23 @@ static void OWShowRequest(NCNotificationGroupList *list, id request) {
     UIImage *icon = OWAsk(look, @"subordinateIcon") ?: OWAsk(look, @"prominentIcon");
     NSMutableArray *titles = [NSMutableArray array];
     NSMutableArray *handlers = [NSMutableArray array];
+    NSMutableIndexSet *removing = [NSMutableIndexSet indexSet];
     NSArray *actions = OWAsk(request, @"defaultEnvironmentActions");
     for (id action in [actions isKindOfClass:NSArray.class] ? actions : @[]) {
         NSString *name = OWAsk(action, @"title");
         if (![name isKindOfClass:NSString.class] || !name.length) continue;
+        SEL destructive = NSSelectorFromString(@"isDestructiveAction");
+        BOOL removes = [name isEqualToString:@"Delete"] || [name isEqualToString:@"Clear"];
+        if (!removes && [action respondsToSelector:destructive])
+            removes = ((BOOL (*)(id, SEL))[action methodForSelector:destructive])(action, destructive);
+        if (removes) [removing addIndex:titles.count];
         [titles addObject:name];
         [handlers addObject:^{
             [list _performAction:action forNotificationRequest:request withCompletion:^(BOOL done) {}];
         }];
     }
-    [OW13LongLook showIn:cell.window icon:icon app:app title:title body:body actions:titles handlers:handlers];
+    [OW13LongLook showIn:cell.window icon:icon app:app title:title body:body actions:titles handlers:handlers
+        identifier:identifier removing:removing];
 }
 
 // ---------- Настоящее уведомление «Do Not Disturb» ----------
@@ -499,11 +547,12 @@ static void OWOlderUpdate(void) {
         sOlder.frame = frame;
         return;
     }
-    // снято по кадрам записи iOS 13: 0,35 с с плавным разгоном и торможением
-    [UIView animateWithDuration:0.35 delay:0
-        options:UIViewAnimationOptionCurveEaseInOut | UIViewAnimationOptionBeginFromCurrentState
-            | UIViewAnimationOptionAllowUserInteraction
-        animations:^{ sOlder.frame = frame; } completion:nil];
+    // пружина перестроения списка в 13.4.1: жёсткость 145, затухание 22
+    UISpringTimingParameters *spring = [[UISpringTimingParameters alloc] initWithMass:1 stiffness:145 damping:22
+        initialVelocity:CGVectorMake(0, 0)];
+    UIViewPropertyAnimator *move = [[UIViewPropertyAnimator alloc] initWithDuration:0 timingParameters:spring];
+    [move addAnimations:^{ sOlder.frame = frame; }];
+    [move startAnimation];
 }
 
 // для отчёта: что система делает со слоями над списком
