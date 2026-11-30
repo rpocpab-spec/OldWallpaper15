@@ -8,6 +8,9 @@ WORK=$(mktemp -d)
 cd "$WORK"
 mkdir mnt
 
+# новый Homebrew требует явно доверять формулам из стороннего репозитория
+brew tap blacktop/tap
+brew trust --formula blacktop/tap/ipsw blacktop/tap/ipsw-frida || true
 brew install blacktop/tap/ipsw
 URL=$(ipsw download ipsw --device iPhone12,8 --version 13.7 --urls | grep -Eo 'https://[^ "]+\.ipsw' | head -1)
 echo "$URL"
