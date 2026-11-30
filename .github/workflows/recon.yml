@@ -373,7 +373,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: iOS 13 dynamic preview order and routing corner
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -399,6 +399,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: status bar battery
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -419,5 +420,85 @@ jobs:
             echo '~~~'
             echo "### battery images"; echo '~~~'
             if [ -d mnt ]; then for car in $(find mnt/System/Library/PrivateFrameworks/UIKitCore.framework mnt/System/Library/Frameworks/UIKit.framework -name '*.car'); do echo "--- $car"; xcrun assetutil --info "$car" | grep -E '"Name"' | grep -iE 'bolt|batter|charg' | sort -u; done; fi
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 13 transport buttons and time control
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          ipsw class-dump "$D" $P/MediaControls.framework/MediaControls > mc13.h 2>mc13.err
+          ipsw class-dump "$D" /System/Library/Frameworks/MediaPlayer.framework/MediaPlayer > mp13.h 2>mp13.err
+          methods mc13.h mp13.h > mc13.all
+          one() { echo "=== $1"; dis13 "$1" < /dev/null | grep -E ';|^bl|^b[.]|^b |cbz|cbnz|cmp|^f[a-z]+|^mov.*#' | head -$2; }
+          {
+            echo "### press classes"; echo '~~~'
+            wc -l mc13.h mp13.h mc13.all
+            grep -hE '^@interface [A-Za-z_]*(Transport|Button|TimeControl|Slider|Rout|Platter)[A-Za-z_]*' mc13.h mp13.h | awk '{print $2, $3, $4}' | sort -u
+            for k in MediaControlsTransportButton MediaControlsTransportStackView MPButton MediaControlsTimeControl; do echo "--- $k"; { block mc13.h $k; block mp13.h $k; } | grep -E '^[-+@]|^ +[A-Za-z_<].*;' | head -70; done
+            echo '~~~'
+            echo "### press code"; echo '~~~'
+            grep -E '^[-+]\[(MediaControlsTransport[A-Za-z]*|MPButton) ' mc13.all | grep -iE 'init|create|touch|highlight|press|hold|animat|cursor|layoutSubviews|_updateButton|image' | while IFS= read -r s; do one "$s" 170; done | head -c 400000
+            echo '~~~'
+            echo "### seek code"; echo '~~~'
+            grep -E '^-\[MediaControlsTimeControl ' mc13.all | grep -iE 'track|touch|scrub|seek|changed|updateTimeControl|setResponse|setElapsed|knob' | while IFS= read -r s; do one "$s" 170; done | head -c 250000
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 13 AirPlay menu
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          one() { echo "=== $1"; dis13 "$1" < /dev/null | grep -E ';|^bl|^b[.]|^b |cbz|cbnz|cmp|^f[a-z]+|^mov.*#' | head -$2; }
+          C='MPAVRouting[A-Za-z]*|MPAVEndpoint[A-Za-z]*Route[A-Za-z]*|MediaControlsEndpoint[A-Za-z]*|MediaControlsRouting[A-Za-z]*|MRPlatterViewController|MPRouteLabel|MPAVRouteLabel|MediaControlsVolumeContainerView'
+          {
+            echo "### menu classes"; echo '~~~'
+            grep -hE "^@interface ($C|[A-Za-z_]*(Rout|Endpoint)[A-Za-z_]*)" mc13.h mp13.h | awk '{print $2, $3, $4}' | sort -u
+            grep -E "^[-+]\[($C) " mc13.all | grep -iE 'rout|present|show|dismiss|launch|corner|layout|height|inset|size|font|cell|header' | head -300
+            echo '~~~'
+            echo "### menu open"; echo '~~~'
+            grep -E '^-\[(MRPlatterViewController|CSMediaControlsViewController|MediaControlsEndpointsViewController|MediaControlsHeaderView) ' mc13.all | grep -iE 'rout|present|launch|corner|button' | while IFS= read -r s; do one "$s" 170; done | head -c 200000
+            echo '~~~'
+            echo "### menu layout"; echo '~~~'
+            grep -E '^-\[(MPAVRoutingViewController|MPAVRoutingTableViewCell|MPAVRoutingTableHeaderView|MediaControlsEndpointsViewController|MPAVRoutingEmptyStateView) ' mc13.all | grep -iE 'viewDidLoad|viewDidLayout|layoutSubviews|initWithStyle|initWithFrame|heightFor|preferredContent|_configure|_updateStyle|setIconStyle|Inset|numberOfSections|cellForRow|viewForHeader' | while IFS= read -r s; do one "$s" 260; done | head -c 450000
+            echo '~~~'
+            echo "### menu assets"; echo '~~~'
+            for f in MediaControls MediaPlayer; do d=$(find mnt/System/Library -maxdepth 3 -type d -name "$f.framework" | head -1); echo "--- $d"; find "$d" -maxdepth 2 \( -name '*.car' -o -name '*.ca' -o -name '*.plist' \) | head -40; for car in $(find "$d" -name '*.car'); do xcrun assetutil --info "$car" | grep -E '"Name"' | sort -u | grep -iE 'rout|airplay|check|iphone|device|speaker|homepod|tv' | head -40; done; done
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 13 dynamic list builder
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          {
+            echo "### magic ensure"; echo '~~~'
+            for s in ____SBFMagicWallpaperEnsure_block_invoke __SBFMagicWallpaperDictionary _SBFMagicWallpaperEnumeration '___52-[WKWallpaperBundleImporter _loadWallpapersFromDisk]_block_invoke'; do echo "=== $s"; dis13 "$s" < /dev/null | head -420; done
+            ipsw dyld symaddr "$D" --image SpringBoardFoundation 2>/dev/null | grep -E 'SBFMagicWallpaper' | head -40
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: status bar battery full
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          ipsw class-dump "$D" /System/Library/PrivateFrameworks/UIKitCore.framework/UIKitCore > ui.h 2>ui.err
+          methods ui.h > ui.all
+          one() { echo "=== $1"; dis13 "$1" < /dev/null | grep -E ';|^bl|cbz|cbnz|cmp|^f[a-z]+|^mov.*#|tbn?z' | head -$2; }
+          {
+            echo "### battery classes full"; echo '~~~'
+            wc -l ui.h ui.all; head -3 ui.err
+            grep -hE '^@interface (_UI(Static)?Battery[A-Za-z]*|_UIStatusBar[A-Za-z_]*Battery[A-Za-z_]*|_UIStatusBarVisualProvider[A-Za-z_]*) ' ui.h | awk '{print $2, $3, $4}' | sort -u
+            for k in _UIBatteryView _UIStatusBarBatteryItem; do echo "--- $k"; block ui.h $k | head -140; done
+            grep -E '^[-+]\[_UIStatusBarVisualProvider[A-Za-z_0-9]* ' ui.all | grep -iE 'bolt|batter|charg' | head -80
+            echo '~~~'
+            echo "### battery code full"; echo '~~~'
+            { grep -E '^-\[_UIBatteryView ' ui.all | grep -iE 'bolt|charg|fillcolor|saver|bodycolor|pincolor|layoutSubviews|initWithFrame|intrinsic|_updateFill|_batteryColor|_batteryFill|_commonInit'
+              grep -E '^-\[_UIStatusBarBatteryItem ' ui.all
+              grep -E '^[-+]\[_UIStatusBarVisualProvider_(iOS|Phone|LegacyPhone|ForcedCellular)[A-Za-z_0-9]* ' ui.all | grep -iE 'bolt|batter|charg'; } | while IFS= read -r s; do one "$s" 100; done | head -c 420000
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
