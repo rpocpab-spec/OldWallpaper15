@@ -106,6 +106,13 @@ jobs:
                               regs.pop(rd, None)
                           elif top == 0xF9400000:
                               regs.pop(rd, None)
+              m2 = re.search(r'mov\s+x\d+, #(0x[0-9a-fA-F]{13,16})$', line)
+              if m2:
+                  note = '  ;= %g' % struct.unpack('<d', struct.pack('<Q', int(m2.group(1), 16)))[0]
+              if m and raw and (w & 0xFFC00000) == 0x6D400000 and rn in regs:
+                  pair = read(regs[rn] + sext((w >> 15) & 0x7F, 7) * 8, 16)
+                  if pair:
+                      note = '  ;= %g, %g' % struct.unpack('<dd', pair)
               print(line + note)
           PY
           cat > lib.sh <<'SH'
@@ -185,6 +192,33 @@ jobs:
             one '-[PUAlbumListViewControllerPhoneSpec stackSize]' 40
             one '-[PUAlbumListViewControllerSpec stackOffset]' 40
             one '-[PUAlbumListViewControllerPhoneSpec contentViewLayout]' 40
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 13 player layout
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          one() { echo "=== $1"; dis13 "$1" < /dev/null | grep -vE '^(mov +x[0-9]+, x|mov +fp, fp|ldp +(fp|x))|adrp +x8, 0x1[bc]|bl +j__objc_msgSend$' | head -${2:-500}; }
+          methods mc.h cs.h > m.all
+          {
+            echo "### player names"; echo '~~~'
+            grep -E '^[-+]\[(MRPlatterViewController|CSMediaControlsViewController) ' m.all | grep -iE 'size|layout|frame|style|height' | tee pl.txt
+            echo '~~~'
+            echo "### player platter"; echo '~~~'
+            sed 's/;$//' pl.txt | head -14 | while IFS= read -r s; do one "$s" 120; done
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### player views"; echo '~~~'
+            for s in '-[MediaControlsHeaderView layoutSubviews]' '-[MediaControlsHeaderView layoutTextInAvailableBounds:setFrames:]' '-[MediaControlsContainerView layoutSubviews]' '-[MediaControlsHeaderView initWithFrame:]' '-[MediaControlsHeaderView _updateStyle]' '-[MediaControlsTransportStackView initWithFrame:]' '-[MediaControlsVolumeContainerView initWithFrame:slider:]'; do one "$s" 520; done
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### player time"; echo '~~~'
+            one '-[MediaControlsTimeControl initWithFrame:]' 900
+            one '-[MediaControlsTimeControl _updateStyle]' 400
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
 
