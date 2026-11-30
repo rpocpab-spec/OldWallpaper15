@@ -424,7 +424,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: iOS 13 transport buttons and time control
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -448,7 +448,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: iOS 13 AirPlay menu
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -471,7 +471,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: iOS 13 dynamic list builder
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -483,6 +483,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: status bar battery full
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -500,5 +501,48 @@ jobs:
             { grep -E '^-\[_UIBatteryView ' ui.all | grep -iE 'bolt|charg|fillcolor|saver|bodycolor|pincolor|layoutSubviews|initWithFrame|intrinsic|_updateFill|_batteryColor|_batteryFill|_commonInit'
               grep -E '^-\[_UIStatusBarBatteryItem ' ui.all
               grep -E '^[-+]\[_UIStatusBarVisualProvider_(iOS|Phone|LegacyPhone|ForcedCellular)[A-Za-z_0-9]* ' ui.all | grep -iE 'bolt|batter|charg'; } | while IFS= read -r s; do one "$s" 100; done | head -c 420000
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: battery colour and bolt placement
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          U=/System/Library/PrivateFrameworks/UIKitCore.framework/UIKitCore
+          raw() { echo "=== $1"; dis13 "$1" < /dev/null | head -$2; }
+          ipsw class-dump "$D" $U > ui.h 2>ui.err
+          methods ui.h > ui.all
+          {
+            echo "### battery raw"; echo '~~~'
+            for s in '-[_UIBatteryView _batteryFillColor]' '-[_UIBatteryView _shouldShowBolt]' '-[_UIBatteryView _updateFillColor]'; do raw "$s" 160; done
+            raw '-[_UIStatusBarBatteryItem applyUpdate:toDisplayItem:]' 520
+            raw '-[_UIStatusBarBatteryItem _create_chargingView]' 80
+            echo '~~~'
+            echo "### charging users"; echo '~~~'
+            grep -E '^[-+]\[_UIStatusBarVisualProvider_(iOS|Phone|LegacyPhone|ForcedCellular)[A-Za-z_0-9]* ' ui.all > prov.txt
+            wc -l prov.txt
+            while IFS= read -r s; do dis13 "$s" < /dev/null > one.txt; if grep -qE 'chargingDisplayIdentifier|InlineChargingIndicator|BatteryItem' one.txt; then echo "=== $s"; grep -E ';|^bl|cbz|cbnz|cmp|^f[a-z]+|mov.*#' one.txt | head -220; fi; done < prov.txt | head -c 150000
+            echo '~~~'
+            echo "### lightning assets"; echo '~~~'
+            if [ -d mnt ]; then for car in $(find mnt/System/Library -name '*.car' -path '*UIKit*'); do echo "--- $car"; xcrun assetutil --info "$car" | grep -B14 -A14 -E '"Name" : "[A-Za-z_]*[Ll]ightning[A-Za-z_]*"' | grep -E '"(Name|PixelWidth|PixelHeight|Scale|Idiom|AssetType)"' | paste -sd' ' - | head -c 4000; echo; done; fi
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 13 press blocks and dynamic preview
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          raw() { echo "=== $1"; dis13 "$1" < /dev/null | head -$2; }
+          {
+            echo "### press blocks"; echo '~~~'
+            B='___47-[MediaControlsTransportButton setHighlighted:]_block_invoke'
+            for s in "$B" "$B.7" "$B"_2 "$B"_2.8 "$B"_3 '-[MPButton _handleTouchDown]' '-[MPButton _handleTouchUp]'; do raw "$s" 90; done
+            raw '-[MediaControlsTransportButton setHighlighted:]' 90
+            echo '~~~'
+            echo "### dynamic preview"; echo '~~~'
+            dis13 '-[WKWallpaperBundleImporter _loadWallpapersFromDisk]' < /dev/null > imp.txt
+            grep -B3 -A90 -E '^0x[0-9a-f]+:  ; loc_[0-9a-f]+b100' imp.txt | head -130
+            grep -n -B6 -A6 'initWithWallpaperType:previewBundle:' imp.txt | tail -60
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
