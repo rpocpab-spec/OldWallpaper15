@@ -799,7 +799,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: iOS 13 long look dismissal, list collapse and settings root
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -835,7 +835,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: notification long look and list on iOS 17
-        if: matrix.ios == '17.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -851,5 +851,26 @@ jobs:
             echo "### list 17"; echo '~~~'
             grep -E '^[-+]\[NCNotification[A-Za-z]*(List|Section|Root)[A-Za-z]* [^]]*(RevealHint|[Rr]emov[a-zA-Z]*[Rr]equest|_animat|[Aa]nimator|performRemov|[Cc]lear|[Dd]ismiss[A-Za-z]*Presented)' n.all | cut -c1-170 | head -90
             echo "--- ncviewcontroller"; for k in NCNotificationViewController NCNotificationShortLookViewController NCNotificationLongLookViewController; do block UserNotificationsUIKit.h $k | grep -iE '@interface|dismiss|present|transition|action' | head -40; done
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: SystemStatusUI status bar battery on iOS 17
+        if: matrix.ios == '17.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          F=/System/Library/PrivateFrameworks/SystemStatusUI.framework/SystemStatusUI
+          ipsw class-dump "$D" $F > st.h 2>st.err
+          slim() { echo "=== $1"; dis "$1" < /dev/null | grep -E '^bl| ;|^f(mov|add|sub)|^cb|^cmp|^mov.*#' | grep -vE 'claimAutoreleased|objc_(retain|release)' | head -$2; }
+          {
+            echo "### st classes"; echo '~~~'
+            wc -l st.h; head -3 st.err
+            grep -E '^@interface [A-Za-z_]*(Battery|VisualProvider_(Phone|LegacyPhone|iOS))[A-Za-z_]*' st.h | cut -c1-150
+            grep -E '^[-+]\[STUI[A-Za-z_]*Battery[A-Za-z_]* ' st.h | head -80
+            grep -E '^[-+]\[STUIStatusBarVisualProvider_LegacyPhone ' st.h | head -40
+            echo '~~~'
+            echo "### st code"; echo '~~~'
+            for s in $(grep -oE '^-\[STUIStatusBarBatteryItem [A-Za-z_:]+' st.h | sed 's/ /@/'); do slim "${s/@/ }]" 110; done | head -c 40000
+            for s in '-[STUIStatusBarVisualProvider_LegacyPhone orderedDisplayItemPlacementsInRegionWithIdentifier:]' '-[STUIStatusBarVisualProvider_LegacyPhone setupInContainerView:]'; do slim "$s" 80; done
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
