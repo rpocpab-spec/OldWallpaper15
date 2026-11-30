@@ -85,7 +85,7 @@ static int OWNamed(NSObject *catalog, NSString *folder, int count, char **names)
 // значки плеера из набора SF Symbols самой iOS 13: в iOS 17 они нарисованы иначе
 static int OWGlyphs(NSObject *catalog, NSString *folder) {
     for (NSString *name in @[@"backward.fill", @"forward.fill", @"play.fill", @"pause.fill",
-                             @"airplayaudio", @"speaker.1.fill", @"speaker.2.fill", @"camera.fill"]) {
+                             @"airplayaudio", @"speaker.1.fill", @"speaker.2.fill"]) {
         CGImageRef tight = NULL;
         // у динамиков есть зеркальные варианты, и без указания направления письма они не находятся
         for (long long direction = 0; direction <= 6 && !tight; direction++)
