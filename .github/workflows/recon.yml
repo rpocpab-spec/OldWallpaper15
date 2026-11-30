@@ -7,7 +7,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ios: ['13.4.1']
+        ios: ['17.4.1']
     steps:
       - name: Restore firmware cache
         id: dsc
@@ -116,66 +116,23 @@ jobs:
           }
           SH
 
-      - name: Restore settings files cache
-        id: fsc
-        uses: actions/cache@v4
-        with:
-          path: w/root
-          key: settings-se2020-${{ matrix.ios }}-v1
-
-      - name: Copy Settings bundles from the firmware
-        if: steps.fsc.outputs.cache-hit != 'true'
-        run: |
-          set -u
-          mkdir -p w && cd w
-          URL=$(ipsw download ipsw --device iPhone12,8 --version ${{ matrix.ios }} --urls | grep -Eo 'https?://[^ "]+\.ipsw' | head -1)
-          case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*|http://updates-http.cdn-apple.com/*|http://*.apple.com/*) ;; *) echo "not an Apple URL: $URL"; exit 1;; esac
-          curl -fsSL --retry 3 -o fw.ipsw "$URL"
-          DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1, $4}' | sort -n | tail -1 | awk '{print $2}')
-          unzip -q fw.ipsw "$DMG" -d fs && rm fw.ipsw
-          mkdir -p mnt root
-          hdiutil attach "fs/$DMG" -mountpoint "$PWD/mnt" -nobrowse -readonly
-          cp -R mnt/System/Library/PreferenceBundles root/ || true
-          cp -R mnt/Applications/Preferences.app root/ || true
-          hdiutil detach "$PWD/mnt" || true
-          rm -rf fs
-          du -sh root/*
-
-      - name: Restore preview strings cache
-        id: str
-        uses: actions/cache@v4
-        with:
-          path: w/res
-          key: strings-se2020-${{ matrix.ios }}-v1
-
-      - name: Copy preview strings from the firmware
-        if: steps.str.outputs.cache-hit != 'true'
-        run: |
-          set -u
-          mkdir -p w && cd w
-          URL=$(ipsw download ipsw --device iPhone12,8 --version ${{ matrix.ios }} --urls | grep -Eo 'https?://[^ "]+\.ipsw' | head -1)
-          case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*|http://updates-http.cdn-apple.com/*|http://*.apple.com/*) ;; *) echo "not an Apple URL: $URL"; exit 1;; esac
-          curl -fsSL --retry 3 -o fw.ipsw "$URL"
-          DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1, $4}' | sort -n | tail -1 | awk '{print $2}')
-          unzip -q fw.ipsw "$DMG" -d fs && rm fw.ipsw
-          mkdir -p mnt res
-          hdiutil attach "fs/$DMG" -mountpoint "$PWD/mnt" -nobrowse -readonly
-          F=mnt/System/Library/PrivateFrameworks/SpringBoardUIServices.framework
-          for l in en English ru; do [ -d "$F/$l.lproj" ] && cp -R "$F/$l.lproj" "res/$l.lproj"; done
-          ls "$F" | head -80 > res/files.txt
-          hdiutil detach "$PWD/mnt" || true
-          rm -rf fs
-
-      - name: iOS 13 thumbnail status bar in home preview
+      - name: iOS 17 clearing, removal, list hiding and focus label
         run: |
           set +e; set -u
           cd w; . ./lib.sh
+          methods UserNotificationsUIKit.h CoverSheet.h > m.all
           {
-            echo "### homebar"; echo '~~~'
-            for s in "-[SBHomeScreenPreviewView initWithFrame:iconController:wallpaperController:options:wallpaperImage:]" "-[UIStatusBar_Base(Snapshots) sb_setSnapshotOverridesWithTimeEnabled:overriddenDate:]" "-[UIStatusBar_Base  (Snapshots) sb_setSnapshotOverridesWithTimeEnabled:overriddenDate:]"; do
-              dis13 "$s" > m.txt < /dev/null
-              echo "=== $s $(wc -l < m.txt)"
-              grep -nE -B4 -A4 'StatusBar|statusBar|sb_set|[Bb]attery|DataOverrides|Date' m.txt | cut -c1-150
-            done | head -c 60000
+            echo "### names"; echo '~~~'
+            grep -E 'learingNotificationRequests|learingFromIncoming|[Cc]learing.*Request' m.all | head -80
+            grep -E '^[-+]\[(CSCombinedListViewController|NCNotificationStructuredListViewController|NCNotificationMasterList|NCNotificationListView)[ (].*([Hh]idden|[Aa]lpha|Visib|visib|ecycle)' m.all | head -80
+            grep -hE '^@interface [A-Za-z_]*(Focus|DoNotDisturb|DND|ActivityDescription)[A-Za-z_]*' CoverSheet.h SpringBoard.h
+            grep -E '^[-+]\[CS[A-Za-z]*(Focus|DND|DoNotDisturb)' m.all | head -60
+            echo '~~~'
+            echo "### code"; echo '~~~'
+            { grep -E '^[-+]\[(NCNotificationStructuredListViewController|NCNotificationMasterList|NCNotificationStructuredSectionList|NCNotificationGroupList|CSCombinedListViewController)[ (].*(removeNotificationRequest|[Cc]learingNotificationRequests|learingFromIncoming|requestsClearing)' m.all
+              grep -E '^-\[(NCNotificationListView) (layoutSubviews|_recycle|_remove|_layoutVisible|_updateVisible|recycleVisibleViews)' m.all
+              grep -E '^[-+]\[CS[A-Za-z]*(Focus|DND|DoNotDisturb)[A-Za-z]* (initWithFrame:|layoutSubviews|viewDidLoad|_updateVisibility|setHidden:)' m.all
+              grep -E '^-\[CSCombinedListViewController .*([Hh]idden|[Aa]lpha|Visib)' m.all
+            } | awk '!seen[$0]++' | while IFS= read -r x; do echo "=== $x"; dis "$x" < /dev/null | grep -E 'objc_msgSend|; |^-|cb|tb|^b' | head -90; done | head -c 400000
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
