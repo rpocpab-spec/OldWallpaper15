@@ -166,12 +166,24 @@ static UIVisualEffectView *OWMaterial(UIBlurEffectStyle style, CGFloat radius) {
     CGFloat top = MAX(80, round((size.height - total) / 2 + 12));
     _content.frame = CGRectMake(8, top, width, total);
 
-    UIVisualEffectView *circle = OWMaterial(UIBlurEffectStyleSystemThickMaterial, 17);
-    circle.frame = CGRectMake(size.width - 55, top - 43, 34, 34);
-    UIButton *cross = [UIButton buttonWithType:UIButtonTypeSystem];
+    // крестик как в 13.4.1 (PLGlyphControl из PlatterKit): кнопка 34×34 на размытой подложке уведомлений,
+    // значок «x» из прошивки с «вибрантной» окраской; в 12 от правого края карточки и в 8 над ней
+    UIVisualEffectView *circle = OWMaterial(UIBlurEffectStyleSystemThinMaterial, 17);
+    circle.frame = CGRectMake(size.width - 54, top - 42, 34, 34);
+    UIImage *glyph = [UIImage imageWithContentsOfFile:@"/var/jb/Library/OldWallpaper15/Control/DismissX@2x.png"]
+        ?: [UIImage systemImageNamed:@"xmark"];
+    UIVisualEffectView *vivid = [[UIVisualEffectView alloc] initWithEffect:[UIVibrancyEffect
+        effectForBlurEffect:(UIBlurEffect *)circle.effect style:UIVibrancyEffectStyleLabel]];
+    vivid.frame = circle.bounds;
+    UIImageView *mark = [[UIImageView alloc] initWithImage:[glyph
+        imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate]];
+    mark.contentMode = UIViewContentModeCenter;
+    mark.frame = vivid.bounds;
+    [vivid.contentView addSubview:mark];
+    [circle.contentView addSubview:vivid];
+    UIButton *cross = [UIButton buttonWithType:UIButtonTypeCustom];
     cross.frame = circle.bounds;
-    [cross setImage:[UIImage systemImageNamed:@"xmark"] forState:UIControlStateNormal];
-    cross.tintColor = UIColor.labelColor;
+    cross.accessibilityLabel = @"Close";
     [cross addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
     [circle.contentView addSubview:cross];
     [self addSubview:circle];
