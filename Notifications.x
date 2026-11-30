@@ -1,4 +1,5 @@
-// Уведомления в виде iOS 12/13. Размеры сняты с iPhone 5s, шрифты сверены с прошивкой iOS 13.7.
+// Уведомления в виде iOS 12/13. Размеры взяты из прошивки iOS 13.4.1 (NCNotificationContentView,
+// PLPlatterHeaderContentView) и сверены со снимками iPhone 5s.
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <notify.h>
@@ -7,6 +8,7 @@ BOOL OWUILocked(void);
 NSString *OWShadeReport(void);
 BOOL OWIsQuiet(id request);
 extern NSString *const OWQuietText;
+BOOL OWOwnOlder(void);
 
 @interface NCNotificationShortLookView : UIView
 - (NSString *)primaryText;
@@ -32,6 +34,8 @@ extern NSString *const OWQuietText;
 @end
 @interface NCNotificationGroupList : NSObject
 @end
+@interface NCNotificationStructuredListViewController : UIViewController
+@end
 @interface SBLockScreenManager : NSObject
 @end
 @interface PLPlatterActionButton : UIControl
@@ -43,11 +47,15 @@ extern NSString *const OWQuietText;
 @end
 
 static const CGFloat kRadius = 13;
-static const CGFloat kInset = 12;
-static const CGFloat kHeader = 38;
-static const CGFloat kLine = 19;
-static const CGFloat kBottom = 11;
-static const CGFloat kThumb = 40;
+static const CGFloat kInset = 12;          // отступ платформы 10 и поле содержимого 2
+static const CGFloat kRight = 15;          // отступ 10 и поле 5
+static const CGFloat kIconTop = 30;        // начало текста под значком приложения: 10 + 20
+static const CGFloat kNoIconTop = 25;      // без значка — по базовой линии названия
+static const CGFloat kFirstLine = 23;      // до базовой линии первой строки
+static const CGFloat kLine = 19;           // шаг строк
+static const CGFloat kFooterLine = 24;     // до строки «3 more messages»
+static const CGFloat kBottom = 15;         // 5 + 10 под последней строкой
+static const CGFloat kThumb = 35;
 static char kCardKey, kLineKey;
 
 static id OWGet(id target, NSString *name) {
@@ -88,8 +96,6 @@ static NSString *OWAge(NSDate *date) {
 
 static NSAttributedString *OWText(NSString *text, UIFont *font, UIColor *color) {
     NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
-    style.minimumLineHeight = kLine;
-    style.maximumLineHeight = kLine;
     style.lineBreakMode = NSLineBreakByWordWrapping;
     return [[NSAttributedString alloc] initWithString:text ?: @"" attributes:@{
         NSFontAttributeName: font, NSForegroundColorAttributeName: color, NSParagraphStyleAttributeName: style}];
@@ -146,7 +152,7 @@ static NSHashTable *sCards;
         // полоска снизу у всплывающего уведомления
         _grabber = [UIView new];
         _grabber.backgroundColor = [UIColor.labelColor colorWithAlphaComponent:0.22];
-        _grabber.layer.cornerRadius = 1.75;
+        _grabber.layer.cornerRadius = 1.5;
         _grabber.hidden = YES;
         [_blur.contentView addSubview:_grabber];
         _moon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"moon.fill"]];
@@ -169,30 +175,48 @@ static NSHashTable *sCards;
     return text;
 }
 
+// у «Do Not Disturb» вместо вложения луна того же размера
 - (CGFloat)textWidth:(CGFloat)width {
-    CGFloat thumb = self.look.thumbnail ? kThumb + 8 : 0;
-    return MAX(40, width - 2 * kInset - thumb);
+    CGFloat thumb = (self.look.thumbnail || [self isQuiet]) ? kThumb + kRight : 0;
+    return MAX(40, width - kInset - kRight - thumb);
 }
 
-- (CGFloat)bodyHeight:(CGFloat)width {
-    NSString *text = self.look.secondaryText;
+- (NSString *)bodyString {
+    return [self isQuiet] ? OWQuietText : self.look.secondaryText;
+}
+
+- (NSInteger)bodyLines:(CGFloat)width {
+    NSString *text = [self bodyString];
     if (!text.length) return 0;
-    CGRect box = [OWText(text, [UIFont systemFontOfSize:15], UIColor.labelColor)
+    UIFont *font = [UIFont systemFontOfSize:15];
+    CGRect box = [OWText(text, font, UIColor.labelColor)
         boundingRectWithSize:CGSizeMake([self textWidth:width], CGFLOAT_MAX)
         options:NSStringDrawingUsesLineFragmentOrigin context:nil];
-    return MIN(4, MAX(1, round(box.size.height / kLine))) * kLine;
+    return (NSInteger)MIN(4, MAX(1, round(box.size.height / font.lineHeight)));
 }
 
+- (BOOL)showsTitle { return ![self isQuiet] && self.look.primaryText.length > 0; }
+- (BOOL)showsSubtitle { return ![self isQuiet] && self.look.primarySubtitleText.length > 0; }
+- (BOOL)showsFooter { return ![self isQuiet] && [self footerString].length > 0; }
+
+- (CGFloat)textTop {
+    BOOL icon = ![self isQuiet] && (self.look.subordinateIcon || self.look.prominentIcon);
+    return icon ? kIconTop : kNoIconTop;
+}
+
+// высота считается так же, как в iOS 13
 - (CGFloat)heightForWidth:(CGFloat)width {
-    if ([self isQuiet]) return 101;
-    CGFloat text = 0;
-    if (self.look.primaryText.length) text += kLine;
-    if (self.look.primarySubtitleText.length) text += kLine;
-    text += [self bodyHeight:width];
-    if (self.look.thumbnail) text = MAX(text, kThumb);
-    CGFloat height = kHeader + text + kBottom;
-    if ([self footerString].length) height += kLine + 4;
-    return height;
+    CGFloat height = [self textTop];
+    if ([self showsTitle]) height += kFirstLine;
+    if ([self showsSubtitle]) height += [self showsTitle] ? kLine : kFirstLine;
+    NSInteger lines = [self bodyLines:width];
+    if (lines) {
+        height += lines * kLine;
+        if (![self showsTitle] && ![self showsSubtitle]) height += kFirstLine - kLine;
+    }
+    if (self.look.thumbnail) height = MAX(height, [self textTop] + kThumb);
+    if ([self showsFooter]) height += kFooterLine;
+    return height + kBottom;
 }
 
 - (void)refresh {
@@ -211,7 +235,7 @@ static NSHashTable *sCards;
     _title.lineBreakMode = NSLineBreakByTruncatingTail;
     _subtitle.attributedText = OWText(look.primarySubtitleText, [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold], text);
     _subtitle.lineBreakMode = NSLineBreakByTruncatingTail;
-    _body.attributedText = OWText(look.secondaryText, [UIFont systemFontOfSize:15], text);
+    _body.attributedText = OWText([self bodyString], [UIFont systemFontOfSize:15], text);
     _body.lineBreakMode = NSLineBreakByTruncatingTail;
     _footer.font = [UIFont systemFontOfSize:13];
     _footer.textColor = dim;
@@ -242,38 +266,58 @@ static NSHashTable *sCards;
     [self setNeedsLayout];
 }
 
+// ставит надпись так, чтобы базовая линия первой строки оказалась на заданной высоте
+static void OWPlace(UILabel *label, CGFloat baseline, CGFloat width, NSInteger lines) {
+    NSAttributedString *text = label.attributedText;
+    UIFont *font = text.length ? [text attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL] : nil;
+    if (!font) font = [UIFont systemFontOfSize:15];
+    label.frame = CGRectMake(kInset, baseline - font.ascender, width, ceil(lines * font.lineHeight));
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
-    CGFloat width = self.bounds.size.width;
+    CGFloat width = self.bounds.size.width, height = self.bounds.size.height;
     _blur.frame = self.bounds;
     _shade.frame = self.bounds;
     _grabber.hidden = ![NSStringFromClass([self.window class]) containsString:@"Banner"];
-    _grabber.frame = CGRectMake((width - 36) / 2, self.bounds.size.height - 8.5, 36, 3.5);
+    _grabber.frame = CGRectMake(width / 2 - 17.5, height - 7, 35, 3);
     _icon.frame = CGRectMake(10, 10, 20, 20);
-    CGFloat nameX = _icon.image ? 38 : kInset;
-    CGFloat whenWidth = ceil([_when sizeThatFits:CGSizeMake(width, 20)].width);
-    _when.frame = CGRectMake(width - 15 - whenWidth, 11, whenWidth, 18);
-    _app.frame = CGRectMake(nameX, 11, MAX(0, width - 15 - whenWidth - 8 - nameX), 18);
+    BOOL quiet = [self isQuiet];
+    CGFloat nameX = (_icon.image && !quiet) ? 38 : kInset;
+    CGFloat whenWidth = quiet ? 0 : ceil([_when sizeThatFits:CGSizeMake(width, 20)].width);
+    _when.frame = CGRectMake(width - kRight - whenWidth, 11, whenWidth, 18);
+    _app.frame = CGRectMake(nameX, 11, MAX(0, width - kRight - whenWidth - 8 - nameX), 18);
+
     CGFloat textWidth = [self textWidth:width];
-    CGFloat y = kHeader;
-    _title.hidden = self.look.primaryText.length == 0;
-    if (!_title.hidden) { _title.frame = CGRectMake(kInset, y, textWidth, kLine); y += kLine; }
-    _subtitle.hidden = self.look.primarySubtitleText.length == 0;
-    if (!_subtitle.hidden) { _subtitle.frame = CGRectMake(kInset, y, textWidth, kLine); y += kLine; }
-    CGFloat body = [self bodyHeight:width];
-    _body.frame = CGRectMake(kInset, y, textWidth, body);
-    _thumb.hidden = self.look.thumbnail == nil;
-    _thumb.frame = CGRectMake(width - kInset - kThumb, kHeader, kThumb, kThumb);
-    _footer.hidden = [self footerString].length == 0;
-    _footer.frame = CGRectMake(kInset, self.bounds.size.height - kBottom - kLine + 2, width - 2 * kInset, kLine);
-    if ([self isQuiet]) {
-        CGFloat height = self.bounds.size.height;
-        _title.hidden = _subtitle.hidden = _thumb.hidden = _footer.hidden = YES;
-        _app.frame = CGRectMake(kInset, 11, width - 2 * kInset, 18);
-        CGSize fit = [_body sizeThatFits:CGSizeMake(width - 76, 3 * kLine)];
-        _body.frame = CGRectMake(kInset, 36, width - 76, MIN(3 * kLine, ceil(fit.height)));
-        _moon.frame = CGRectMake(width - 44, height / 2 - 9, 24, 24);
+    CGFloat y = [self textTop];
+    BOOL first = YES;
+    _title.hidden = ![self showsTitle];
+    if (!_title.hidden) {
+        OWPlace(_title, y + kFirstLine, textWidth, 1);
+        y += kFirstLine;
+        first = NO;
     }
+    _subtitle.hidden = ![self showsSubtitle];
+    if (!_subtitle.hidden) {
+        y += first ? kFirstLine : kLine;
+        OWPlace(_subtitle, y, textWidth, 1);
+        first = NO;
+    }
+    NSInteger lines = [self bodyLines:width];
+    _body.hidden = lines == 0;
+    if (lines) {
+        CGFloat baseline = y + (first ? kFirstLine : kLine);
+        OWPlace(_body, baseline, textWidth, lines);
+    }
+    _thumb.hidden = quiet || self.look.thumbnail == nil;
+    _thumb.frame = CGRectMake(width - kRight - kThumb, [self textTop] + 8, kThumb, kThumb);
+    _footer.hidden = ![self showsFooter];
+    if (!_footer.hidden) {
+        UIFont *font = _footer.font;
+        _footer.frame = CGRectMake(kInset, height - kBottom - font.ascender, textWidth, ceil(font.lineHeight));
+    }
+    // место луны снято со снимка 5s: центр в 31.5 pt от правого края, чуть ниже середины
+    if (quiet) _moon.frame = CGRectMake(width - 43, height / 2 - 8.5, 23, 23);
 }
 @end
 
@@ -334,9 +378,21 @@ static void OWDress(NCNotificationShortLookView *look) {
 %end
 
 // ---------- Кнопки при смахивании: общий блок с разделителями ----------
+// у тёмной карточки «Do Not Disturb» кнопки тоже тёмные
+static void OWCellStyle(UIView *cell) {
+    id request = OWGet(OWGet(cell, @"contentViewController"), @"notificationRequest");
+    UIUserInterfaceStyle style = OWIsQuiet(request) ? UIUserInterfaceStyleDark : UIUserInterfaceStyleUnspecified;
+    if (cell.overrideUserInterfaceStyle != style) cell.overrideUserInterfaceStyle = style;
+}
+
 %hook NCNotificationListCell
 - (CGFloat)buttonsCornerRadiusForSwipeInteraction:(id)interaction {
     return kRadius;
+}
+// ячейки переиспользуются, поэтому стиль каждый раз задаём заново
+- (void)layoutSubviews {
+    %orig;
+    OWCellStyle(self);
 }
 %end
 
@@ -345,6 +401,9 @@ static void OWDress(NCNotificationShortLookView *look) {
     %orig;
     UIStackView *stack = self.buttonsStackView;
     if (!stack) return;
+    UIView *cell = self.superview;
+    while (cell && ![NSStringFromClass([cell class]) isEqualToString:@"NCNotificationListCell"]) cell = cell.superview;
+    if (cell) OWCellStyle(cell);
     if (stack.spacing != 0) {
         stack.spacing = 0;
         [stack layoutIfNeeded];
@@ -395,6 +454,13 @@ static void OWDress(NCNotificationShortLookView *look) {
 }
 %end
 
+// ---------- Поля списка по бокам, как в iOS 13 ----------
+%hook NCNotificationStructuredListViewController
+- (CGFloat)insetHorizontalMarginForNotificationListComponent:(id)component {
+    return 8;
+}
+%end
+
 // ---------- Заголовок группы ----------
 %hook NCNotificationListHeaderTitleView
 - (UIFont *)_labelFont {
@@ -430,7 +496,8 @@ static void OWHint(UIView *hint) {
     [sHints addObject:hint];
     UIView *label = OWGet(hint, @"revealHintTitle");
     if (![label isKindOfClass:UIView.class]) return;
-    BOOL hide = OWUILocked();
+    // в шторке вместо системной надписи стоит своя, на месте как в iOS 13
+    BOOL hide = OWUILocked() || OWOwnOlder();
     if (label.hidden != hide) label.hidden = hide;
 }
 
