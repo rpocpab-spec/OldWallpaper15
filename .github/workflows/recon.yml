@@ -7,7 +7,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ios: ['13.4.1']
+        ios: ['13.4.1', '17.4.1']
     steps:
       - name: Restore firmware cache
         id: dsc
@@ -116,20 +116,26 @@ jobs:
           }
           SH
 
-      - name: iOS 13 wallpaper preview buttons
+      - name: iOS 13 wallpaper preview layout
         if: matrix.ios == '13.4.1'
         run: |
           cd w; . ./lib.sh
-          for f in SpringBoardUIServices SpringBoardFoundation PhotoLibrary PhotosUICore WallpaperKit SpringBoardUI; do ipsw class-dump "$D" "/System/Library/PrivateFrameworks/$f.framework/$f" > "wp-$f.h" 2>/dev/null || true; wc -l "wp-$f.h"; done
-          ipsw class-dump "$D" "/System/Library/Frameworks/PhotosUI.framework/PhotosUI" > wp-PhotosUI.h 2>/dev/null || true
-          cat wp-*.h SpringBoard.h > all.h
           {
-            echo "### classes"; echo '~~~'
-            for h in wp-*.h; do echo "== $h"; grep -hE '^@interface' "$h" | grep -Ei 'wallpaper|cropoverlay' | awk '{print $2" : "$4}' | head -60; done
+            echo "### preview layout"; echo '~~~'
+            C=SBSUIWallpaperPreviewView
+            for m in 'initWithFrame:wallpaperView:' _layoutParallaxButton _layoutSetButton _layoutIrisButton _layoutGradientView _layoutDateView _segmentedControlInset setParallaxButton: ; do echo "=== -[$C $m]"; dis13 "-[$C $m]" | head -900; done
+            for m in loadView userDidTapOnParallaxButton: ; do echo "=== -[${C}Controller $m]"; dis13 "-[${C}Controller $m]" | head -700; done
+            echo "=== -[SBSUIWallpaperButton _commonInit]"; dis13 "-[SBSUIWallpaperButton _commonInit]" | head -300
             echo '~~~'
-            echo "### preview buttons"; echo '~~~'
-            methods all.h | grep -E '^-\[(SBSUI[A-Za-z]*Wallpaper[A-Za-z]*|SBFWallpaper[A-Za-z]*(Button|Preview)[A-Za-z]*|PLWallpaper[A-Za-z]*|PLCropOverlay[A-Za-z]*(Bar|Button)[A-Za-z]*|PUWallpaper[A-Za-z]*|SBSWallpaper[A-Za-z]*Preview[A-Za-z]*)[ (]' | grep -Ei 'button|layout|frame|corner|radius|bottombar|_setup|loadView|viewDidLoad|initWithFrame|inset|height|width' > u.txt
-            cat u.txt
-            while IFS= read -r s; do echo "=== $s"; dis13 "$s" | head -260; done < u.txt | head -c 600000
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 17 list margins
+        if: matrix.ios == '17.4.1'
+        run: |
+          cd w; . ./lib.sh
+          {
+            echo "### margins 17"; echo '~~~'
+            methods UserNotificationsUIKit.h | grep -iE 'HorizontalMargin|insetMargin|listMargin' | head -60
+            for s in '-[NCNotificationStructuredListViewController insetHorizontalMarginForNotificationListComponent:]'; do echo "=== $s"; dis "$s" | head -80; done
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
