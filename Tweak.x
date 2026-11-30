@@ -274,16 +274,6 @@ static NSDictionary *OWCategoryPreset(void) {
     return presets.firstObject;
 }
 
-// плитка «Dynamic» — картинка WP_Motion из настроек обоев iOS 13
-static UIImage *OWMotionTile(UITraitCollection *traits) {
-    NSString *folder = @"/var/jb/Library/OldWallpaper15/Appearance/";
-    UIImage *image = nil;
-    if (traits.userInterfaceStyle == UIUserInterfaceStyleDark)
-        image = [UIImage imageWithContentsOfFile:[folder stringByAppendingString:@"Motion~dark@2x.png"]];
-    if (!image) image = [UIImage imageWithContentsOfFile:[folder stringByAppendingString:@"Motion@2x.png"]];
-    return image ?: OWBokehThumb(OWCategoryPreset());
-}
-
 // ---------- Предпросмотр: перемещение, масштаб, «Установить» ----------
 @interface OWPreviewController : UIViewController <UIScrollViewDelegate>
 @property (nonatomic, strong) UIImage *image;
@@ -1044,7 +1034,7 @@ static UIImage *OWStack(NSArray *shots, CGSize size) {
     CGSize size = OWCanonicalSize(UIScreen.mainScreen.bounds.size.width);
     for (NSInteger i = 0; i < 3; i++) {
         CGFloat x = 15 + i * (size.width + OWGap());
-        UIImage *tile = i == 0 ? OWMotionTile(self.traitCollection) : nil;
+        UIImage *tile = i == 0 ? OWBokehThumb(OWCategoryPreset()) : nil;
         UIImageView *v = [[UIImageView alloc] initWithFrame:CGRectMake(x, 15, size.width, size.height)];
         NSString *first = i ? OWFiles(i == 1 ? kStillsDir : kLiveDir).firstObject : nil;
         if (first) tile = [UIImage imageWithContentsOfFile:OWSibling(first, @"thumb") ?: first];
