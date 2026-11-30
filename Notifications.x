@@ -496,6 +496,7 @@ BOOL OWUILocked(void) {
 // ещё и присылает lockcomplete. Настоящую блокировку выдаёт погасший экран; заканчивается она
 // первым ответом «нет» при включённом экране.
 static BOOL sReallyLocked = YES;
+static CFTimeInterval sLockedAt;
 static NSUInteger sBlanks;
 static int sBlankToken = NOTIFY_TOKEN_INVALID;
 
@@ -505,8 +506,14 @@ static BOOL OWBlanked(void) {
     return state != 0;
 }
 
+// сразу после нажатия кнопки блокировки экран ещё горит, а isUILocked может отвечать «нет»
+static void OWLockedNow(void) {
+    sReallyLocked = YES;
+    sLockedAt = CACurrentMediaTime();
+}
+
 BOOL OWReallyLocked(void) {
-    if (!OWUILocked() && !OWBlanked()) sReallyLocked = NO;
+    if (!OWUILocked() && !OWBlanked() && CACurrentMediaTime() - sLockedAt > 1.5) sReallyLocked = NO;
     return sReallyLocked;
 }
 
@@ -527,6 +534,17 @@ static void OWHints(void) {
 %group OWHintGroup
 
 %hook SBLockScreenManager
+// настоящая блокировка: при быстром выключении и включении экран может не успеть погаснуть
+- (void)lockUIFromSource:(int)source withOptions:(id)options {
+    OWLockedNow();
+    %orig;
+    OWHints();
+}
+- (void)lockUIFromSource:(int)source withOptions:(id)options completion:(id)completion {
+    OWLockedNow();
+    %orig;
+    OWHints();
+}
 - (BOOL)isUILocked {
     sLockManager = self;
     return %orig;
@@ -605,7 +623,7 @@ NSString *OWNotificationsReport(void) {
     });
     notify_register_dispatch("com.apple.springboard.hasBlankedScreen", &sBlankToken, dispatch_get_main_queue(), ^(int t) {
         if (OWBlanked()) {
-            sReallyLocked = YES;
+            OWLockedNow();
             sBlanks++;
         }
         OWHints();
