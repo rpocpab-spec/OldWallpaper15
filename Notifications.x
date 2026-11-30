@@ -492,13 +492,21 @@ BOOL OWUILocked(void) {
     return state != 0;
 }
 
-// isUILocked отвечает «да» и для полностью открытой шторки на разблокированном телефоне.
-// Настоящая блокировка начинается с lockcomplete и заканчивается первым ответом «нет».
+// isUILocked отвечает «да» и для полностью открытой шторки на разблокированном телефоне, а iOS 17 при этом
+// ещё и присылает lockcomplete. Настоящую блокировку выдаёт погасший экран; заканчивается она
+// первым ответом «нет» при включённом экране.
 static BOOL sReallyLocked = YES;
-static NSUInteger sLockCompletes;
+static NSUInteger sBlanks;
+static int sBlankToken = NOTIFY_TOKEN_INVALID;
+
+static BOOL OWBlanked(void) {
+    uint64_t state = 0;
+    if (sBlankToken == NOTIFY_TOKEN_INVALID || notify_get_state(sBlankToken, &state) != NOTIFY_STATUS_OK) return NO;
+    return state != 0;
+}
 
 BOOL OWReallyLocked(void) {
-    if (!OWUILocked()) sReallyLocked = NO;
+    if (!OWUILocked() && !OWBlanked()) sReallyLocked = NO;
     return sReallyLocked;
 }
 
@@ -553,7 +561,7 @@ static void OWCountViews(UIView *view, NSCountedSet *classes) {
 
 NSString *OWNotificationsReport(void) {
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"lock: real=%d completes=%lu\n", OWReallyLocked(), (unsigned long)sLockCompletes];
+    [out appendFormat:@"lock: real=%d blanks=%lu\n", OWReallyLocked(), (unsigned long)sBlanks];
     [out appendFormat:@"notif: locked=%d coverLocked=%ld coverUnlocked=%ld hints=%lu cards=%lu\n", OWUILocked(),
         (long)sAppearLocked, (long)sAppearUnlocked, (unsigned long)sHints.allObjects.count, (unsigned long)sCards.allObjects.count];
     for (UIView *hint in sHints.allObjects) {
@@ -595,10 +603,11 @@ NSString *OWNotificationsReport(void) {
     notify_register_dispatch("com.apple.springboard.lockstate", &sLockToken, dispatch_get_main_queue(), ^(int t) {
         dispatch_async(dispatch_get_main_queue(), ^{ OWHints(); });
     });
-    int lockToken;
-    notify_register_dispatch("com.apple.springboard.lockcomplete", &lockToken, dispatch_get_main_queue(), ^(int t) {
-        sReallyLocked = YES;
-        sLockCompletes++;
+    notify_register_dispatch("com.apple.springboard.hasBlankedScreen", &sBlankToken, dispatch_get_main_queue(), ^(int t) {
+        if (OWBlanked()) {
+            sReallyLocked = YES;
+            sBlanks++;
+        }
         OWHints();
     });
     // «now» со временем превращается в «5m ago»
