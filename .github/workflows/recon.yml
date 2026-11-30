@@ -128,7 +128,7 @@ jobs:
             echo "### code"; echo '~~~'
             grep -hE '^@interface SBF[A-Za-z]*(Iris|Static)[A-Za-z]*View ' SpringBoardFoundation.h
             P='SBSUIWallpaperPreviewView'
-            for x in "___75-[$P displayInstructionsForEffect:enabled:animated:]_block_invoke" "___75-[$P displayInstructionsForEffect:enabled:animated:]_block_invoke_2" "___75-[$P displayInstructionsForEffect:enabled:animated:]_block_invoke_3" "___75-[$P displayInstructionsForEffect:enabled:animated:]_block_invoke.1" "___79-[$P _fadeOutInstructionsWithDelay:animated:completion:]_block_invoke" '-[SBSUIWallpaperPreviewViewController setIrisEnabled:]' '-[SBSUIWallpaperPreviewViewController setMotionEnabled:]' '-[SBSUIWallpaperPreviewViewController parallaxEnabled]'; do echo "=== $x"; dis13 "$x" < /dev/null | head -220; done
-            ipsw dyld symaddr "$D" --all 2>/dev/null | grep -E 'displayInstructionsForEffect' | head -20
+            P='SBSUIWallpaperPreviewView'
+            for x in "___75-[$P displayInstructionsForEffect:enabled:animated:]_block_invoke.266" "___75-[$P displayInstructionsForEffect:enabled:animated:]_block_invoke_2.267" "___75-[$P displayInstructionsForEffect:enabled:animated:]_block_invoke_3"; do echo "=== $x"; dis13 "$x" < /dev/null | head -120; done
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
