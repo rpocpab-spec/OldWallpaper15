@@ -6,6 +6,8 @@
 #import <objc/message.h>
 #import "OW.h"
 #import <AVFoundation/AVFoundation.h>
+#import <CoreText/CoreText.h>
+#include <dlfcn.h>
 
 static NSString *const kOWDir = @"/var/mobile/Library/OldWallpaper15";
 static NSString *const kOWUpdate = @"OW15Update";
@@ -526,7 +528,89 @@ static void OWAddPress(UIView *view) {
     objc_setAssociatedObject(view, &kOWPressKey, press, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+// ---------- Значок «Календаря» из iOS 13.4.1 ----------
+// Размеры и шрифты из прошивки (CoreUIKit, CUIKIconDrawingObject, значок экрана «Домой» на SE):
+// холст 60 pt; день недели полностью, 11 pt Medium, красный, базовая линия 16,5 pt, поля по 6 pt,
+// межбуквенный интервал до -0,2 и шрифт до 0,75 прежде чем писать сокращённо; число 39,5 pt Thin
+// (системный шрифт с градацией 2), чёрное, базовая линия на 33,5 pt ниже.
+typedef struct { CGSize size; CGFloat scale; CGFloat continuousCornerRadius; } OWIconInfo;
+
+static UIFont *OWGraded(UIFont *font) {
+    static CTFontRef (*graded)(CTFontRef, int);
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ graded = (CTFontRef (*)(CTFontRef, int))dlsym(RTLD_DEFAULT, "CTFontCreateCopyOfSystemUIFontWithGrade"); });
+    if (!graded) return font;
+    CTFontRef copy = graded((__bridge CTFontRef)font, 2);
+    return copy ? (__bridge_transfer UIFont *)copy : font;
+}
+
+static UIImage *OWCalendarIcon(UIImage *mask) {
+    if (![mask isKindOfClass:UIImage.class] || mask.size.width < 20) return mask;
+    NSDate *now = NSDate.date;
+    NSDateFormatter *formatter = [NSDateFormatter new];
+    formatter.locale = NSLocale.currentLocale;
+    formatter.dateFormat = @"cccc";
+    NSString *name = [formatter stringFromDate:now];
+    formatter.dateFormat = @"ccc";
+    NSString *brief = [formatter stringFromDate:now];
+    NSString *number = [NSString stringWithFormat:@"%ld",
+        (long)[NSCalendar.currentCalendar component:NSCalendarUnitDay fromDate:now]];
+
+    CGFloat room = 60 - 2 * 6;
+    __block CGFloat size = 11;
+    __block CGFloat kern = 0;
+    UIColor *red = [UIColor colorWithRed:1 green:59 / 255.0 blue:48 / 255.0 alpha:1];
+    NSDictionary *(^style)(void) = ^NSDictionary *{
+        return @{ NSFontAttributeName: [UIFont systemFontOfSize:size weight:UIFontWeightMedium],
+                  NSForegroundColorAttributeName: red, NSKernAttributeName: @(kern) };
+    };
+    while ([name sizeWithAttributes:style()].width > room && kern > -0.19) kern -= 0.1;
+    CGFloat width = [name sizeWithAttributes:style()].width;
+    if (width > room) {
+        if (room / width >= 0.75) {
+            size = 11 * room / width;
+        } else {
+            name = brief;
+            kern = 0;
+        }
+    }
+    NSDictionary *nameStyle = style();
+    UIFont *nameFont = nameStyle[NSFontAttributeName];
+    UIFont *numberFont = OWGraded([UIFont systemFontOfSize:39.5 weight:UIFontWeightThin]);
+    NSDictionary *numberStyle = @{ NSFontAttributeName: numberFont, NSForegroundColorAttributeName: UIColor.blackColor };
+
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+    format.scale = mask.scale;
+    format.opaque = NO;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:mask.size format:format];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        CGContextRef ctx = context.CGContext;
+        CGContextSaveGState(ctx);
+        CGContextScaleCTM(ctx, mask.size.width / 60, mask.size.height / 60);
+        [UIColor.whiteColor setFill];
+        UIRectFill(CGRectMake(0, 0, 60, 60));
+        CGSize nameSize = [name sizeWithAttributes:nameStyle];
+        [name drawAtPoint:CGPointMake((60 - nameSize.width) / 2, 16.5 - nameFont.ascender) withAttributes:nameStyle];
+        CGFloat x = ceil(60 - [number sizeWithAttributes:numberStyle].width) * 0.5;
+        if ([number isEqualToString:@"21"] || [number isEqualToString:@"31"]) x += 1 / mask.scale;
+        if ([number isEqualToString:@"4"] || [number isEqualToString:@"14"]) x -= 1 / mask.scale;
+        [number drawAtPoint:CGPointMake(x, 16.5 + 33.5 - numberFont.ascender) withAttributes:numberStyle];
+        CGContextRestoreGState(ctx);
+        // форма значка берётся с картинки системы
+        [mask drawInRect:CGRectMake(0, 0, mask.size.width, mask.size.height) blendMode:kCGBlendModeDestinationIn alpha:1];
+    }];
+}
+
 %group OWSpringBoard
+
+%hook SBHCalendarApplicationIcon
+- (id)unmaskedIconImageWithInfo:(OWIconInfo)info {
+    return OWCalendarIcon(%orig);
+}
+- (id)generateIconImageWithInfo:(OWIconInfo)info {
+    return OWCalendarIcon(%orig);
+}
+%end
 
 %hook _SBWallpaperSecureWindow
 - (void)layoutSubviews {
