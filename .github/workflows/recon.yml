@@ -166,19 +166,16 @@ jobs:
           hdiutil detach "$PWD/mnt" || true
           rm -rf fs
 
-      - name: iOS 13 who draws thumbnail status bars
+      - name: iOS 13 thumbnail status bar in home preview
         run: |
           set +e; set -u
           cd w; . ./lib.sh
-          for f in SpringBoard SpringBoardFoundation SpringBoardUI SpringBoardUIServices SpringBoardHome; do ipsw class-dump "$D" "/System/Library/PrivateFrameworks/$f.framework/$f" > "sb-$f.h" 2>/dev/null; done
-          cat sb-*.h > all.h
           {
-            echo "### callers"; echo '~~~'
-            grep -hE '^[-+]\[' all.h | sed 's/;$//' | sort -u | grep -iE '(HomeScreen|LockScreen|Wallpaper)[A-Za-z]*(Preview|Snapshot)|(Preview|Snapshot)[A-Za-z]*(HomeScreen|LockScreen|Wallpaper)|BatteryCapacity|_statusBarOverride' > u.txt
-            wc -l < u.txt; cut -c1-160 u.txt | head -150
-            while IFS= read -r s; do
+            echo "### homebar"; echo '~~~'
+            for s in "-[SBHomeScreenPreviewView initWithFrame:iconController:wallpaperController:options:wallpaperImage:]" "-[UIStatusBar_Base(Snapshots) sb_setSnapshotOverridesWithTimeEnabled:overriddenDate:]" "-[UIStatusBar_Base  (Snapshots) sb_setSnapshotOverridesWithTimeEnabled:overriddenDate:]"; do
               dis13 "$s" > m.txt < /dev/null
-              if grep -qE 'StatusBar|sb_set|[Bb]attery|DataOverrides' m.txt; then echo "=== $s"; head -330 m.txt; fi
-            done < <(head -220 u.txt) | head -c 420000
+              echo "=== $s $(wc -l < m.txt)"
+              grep -nE -B4 -A4 'StatusBar|statusBar|sb_set|[Bb]attery|DataOverrides|Date' m.txt | cut -c1-150
+            done | head -c 60000
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
