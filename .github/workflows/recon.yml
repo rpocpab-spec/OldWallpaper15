@@ -7,7 +7,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ios: ['13.4.1']
+        ios: ['13.4.1', '17.4.1']
     steps:
       - name: Restore firmware cache
         id: dsc
@@ -349,7 +349,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: iOS 13 routing button of the small player
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -369,5 +369,55 @@ jobs:
             echo '~~~'
             echo "### routing code"; echo '~~~'
             grep -E '^-\[(MediaControls[A-Za-z]*(HeaderView|ParentContainerView|ContainerView|CornerView|RoutingButtonView|EndpointsViewController|PanelViewController)|MPAVRoutingCornerView|MRPlatterViewController) ' mc13.all | grep -iE 'layoutSubviews|rout|corner|initWithFrame|_updateStyle|setStyle:' | while IFS= read -r s; do echo "=== $s"; dis13 "$s" < /dev/null | grep -E ';|^bl|cbz|cbnz|cmp|^f[a-z]+|^mov.*#' | head -150; done | head -c 600000
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 13 dynamic preview order and routing corner
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          sym() { echo "=== $1"; dis13 "$1" < /dev/null | head -$2; }
+          {
+            echo "### importer"; echo '~~~'
+            sym '-[WKWallpaperBundleImporter _loadWallpapersFromDisk]' 700 | grep -vE '^(ldr +x8, \[sp|str )'
+            ipsw dyld symaddr "$D" --image SpringBoardFoundation 2>/dev/null | grep -iE 'MagicWallpaper' | grep -vE 'OBJC|Key$' | head -40
+            echo '~~~'
+            echo "### magic list"; echo '~~~'
+            for s in _SBFMagicWallpapers _SBFMagicWallpaperDictionaries _SBFMagicWallpaperThumbnail; do sym $s 150; done
+            B=/System/Library/ProceduralWallpaper/ProceduralWallpapers.bundle/ProceduralWallpapers
+            sym '+[Bokeh presetWallpaperOptions]' 500
+            ls mnt/System/Library/ProceduralWallpaper/ProceduralWallpapers.bundle | head -60
+            plutil -p mnt/System/Library/ProceduralWallpaper/ProceduralWallpapers.bundle/Info.plist | head -40
+            echo '~~~'
+            echo "### corner layout"; echo '~~~'
+            sym '-[MRPlatterViewController viewDidLayoutSubviews]' 150
+            F=mnt/System/Library/PrivateFrameworks/MediaControls.framework/AudioRoutingCorner.ca
+            cat $F/index.xml; sed -E 's/path="([^"]{60})[^"]*"/path="\1..."/g' $F/main.caml | head -c 14000
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: status bar battery
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          U=/System/Library/PrivateFrameworks/UIKitCore.framework/UIKitCore
+          ipsw class-dump "$D" $U --class '^_UI(Battery|StaticBattery|StatusBar[A-Za-z_]*(Battery|VisualProvider))[A-Za-z_]*$' --re > ui.h 2>ui.err
+          methods ui.h > ui.all
+          {
+            echo "### battery classes"; echo '~~~'
+            wc -l ui.h ui.all; head -3 ui.err
+            grep -hE '^@interface' ui.h | awk '{print $2, $3, $4}'
+            grep -E '^-\[_UI(Static)?BatteryView |^-\[_UIStatusBarBatteryItem ' ui.all
+            grep -E '^[-+]\[_UIStatusBarVisualProvider[A-Za-z_]* ' ui.all | grep -iE 'bolt|batter|charg' | head -80
+            echo '~~~'
+            echo "### battery code"; echo '~~~'
+            { grep -E '^-\[_UI(Static)?BatteryView ' ui.all | grep -iE 'bolt|charg|fillcolor|saver|bodycolor|pincolor|layoutSubviews|initWithFrame|intrinsic|_updateFill'
+              grep -E '^-\[_UIStatusBarBatteryItem ' ui.all
+              grep -E '^[-+]\[_UIStatusBarVisualProvider_(iOS|Phone|LegacyPhone|ForcedCellular)[A-Za-z_]* ' ui.all | grep -iE 'bolt|batter|charg'; } | while IFS= read -r s; do echo "=== $s"; dis13 "$s" < /dev/null | grep -E ';|^bl|cbz|cbnz|cmp|^f[a-z]+|^mov.*#|tbn?z' | head -90; done | head -c 420000
+            echo '~~~'
+            echo "### battery images"; echo '~~~'
+            if [ -d mnt ]; then for car in $(find mnt/System/Library/PrivateFrameworks/UIKitCore.framework mnt/System/Library/Frameworks/UIKit.framework -name '*.car'); do echo "--- $car"; xcrun assetutil --info "$car" | grep -E '"Name"' | grep -iE 'bolt|batter|charg' | sort -u; done; fi
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
