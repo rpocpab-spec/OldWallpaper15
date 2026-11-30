@@ -1009,7 +1009,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: iOS 13 View removal, background and list
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -1030,5 +1030,26 @@ jobs:
             echo '~~~'
             echo "### list layout"; echo '~~~'
             grep -E '^-\[NCNotificationListView (layoutSubviews|_layout[^]]*|layout[A-Z][^]]*|_updateStoredVisibleViewsForViewRemovedAtIndex:|_adjustedTensionForRevealAnimation|isPerformingRevealAnimation)\]' n.all | while IFS= read -r s; do one "$s" 420 < /dev/null; grep -oE '___[0-9]+-\[NCNotificationListView [^]]+\]_block_invoke[_.0-9]*' <(dis13 "$s") | sort -u | head -8 | while IFS= read -r b; do one "$b" 100 < /dev/null; done; done | head -c 90000
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 17 method names only
+        if: matrix.ios == '17.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          for f in UserNotificationsUIKit PlatterKit ControlCenterUI ControlCenterUIKit FocusUI; do ipsw class-dump "$D" $P/$f.framework/$f > n_$f.h 2>n_$f.err; done
+          methods n_*.h > m.all
+          {
+            echo "### names 17 notifications"; echo '~~~'
+            grep -E '^-\[[A-Za-z_]+ (animationControllerForDismissedController:|animationControllerForPresentedController:)' m.all
+            grep -E '^-\[(PLViewControllerAnimator|PLViewControllerEdgeAnimator|_NCExpandedPlatterViewControllerAnimator|PLExpandedPlatterTransitioningDelegate|NCLongLookTransitioningDelegate) ' m.all
+            grep -E '^-\[NCNotification(StructuredListViewController|MasterList|ListView|StructuredSectionList) [^]]*([Ll]ongLook|removeNotification|[Rr]emov|[Aa]nimat)' m.all
+            grep -hE '^@interface (_NCExpandedPlatterViewControllerAnimator|PLViewController|PLExpandedPlatter|NCLongLook|NCNotificationLongLook)' n_*.h | cut -c1-200
+            echo '~~~'
+            echo "### names 17 control center"; echo '~~~'
+            grep -E '^-\[(CCUIContentModuleContainerViewController|CCUIContentModuleContainerView|FCCCControlCenterModule|FCCCContentViewController) ' m.all
+            grep -E '^-\[FC(CC|UI)[A-Za-z]* [^]]*([Ee]xpan|[Pp]ress|[Cc]lick|[Gg]esture|[Ii]nteraction)' m.all
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
