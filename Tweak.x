@@ -264,21 +264,6 @@ static UIImage *OWBokehThumb(NSDictionary *preset) {
     return [UIImage imageNamed:name inBundle:OWProcBundle() compatibleWithTraitCollection:nil];
 }
 
-// Цвет подписи на выбранной половине переключателя: средний цвет обоев, не светлее середины
-static UIColor *OWAccent(UIImage *image) {
-    uint8_t p[4] = {0};
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGContextRef ctx = CGBitmapContextCreate(p, 1, 1, 8, 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
-    CGColorSpaceRelease(space);
-    if (!ctx) return UIColor.darkGrayColor;
-    if (image.CGImage) CGContextDrawImage(ctx, CGRectMake(0, 0, 1, 1), image.CGImage);
-    CGContextRelease(ctx);
-    CGFloat r = p[0] / 255.0, g = p[1] / 255.0, b = p[2] / 255.0;
-    CGFloat light = 0.299 * r + 0.587 * g + 0.114 * b;
-    CGFloat k = light > 0.4 ? 0.4 / light : 1;
-    return [UIColor colorWithRed:r * k green:g * k blue:b * k alpha:1];
-}
-
 // ---------- Предпросмотр: перемещение, масштаб, «Установить» ----------
 @interface OWPreviewController : UIViewController <UIScrollViewDelegate>
 @property (nonatomic, strong) UIImage *image;
@@ -297,8 +282,12 @@ static UIColor *OWAccent(UIImage *image) {
 @property (nonatomic, assign) BOOL natural;           // картинка с запасом: показывать в её родном размере
 @property (nonatomic, strong) UIView *zoomer;         // приближение своего фото в режиме перспективы
 @property (nonatomic, assign) NSInteger location;     // 0: новые обои, 1 или 2: просмотр установленных
-@property (nonatomic, strong) NSArray<UIButton *> *modes;
-@property (nonatomic, strong) UIColor *modeColor;
+@property (nonatomic, strong) UIButton *cancelButton;
+@property (nonatomic, strong) UIButton *modeButton;   // перспектива или Live — кнопка посередине
+@property (nonatomic, assign) BOOL still;             // Live-обои выключены: ставится снимок
+@property (nonatomic, strong) NSArray<UILabel *> *hints;
+@property (nonatomic, assign) NSInteger hintTurn;
+@property (nonatomic, assign) BOOL hinted;
 @end
 
 @implementation OWPreviewController
@@ -349,106 +338,139 @@ static UIColor *OWAccent(UIImage *image) {
     CGSize full = UIScreen.mainScreen.bounds.size;
     // предпросмотр экрана «Домой» показывает только обои, без значков
     if (self.location != 2) [self.view addSubview:OWOverlay(YES, full)];
-    // подпись сверху, как в iOS 13
-    UILabel *heading = OWLabel(L(@"Wallpaper Preview", @"Просмотр обоев"), [UIFont systemFontOfSize:14], CGRectMake(0, 6, full.width, 18));
-    heading.textColor = UIColor.whiteColor;
-    heading.textAlignment = NSTextAlignmentCenter;
-    [self.view addSubview:heading];
-
-    UIVisualEffectView *bar = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialLight]];
-    bar.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.view addSubview:bar];
-    UIButton *cancel = [self buttonWithTitle:L(@"Cancel", @"Отменить") action:@selector(cancel)];
-    self.setButton = [self buttonWithTitle:L(@"Set", @"Установить") action:@selector(chooseLocation)];
-    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[cancel, self.setButton]];
-    row.distribution = UIStackViewDistributionFillEqually;
-    row.translatesAutoresizingMaskIntoConstraints = NO;
-    [bar.contentView addSubview:row];
-    UIView *line = [UIView new];
-    line.backgroundColor = [UIColor colorWithWhite:0 alpha:0.25];
-    line.translatesAutoresizingMaskIntoConstraints = NO;
-    [bar.contentView addSubview:line];
-    UILayoutGuide *g = self.view.safeAreaLayoutGuide;
-    [NSLayoutConstraint activateConstraints:@[
-        [bar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [bar.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [bar.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
-        [bar.topAnchor constraintEqualToAnchor:g.bottomAnchor constant:-56],
-        [row.leadingAnchor constraintEqualToAnchor:bar.contentView.leadingAnchor],
-        [row.trailingAnchor constraintEqualToAnchor:bar.contentView.trailingAnchor],
-        [row.topAnchor constraintEqualToAnchor:bar.contentView.topAnchor],
-        [row.heightAnchor constraintEqualToConstant:56],
-        [line.centerXAnchor constraintEqualToAnchor:bar.contentView.centerXAnchor],
-        [line.topAnchor constraintEqualToAnchor:bar.contentView.topAnchor],
-        [line.bottomAnchor constraintEqualToAnchor:bar.contentView.bottomAnchor],
-        [line.widthAnchor constraintEqualToConstant:1.0 / UIScreen.mainScreen.scale],
-    ]];
-
-    // Still / Perspective есть только у неподвижных обоев
-    if (!self.bokeh && !self.videoPath) [self addModesAbove:bar];
+    [self addButtons];
     if (self.perspective) OWSetPerspective(self.stage, YES, self.location == 2);
 }
 
-// Переключатель в стиле iOS 12–13: белая рамка, выбранная половина залита белым
-- (void)addModesAbove:(UIView *)bar {
-    self.modeColor = OWAccent(self.image);
-    UIView *box = [UIView new];
-    box.translatesAutoresizingMaskIntoConstraints = NO;
-    box.layer.borderWidth = 1;
-    box.layer.borderColor = UIColor.whiteColor.CGColor;
-    box.layer.cornerRadius = 5;
-    box.clipsToBounds = YES;
-    [self.view addSubview:box];
-    NSArray *titles = @[L(@"Still", @"Снимок"), L(@"Perspective", @"Перспектива")];
-    NSMutableArray *buttons = [NSMutableArray array];
-    for (NSInteger i = 0; i < 2; i++) {
-        UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
-        b.frame = CGRectMake(i * 110, 0, 110, 30);
-        b.tag = i;
-        b.titleLabel.font = [UIFont systemFontOfSize:14];
-        [b setTitle:titles[i] forState:UIControlStateNormal];
-        [b addTarget:self action:@selector(chooseMode:) forControlEvents:UIControlEventTouchUpInside];
-        [box addSubview:b];
-        [buttons addObject:b];
-    }
-    self.modes = buttons;
-    [NSLayoutConstraint activateConstraints:@[
-        [box.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-        [box.bottomAnchor constraintEqualToAnchor:bar.topAnchor constant:-28],
-        [box.widthAnchor constraintEqualToConstant:220],
-        [box.heightAnchor constraintEqualToConstant:30],
-    ]];
-    [self updateModes];
+// Кнопки как в iOS 13.4.1 (SBSUIWallpaperPreviewView): овальные, на размытии, шрифт Subheadline bold
+- (UIButton *)pillWithAction:(SEL)action {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+    b.clipsToBounds = YES;
+    b.layer.cornerCurve = kCACornerCurveContinuous;
+    UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleRegular]];
+    blur.userInteractionEnabled = NO;
+    blur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [b insertSubview:blur atIndex:0];
+    b.titleLabel.font = [UIFont fontWithDescriptor:[[UIFontDescriptor preferredFontDescriptorWithTextStyle:UIFontTextStyleSubheadline]
+        fontDescriptorWithSymbolicTraits:UIFontDescriptorTraitBold] size:0];
+    [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    b.tintColor = UIColor.whiteColor;
+    [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:b];
+    return b;
 }
 
-- (void)updateModes {
-    for (UIButton *b in self.modes) {
-        BOOL chosen = (b.tag == 1) == self.perspective;
-        b.backgroundColor = chosen ? UIColor.whiteColor : UIColor.clearColor;
-        [b setTitleColor:chosen ? self.modeColor : UIColor.whiteColor forState:UIControlStateNormal];
-    }
+- (void)addButtons {
+    self.cancelButton = [self pillWithAction:@selector(cancel)];
+    [self.cancelButton setTitle:L(@"Cancel", @"Отменить") forState:UIControlStateNormal];
+    self.setButton = [self pillWithAction:@selector(chooseLocation)];
+    [self.setButton setTitle:L(@"Set", @"Установить") forState:UIControlStateNormal];
+    // посередине: у снимков перспектива, у Live — включение движения; у Dynamic кнопки нет
+    if (self.bokeh) return;
+    self.modeButton = [self pillWithAction:@selector(toggleMode)];
+    [self updateModeButton];
 }
 
-- (void)chooseMode:(UIButton *)sender {
-    self.perspective = sender.tag == 1;
-    [self updateModes];
+// Подсказки по центру экрана, как в iOS 13.4.1: вторая строка в середине, первая над ней
+- (void)showHint:(NSString *)first second:(NSString *)second holding:(NSTimeInterval)seconds {
+    if (!self.hints) {
+        CGFloat size = round([[UIFontMetrics metricsForTextStyle:UIFontTextStyleBody] scaledValueForValue:22] * 2) / 2;
+        NSMutableArray *labels = [NSMutableArray array];
+        for (NSInteger i = 0; i < 2; i++) {
+            UILabel *l = OWLabel(@"", [UIFont systemFontOfSize:size], CGRectZero);
+            l.alpha = 0;
+            l.adjustsFontSizeToFitWidth = YES;
+            l.layer.shadowOpacity = 0.35;
+            l.layer.shadowRadius = 4;
+            l.layer.shadowOffset = CGSizeZero;
+            [self.view addSubview:l];
+            [labels addObject:l];
+        }
+        self.hints = labels;
+    }
+    self.hints[0].text = first;
+    self.hints[1].text = second;
+    [self layoutHints];
+    NSInteger turn = ++self.hintTurn;
+    for (UILabel *l in self.hints) { [l.layer removeAllAnimations]; l.alpha = 0; }
+    [UIView animateWithDuration:0.25 animations:^{ for (UILabel *l in self.hints) l.alpha = 1; }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((seconds + 0.25) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (self.hintTurn == turn) [self hideHint];
+    });
+}
+
+- (void)hideHint {
+    self.hintTurn++;
+    [UIView animateWithDuration:0.25 animations:^{ for (UILabel *l in self.hints) l.alpha = 0; }];
+}
+
+- (void)layoutHints {
+    if (!self.hints) return;
+    CGSize box = self.view.bounds.size;
+    CGFloat height = ceil(self.hints[1].font.lineHeight);
+    CGFloat y = round((box.height - height) / 2);
+    self.hints[0].frame = CGRectMake(15, y - height, box.width - 30, height);
+    self.hints[1].frame = CGRectMake(15, y, box.width - 30, height);
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (!self.videoPath || self.still || self.hinted) return;
+    self.hinted = YES;
+    [self showHint:L(@"Press on the screen to see", @"Нажмите на экран, чтобы")
+            second:L(@"this wallpaper animate.", @"увидеть анимацию этих обоев.") holding:3];
+}
+
+- (void)updateModeButton {
+    BOOL live = self.videoPath != nil;
+    BOOL on = live ? !self.still : self.perspective;
+    NSString *name = live ? @"livephoto" : @"rectangle.and.arrow.up.right.and.arrow.down.left";
+    if (!on) name = [name stringByAppendingString:@".slash"];
+    UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration
+        configurationWithFont:[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline]];
+    UIImage *symbol = [UIImage systemImageNamed:name withConfiguration:config];
+    [self.modeButton setImage:[symbol imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] forState:UIControlStateNormal];
+    [self.modeButton bringSubviewToFront:self.modeButton.imageView];
+}
+
+- (void)toggleMode {
+    if (self.videoPath) {
+        self.still = !self.still;
+        if (self.still) [self.movie rewind];
+        [self updateModeButton];
+        [self showHint:@"" second:self.still ? L(@"Live Photo: Off", @"Live Photo: выкл.") : L(@"Live Photo: On", @"Live Photo: вкл.") holding:1];
+        return;
+    }
+    self.perspective = !self.perspective;
+    [self updateModeButton];
+    [self showHint:@"" second:self.perspective ? L(@"Perspective Zoom: On", @"Перспектива: вкл.")
+                                              : L(@"Perspective Zoom: Off", @"Перспектива: выкл.") holding:1];
     [UIView animateWithDuration:0.35 animations:^{
         OWSetPerspective(self.stage, self.perspective, self.location == 2);
         [self refreshZoom];
     }];
 }
 
-- (UIButton *)buttonWithTitle:(NSString *)title action:(SEL)action {
-    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
-    [b setTitle:title forState:UIControlStateNormal];
-    [b setTitleColor:UIColor.blackColor forState:UIControlStateNormal];
-    b.titleLabel.font = [UIFont systemFontOfSize:18];
-    [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-    return b;
+// Высота — 1.8 кегля, но не меньше 34; ширина — длинная подпись плюс высота;
+// по бокам 35 pt, снизу не ниже безопасной области и не ближе 35 pt к краю
+- (void)layoutButtons {
+    CGSize box = self.view.bounds.size;
+    CGFloat height = MAX(self.setButton.titleLabel.font.pointSize * 1.8, 34);
+    CGFloat width = MAX(self.cancelButton.titleLabel.intrinsicContentSize.width,
+                        self.setButton.titleLabel.intrinsicContentSize.width) + height;
+    CGFloat bottom = MIN(CGRectGetMaxY(self.view.safeAreaLayoutGuide.layoutFrame), box.height - 35);
+    CGFloat y = bottom - height;
+    self.cancelButton.frame = CGRectMake(35, y, width, height);
+    self.setButton.frame = CGRectMake(box.width - 35 - width, y, width, height);
+    self.modeButton.frame = CGRectMake((box.width - height) / 2, y, height, height);
+    for (UIButton *b in @[self.cancelButton, self.setButton]) b.layer.cornerRadius = height / 2;
+    self.modeButton.layer.cornerRadius = height / 2;
 }
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
+    [self layoutButtons];
+    [self layoutHints];
     self.liveView.frame = self.view.bounds;
     self.movie.frame = self.view.bounds;
     CGSize box = self.view.bounds.size;
@@ -500,7 +522,8 @@ static UIColor *OWAccent(UIImage *image) {
 
 // Live-обои оживают при удержании пальца
 - (void)play:(UILongPressGestureRecognizer *)press {
-    if (press.state == UIGestureRecognizerStateBegan) [self.movie start];
+    if (self.still) return;
+    if (press.state == UIGestureRecognizerStateBegan) { [self hideHint]; [self.movie start]; }
     else if (press.state != UIGestureRecognizerStateChanged) [self.movie rewind];
 }
 
@@ -578,7 +601,7 @@ static UIColor *OWAccent(UIImage *image) {
             else [NSFileManager.defaultManager removeItemAtPath:path error:nil];
         }
         NSString *video = [kSharedDir stringByAppendingPathComponent:loc == 1 ? @"Lock.live" : @"Home.live"];
-        if (self.videoPath) [self.videoPath writeToFile:video atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        if (self.videoPath && !self.still) [self.videoPath writeToFile:video atomically:YES encoding:NSUTF8StringEncoding error:nil];
         else [NSFileManager.defaultManager removeItemAtPath:video error:nil];
         NSString *mark = [kSharedDir stringByAppendingPathComponent:loc == 1 ? @"Lock.bokeh" : @"Home.bokeh"];
         if (self.bokeh) [self.bokeh writeToFile:mark atomically:YES];
@@ -592,16 +615,23 @@ static UIColor *OWAccent(UIImage *image) {
 }
 @end
 
-// ---------- Разметка, снятая с WallpaperSettings из iPadOS 16.6 ----------
+// ---------- Разметка WallpaperSettings из iOS 13.4.1 ----------
 static CGFloat OWGap(void) { return UIScreen.mainScreen.scale > 2 ? 9.0 : 8.5; }
 
-// Размер миниатюры: поля по 15 пт, три в ряд, пропорции экрана
+// Миниатюры «Dynamic / Stills / Live»: поля по 15 pt, три в ряд с шагом 8, пропорции экрана
 static CGSize OWCanonicalSize(CGFloat width) {
-    CGFloat scale = UIScreen.mainScreen.scale;
     CGSize screen = UIScreen.mainScreen.bounds.size;
-    CGFloat w = floor((width - 30 - 2 * OWGap()) / 3 * scale) / scale;
-    CGFloat h = round(w * MAX(screen.width, screen.height) / MIN(screen.width, screen.height) * scale) / scale;
-    return CGSizeMake(w, h);
+    CGFloat w = (width - 30 - 2 * 8) / 3;
+    CGFloat h = w * MAX(screen.width, screen.height) / MIN(screen.width, screen.height);
+    return CGSizeMake(floor(w), floor(h));
+}
+
+// Ячейка сетки обоев: чуть выше миниатюры, потому что промежуток здесь 8.5
+static CGSize OWGridSize(CGFloat width) {
+    CGFloat scale = UIScreen.mainScreen.scale;
+    CGSize base = OWCanonicalSize(width);
+    CGFloat w = (width - 30 - 2 * OWGap()) / 3;
+    return CGSizeMake(floor(w * scale) / scale, floor(base.height * w / base.width * scale) / scale);
 }
 
 static void OWBorder(UIView *view) {
@@ -631,9 +661,9 @@ static void OWPresentPreview(UIViewController *host, UIImage *image) {
 
 - (instancetype)initWithKind:(NSInteger)kind {
     UICollectionViewFlowLayout *layout = [UICollectionViewFlowLayout new];
-    layout.itemSize = OWCanonicalSize(UIScreen.mainScreen.bounds.size.width);
+    layout.itemSize = OWGridSize(UIScreen.mainScreen.bounds.size.width);
     layout.minimumInteritemSpacing = OWGap();
-    layout.minimumLineSpacing = 9;
+    layout.minimumLineSpacing = OWGap();
     layout.sectionInset = UIEdgeInsetsMake(15, 15, 15, 15);
     if ((self = [super initWithCollectionViewLayout:layout])) _kind = kind;
     return self;
@@ -716,10 +746,10 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
     return [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
         // две «карточки» позади, как у стопки альбома
         [UIColor.systemGray4Color setFill];
-        UIRectFill(CGRectMake(6, 0, size.width - 12, 2));
+        UIRectFill(CGRectMake(4, 0, size.width - 8, 1));
         [UIColor.systemGray3Color setFill];
-        UIRectFill(CGRectMake(3, 3, size.width - 6, 2));
-        CGRect box = CGRectMake(0, 6, size.width, size.height - 6);
+        UIRectFill(CGRectMake(2, 2, size.width - 4, 1));
+        CGRect box = CGRectMake(0, 4, size.width, size.height - 4);
         UIRectFill(box);
         if (!image || image.size.width <= 0 || image.size.height <= 0) return;
         CGContextClipToRect(ctx.CGContext, box);
@@ -857,7 +887,8 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
 }
 - (CGFloat)tableView:(UITableView *)t heightForRowAtIndexPath:(NSIndexPath *)ip {
     // 15 пт сверху и снизу + 30 пт на подпись, как в оригинале
-    return ip.section == 0 ? OWCanonicalSize(UIScreen.mainScreen.bounds.size.width).height + 60 : 76;
+    // строка альбома в iOS 13.4.1 — 89 pt
+    return ip.section == 0 ? OWCanonicalSize(UIScreen.mainScreen.bounds.size.width).height + 60 : 89;
 }
 - (CGFloat)tableView:(UITableView *)t heightForHeaderInSection:(NSInteger)s { return CGFLOAT_MIN; }
 - (CGFloat)tableView:(UITableView *)t heightForFooterInSection:(NSInteger)s {
@@ -874,7 +905,7 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
     c.backgroundColor = UIColor.systemGroupedBackgroundColor;
     if (ip.section == 1) {
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-        CGSize box = CGSizeMake(60, 66);
+        CGSize box = CGSizeMake(70, 74);   // обложка 70×70 и края стопки
         if (!self.albums.count) {
             c.textLabel.text = L(@"All Photos", @"Все фото");
             c.imageView.image = OWSquare(nil, box);
@@ -888,7 +919,7 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
         c.imageView.image = OWSquare(nil, box);
         if (assets.lastObject) {
             __weak UITableViewCell *weakCell = c;
-            [PHImageManager.defaultManager requestImageForAsset:assets.lastObject targetSize:CGSizeMake(180, 180)
+            [PHImageManager.defaultManager requestImageForAsset:assets.lastObject targetSize:CGSizeMake(210, 210)
                 contentMode:PHImageContentModeAspectFill options:nil
                 resultHandler:^(UIImage *image, NSDictionary *info) {
                     if (image) weakCell.imageView.image = OWSquare(image, box);
@@ -916,7 +947,8 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
         b.accessibilityLabel = names[i];
         [b addTarget:self action:@selector(openKind:) forControlEvents:UIControlEventTouchUpInside];
         [c.contentView addSubview:b];
-        UILabel *l = OWLabel(names[i], [UIFont systemFontOfSize:17], CGRectMake(x, size.height + 23, size.width, 22));
+        // подпись 15 pt по центру полосы в 30 pt под миниатюрой
+        UILabel *l = OWLabel(names[i], [UIFont systemFontOfSize:15], CGRectMake(x, size.height + 15, size.width, 30));
         l.textColor = UIColor.labelColor;
         l.adjustsFontSizeToFitWidth = YES;
         [c.contentView addSubview:l];
