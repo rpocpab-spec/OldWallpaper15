@@ -137,75 +137,56 @@ jobs:
           mkdir -p mnt
           hdiutil attach "fs/$DMG" -mountpoint "$PWD/mnt" -nobrowse -readonly
 
-      - name: iOS 13 dynamic wallpapers and brightness images
+      - name: iOS 13 dynamic wallpaper list
         if: matrix.ios == '13.4.1'
         run: |
           set +e; set -u
           cd w; . ./lib.sh
-          S=mnt/System/Library
+          B=/System/Library/ProceduralWallpaper/ProceduralWallpapers.bundle/ProceduralWallpapers
+          ipsw class-dump "$D" "$B" > proc.h 2>proc.err
           {
-            echo "### procedural files"; echo '~~~'
-            (cd $S/ProceduralWallpaper && find . -type f -exec stat -f '%z %N' {} + | sort -k2 | head -200)
-            for p in $(find $S/ProceduralWallpaper -name '*.plist' ! -name Info.plist | head -8); do echo "== $p"; plutil -p "$p" | head -150; done
-            B=$S/ProceduralWallpaper/ProceduralWallpapers.bundle
-            for c in $(find $B -name Assets.car); do echo "== assets"; xcrun assetutil --info $c | grep '"Name"' | sort -u | head -80; done
+            echo "### wallpaper library"; echo '~~~'
+            find mnt/Library/Wallpaper -maxdepth 3 | grep -vE '\.lproj' | head -80
+            for p in $(grep -rliE 'bokeh|procedural' mnt/Library/Wallpaper mnt/System/Library/ProceduralWallpaper --include=*.plist | head -6); do echo "== $p"; plutil -p "$p" | head -250; done
             echo '~~~'
-            if [ -f $B/ProceduralWallpapers ]; then
-              otool -tvV $B/ProceduralWallpapers > proc.s
-              echo "### preset options code"; echo '~~~'
-              awk '/^[+-]\[.*\]:$/ {p = ($0 ~ /\+\[(SBFBokeh|Bokeh)[A-Za-z]* (presetWallpaperOptions|defaultThumbnail|thumbnail|representative|identifier)|\[Bokeh[A-Za-z]* [^]]*([Tt]humbnail|[Pp]reset|[Cc]olorsFor|[Vv]ariant)/)} p' proc.s | cut -c19-200 | head -700
-              echo '~~~'
-              echo "### strings"; echo '~~~'
-              strings -a $B/ProceduralWallpapers | grep -iE 'bokeh|thumb|variant|newblue|color' | head -150
-              echo '~~~'
-            else
-              echo "no binary in bundle"
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-          {
-            echo "### brightness and settings images"; echo '~~~'
-            for F in $S/PrivateFrameworks/Settings/DisplayAndBrightnessSettings.framework $S/PrivateFrameworks/Preferences.framework $S/PrivateFrameworks/PreferencesUI.framework $S/PrivateFrameworks/Settings/WallpaperSettings.framework; do
-              echo "== $F"; ls $F | grep -v lproj | head -60
-              for c in $F/Assets.car; do [ -f $c ] && xcrun assetutil --info $c | python3 -c 'import json,sys
-          for a in json.load(sys.stdin):
-              n = a.get("Name") or ""
-              if any(k in n.lower() for k in ("bright","sun","light","dark","appear","check","glyph","min","max")): print(n, a.get("RenditionName"), a.get("PixelWidth"), a.get("PixelHeight"), a.get("Scale"), a.get("AssetType"), a.get("SizeOnDisk"))' | head -80; done
-              for p in $F/Display*.plist $F/Brightness*.plist; do [ -f "$p" ] && { echo "== $p"; plutil -p "$p" | grep -iE -B3 -A3 'image|slider|bright' | head -120; }; done
-            done
+            echo "### procedural classes"; echo '~~~'; wc -l proc.h; head -3 proc.err; grep -E '^@interface' proc.h; grep -E '^[-+]\[' proc.h | grep -iE 'preset|thumb|appearance|dark|representative' | head -40; echo '~~~'
+            echo "### preset code"; echo '~~~'
+            grep -E '^\+\[' proc.h | sed 's/;$//' | grep -iE 'preset' | head -4 | while IFS= read -r s; do echo "=== $s"; dis13 "$s" < /dev/null | head -600; done
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: iOS 13 appearance picker
+      - name: iOS 13 full layout code
         if: matrix.ios == '13.4.1'
         run: |
           set +e; set -u
           cd w; . ./lib.sh
-          { echo "### classes"; echo '~~~'; grep -E '^@interface' dbs.h | head -60; for k in $(grep -oE '^@interface [A-Za-z]*(Appearance|Check|Brightness)[A-Za-z]*' dbs.h | awk '{print $2}' | sort -u); do block dbs.h $k | head -60; done; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
-          methods dbs.h > all.h
-          SIZES='.' dump "appearance code" '[A-Za-z]*(AppearanceOption|AppearanceSelector|Checkmark|AppearanceOptions)[A-Za-z]*' 220 >> "$GITHUB_STEP_SUMMARY"
-          { echo "### brightness code"; echo '~~~'; grep -iE 'bright' all.h | head -30
-            grep -iE 'bright.*specifier|specifiers\]|BrightnessCell|BrightnessSlider' all.h | head -8 | while IFS= read -r s; do echo "=== $s"; dis13 "$s" < /dev/null | grep -iE -B4 -A4 'image|sun|bright' | head -150; done
-            echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: iOS 13 album cells and category labels
-        if: matrix.ios == '13.4.1'
-        run: |
-          set +e; set -u
-          cd w; . ./lib.sh
-          methods pui.h puic.h > all.h
-          SIZES='layoutSubviews|[Ff]ont|[Bb]aseline|[Oo]ffset|[Mm]argin|[Pp]adding|[Hh]eight|TextStyle|_layout' dump "album cells" 'PUAlbumListCellContentView|PUAlbumListTableViewCell|PUAlbumListViewControllerSpec|PUAlbumListViewControllerPhoneSpec' 260 >> "$GITHUB_STEP_SUMMARY"
-          methods ws.h > all.h
-          SIZES='.' dump "category labels" 'WSBundleCollectionOptionView|WSBundleCollectionsTableViewCell' 260 >> "$GITHUB_STEP_SUMMARY"
-
-      - name: iOS 13 music player
-        if: matrix.ios == '13.4.1'
-        run: |
-          set +e; set -u
-          cd w; . ./lib.sh
-          { echo "### classes"; echo '~~~'; grep -E '^@interface' mc.h | awk '{print $2, $4}' | head -150; grep -E '^@interface CS[A-Za-z]*(Media|NowPlaying|Adjunct)' cs.h; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
-          methods mc.h cs.h > all.h
-          SIZES='layoutSubviews|preferredContentSize|sizeThatFits' dump "platter and header" 'MRPlatterViewController|MediaControlsHeaderView|MediaControlsParentContainerView|MediaControlsContainerView|CSMediaControlsViewController|CSAdjunctItemView' 330 >> "$GITHUB_STEP_SUMMARY"
-          SIZES='layoutSubviews|sizeThatFits|initWithFrame|_createButton|_updateButton|[Ss]tyle|[Ii]mage' dump "transport time volume" 'MediaControlsTransportStackView|MediaControlsTimeControl|MediaControlsVolumeContainerView|MediaControlsVolumeSlider|MediaControlsTransportButton|MPButton|MediaControlsRoutingButtonView' 200 >> "$GITHUB_STEP_SUMMARY"
+          one() { echo "=== $1"; dis13 "$1" < /dev/null | grep -vE '^(mov +x0, x|mov +fp, fp|ldp +fp)|adrp +x8, 0x1[bc]' | head -${2:-800}; }
+          {
+            echo "### appearance full"; echo '~~~'
+            one '-[DBSDeviceAppearanceOptionView _configureView]'
+            one '-[DBSCheckmarkView _configureView]'
+            one '-[DBSDeviceAppearanceTableViewCell _configureView]'
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### category full"; echo '~~~'
+            one '-[WSBundleCollectionOptionView _configureView]'
+            one '-[WSBundleCollectionOptionView setCanonicalButtonSize:]'
+            grep -E 'heightForRowAtIndexPath|categor|BundleCollectionsTableViewCell' ws.h | grep -E '^[-+]\[' | head -30
+            grep -E '^-\[[A-Za-z]+ tableView:heightForRowAtIndexPath:\]' ws.h | sed 's/;$//' | while IFS= read -r s; do one "$s" 250; done
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+          methods pui.h puic.h > m.all
+          {
+            echo "### album full"; echo '~~~'
+            one '-[PUAlbumListCellContentView layoutSubviews]'
+            grep -hE 'albumListTitleLabelFont|albumListSubtitleLabelFont|_scaledValueForValue' m.all | sed 's/;$//' | head -12 | tee albfont.txt
+            while IFS= read -r s; do one "$s" 60; done < albfont.txt
+            one '-[PUAlbumListViewControllerPhoneSpec stackSize]' 40
+            one '-[PUAlbumListViewControllerSpec stackOffset]' 40
+            one '-[PUAlbumListViewControllerPhoneSpec contentViewLayout]' 40
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: iOS 17 now playing classes
         if: matrix.ios == '17.4.1'
