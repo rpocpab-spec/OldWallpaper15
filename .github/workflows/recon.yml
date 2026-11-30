@@ -920,7 +920,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: iOS 13 settings root
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e
           cd w
@@ -936,7 +936,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: iOS 13 long look dismissal, targeted
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -959,3 +959,35 @@ jobs:
             head -30 li.txt | while IFS= read -r s; do withblocks "$s" 120; done | head -c 130000
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 13 View removal, full code
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          for f in UserNotificationsUIKit PlatterKit; do ipsw class-dump "$D" $P/$f.framework/$f > $f.h 2>$f.err; done
+          methods UserNotificationsUIKit.h PlatterKit.h > n.all
+          : > seen.txt
+          one() { grep -qxF "$1" seen.txt && return 0; echo "$1" >> seen.txt
+            dis13 "$1" < /dev/null > "o$2.txt"; test -s "o$2.txt" || return 0; echo "=== $1"
+            grep -vE '__stack|claimAutoreleased|^(str|stur) |__NSConcrete|block_descriptor|objc_(storeStrong|copyWeak|destroyWeak|initWeak)' "o$2.txt" | sed -E 's/; objc selector ref: /; /' | cut -c1-120 | head -$3; }
+          tree() { one "$1" 1 $2
+            for b in $(grep -oE '_{2,3}[0-9]+[-+]\[[^]]+\]_block_invoke[_.0-9]*' o1.txt | sed 's/ /@/g' | sort -u | head -6); do one "${b//@/ }" 2 130
+              for c in $(grep -oE '_{2,3}[0-9]+[-+]\[[^]]+\]_block_invoke[_.0-9]*' o2.txt | sed 's/ /@/g' | sort -u | head -4); do one "${c//@/ }" 3 100; done
+              : > o2.txt
+            done; : > o1.txt; }
+          part() { # заголовок, regexp по списку методов, предел строк, предел символов
+            grep -E "$2" n.all > p.txt
+            echo "### $1"; echo '~~~'; cat p.txt
+            while IFS= read -r s; do tree "$s" $3 < /dev/null; done < p.txt | head -c $4
+            echo '~~~'; }
+          {
+            part "animators" '^-\[(PLViewControllerAnimator|PLViewControllerEdgeAnimator) ' 260 90000
+            part "delegates" '^-\[(PLExpandedPlatterTransitioningDelegate|NCLongLookTransitioningDelegate) [^]]*(animationController|viewControllerAnimator|TransitionType|[Pp]ropertyAnimator|presentationController)' 160 60000
+            part "presentation" '^-\[(PLExpandedPlatterPresentationController|NCLongLookDefaultPresentationController) [^]]*([Dd]ismiss|viewControllerAnimator|_sourceViewFinal|_setupSourceView|_cleanup)' 200 80000
+            part "actions" '^-\[(NCNotificationLongLookViewController|NCNotificationShortLookViewController|NCNotificationViewController) [^]]*([Dd]ismiss|TransitionType|[Ee]xecute|[Dd]elegateToExecute|_handleCancel|_handleAction)' 160 90000
+            part "list removal" '^-\[NCNotificationListView [^]]*(removeViewAtIndex|_removeViewAtIndex|_performViewAnimationBlock|_performRemovalAnimation|_performAnimationForView|_revealAnimationDelay|performBatchUpdates|_performBatchUpdates|_recycleView|_updateContentSize|_layoutSubviewsIfNecessary)' 220 90000
+            part "list owners" '^-\[NCNotification(StructuredListViewController|ListViewController|MasterList|StructuredSectionList|GroupList|RootList|CombinedListViewController) [^]]*(executeAction|removeNotificationRequest|_removeSection|_removeNotification|shouldFinishLongLook|didDismissLongLook|willDismissLongLook|_updateNoOlder|_updateHasContent|_revealHint)' 140 90000
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo done
