@@ -292,6 +292,23 @@ BOOL OWMoviesBusy(void) {
     return NO;
 }
 
+// Ролик без звуковой дорожки: иначе плеер занимает звук и останавливает музыку, даже будучи беззвучным
+static AVPlayerItem *OWSilentItem(NSURL *url) {
+    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:nil];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    AVAssetTrack *video = [asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
+    AVMutableComposition *silent = [AVMutableComposition composition];
+    AVMutableCompositionTrack *track = [silent addMutableTrackWithMediaType:AVMediaTypeVideo
+                                                          preferredTrackID:kCMPersistentTrackID_Invalid];
+    if (video && [track insertTimeRange:video.timeRange ofTrack:video atTime:kCMTimeZero error:nil]) {
+        track.preferredTransform = video.preferredTransform;
+        return [AVPlayerItem playerItemWithAsset:silent];
+    }
+#pragma clang diagnostic pop
+    return [AVPlayerItem playerItemWithURL:url];
+}
+
 @implementation OWMovieView {
     AVPlayer *_player;
     NSInteger _turn;
@@ -305,7 +322,7 @@ BOOL OWMoviesBusy(void) {
         if (!sOWMovies) sOWMovies = [NSHashTable weakObjectsHashTable];
         [sOWMovies addObject:self];
         self.userInteractionEnabled = NO;
-        _player = [AVPlayer playerWithURL:[NSURL fileURLWithPath:path]];
+        _player = [AVPlayer playerWithPlayerItem:OWSilentItem([NSURL fileURLWithPath:path])];
         _player.muted = YES;
         _player.preventsDisplaySleepDuringVideoPlayback = NO;
         _player.allowsExternalPlayback = NO;
