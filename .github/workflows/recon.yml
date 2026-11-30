@@ -1034,7 +1034,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: iOS 17 method names only
-        if: matrix.ios == '17.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -1053,3 +1053,31 @@ jobs:
             grep -E '^-\[FC(CC|UI)[A-Za-z]* [^]]*([Ee]xpan|[Pp]ress|[Cc]lick|[Gg]esture|[Ii]nteraction)' m.all
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 13 transport button press and header text width
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          F=/System/Library/PrivateFrameworks/MediaControls.framework/MediaControls
+          ipsw class-dump "$D" $F > mc.h 2>mc.err
+          methods mc.h > mc.all
+          one() { echo "=== $1"; dis13 "$1" < /dev/null | grep -vE '__stack|claimAutoreleased|block_descriptor|objc_(storeStrong|copyWeak|destroyWeak|initWeak|release|retain)|^(str|stur|ldur) ' | sed -E 's/; objc selector ref: /; /' | cut -c1-220 | head -${2:-200}; }
+          B='^-\[(MediaControlsTransportButton|MediaControlsTransportStackView|MPButton) '
+          {
+            echo "### names press"; echo '~~~'
+            grep -E "$B" mc.all
+            grep -E '^-\[MediaControlsHeaderView ' mc.all
+            echo '~~~'
+            echo "### press code"; echo '~~~'
+            grep -E "$B[^]]*([Hh]ighlight|[Tt]ouch|[Ss]elected|[Tt]racking|initWithFrame|_updateImage|setImage|_commonInit|[Aa]nimat)" mc.all > press.txt
+            while IFS= read -r s; do one "$s" 160 < /dev/null; for b in $(dis13 "$s" < /dev/null | grep -oE '___[0-9]+-\[[A-Za-z]+ [^]]+\]_block_invoke[_.0-9]*' | sort -u | head -8); do one "$b" 80 < /dev/null; done; done < press.txt | head -c 60000
+            echo '~~~'
+            echo "### play pause update"; echo '~~~'
+            grep -E '^-\[MediaControlsTransportStackView [^]]*(_updateButton|updateButtons|layoutSubviews|_didTouch|_touch|buttonHeld|_createTransportButton)' mc.all | while IFS= read -r s; do one "$s" 260 < /dev/null; for b in $(dis13 "$s" < /dev/null | grep -oE '___[0-9]+-\[[A-Za-z]+ [^]]+\]_block_invoke[_.0-9]*' | sort -u | head -6); do one "$b" 80 < /dev/null; done; done | head -c 50000
+            echo '~~~'
+            echo "### header layout"; echo '~~~'
+            grep -E '^-\[MediaControlsHeaderView (layoutSubviews|_layout[^]]*|layout[A-Z][^]]*|sizeThatFits:|_updateLayout[^]]*|_marqueeContentSize[^]]*|_labelMargin[^]]*)\]' mc.all | while IFS= read -r s; do one "$s" 600 < /dev/null; done | head -c 90000
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
