@@ -40,7 +40,7 @@ jobs:
           {
             echo "### result"; echo '~~~'
             if [ "$MODE" = func ]; then
-              awk '/^[^ 0\t].*:$/ { p = ($0 ~ ENVIRON["QUERY"]); if (p) print "=== " FILENAME } p' $LIST
+              awk '/^[^ 0\t][^\t]*:$/ { p = ($0 ~ ENVIRON["QUERY"]); if (p) print "=== " FILENAME } p' $LIST
             else
               grep -HE -e "$QUERY" $LIST
             fi | head -n "$LIMIT" | head -c 900000
