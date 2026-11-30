@@ -126,13 +126,9 @@ jobs:
             grep -E 'allowsParallax|[Ii]nstruction|[Ii]ris.*(Button|Playback|Delegate|Wallpaper)|irisWallpaperView|displayInstructions' m.all | head -80
             echo '~~~'
             echo "### code"; echo '~~~'
-            { grep -E '_allowsParallax\]|[Ii]nstructions|irisWallpaperView' m.all
-              grep -E '^-\[SBSUIWallpaperPreviewView (_layoutIrisButton|_userDidTapOn(Iris|Parallax)Button:|didMoveToWindow|setMotionEnabled:|setParallaxEnabled:|setIrisEnabled:)' m.all
-              grep -E '^-\[SBSUIWallpaperPreviewViewController (viewDidAppear:|viewWillAppear:|userDidTapOn(Iris|Parallax)Button:)' m.all
-              grep -E '^-\[SBSUIWallpaperPreviewView .*Instructions' m.all | sed -E 's/^-\[(.*)\]$/___\0_block_invoke/' | sed -E 's/___-/__-/'
-            } | awk '!seen[$0]++' > u.txt
-            cat u.txt
-            while IFS= read -r x; do echo "=== $x"; dis13 "$x" < /dev/null | head -150; done < u.txt | head -c 250000
-            for x in '__67-[SBSUIWallpaperPreviewView displayInstructionsForEffect:enabled:animated:]_block_invoke' '__75-[SBSUIWallpaperPreviewView _fadeOutInstructionsWithDelay:animated:completion:]_block_invoke'; do echo "=== $x"; dis13 "$x" < /dev/null | head -80; done
+            grep -hE '^@interface SBF[A-Za-z]*(Iris|Static)[A-Za-z]*View ' SpringBoardFoundation.h
+            P='SBSUIWallpaperPreviewView'
+            for x in "___75-[$P displayInstructionsForEffect:enabled:animated:]_block_invoke" "___75-[$P displayInstructionsForEffect:enabled:animated:]_block_invoke_2" "___75-[$P displayInstructionsForEffect:enabled:animated:]_block_invoke_3" "___75-[$P displayInstructionsForEffect:enabled:animated:]_block_invoke.1" "___79-[$P _fadeOutInstructionsWithDelay:animated:completion:]_block_invoke" '-[SBSUIWallpaperPreviewViewController setIrisEnabled:]' '-[SBSUIWallpaperPreviewViewController setMotionEnabled:]' '-[SBSUIWallpaperPreviewViewController parallaxEnabled]'; do echo "=== $x"; dis13 "$x" < /dev/null | head -220; done
+            ipsw dyld symaddr "$D" --all 2>/dev/null | grep -E 'displayInstructionsForEffect' | head -20
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
