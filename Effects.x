@@ -77,6 +77,38 @@ static UIColor *OWUIColor(NSArray *c, CGFloat alpha) {
     return [UIColor colorWithRed:[c[0] doubleValue] green:[c[1] doubleValue] blue:[c[2] doubleValue] alpha:alpha];
 }
 
+// Один пузырь картинкой. Слой CAGradientLayer здесь не годится: при выводе он подмешивает шум и в
+// прозрачные углы своего квадрата, и на тёмном фоне вокруг кружков видны квадраты и «пиксели».
+// Всё вне круга остаётся полностью прозрачным.
+static UIImage *OWBubbleImage(NSArray *color, CGFloat diameter, CGFloat edge) {
+    static NSCache *cache;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ cache = [NSCache new]; });
+    NSString *key = [NSString stringWithFormat:@"%@ %.1f %.2f", [color componentsJoinedByString:@","], diameter, edge];
+    UIImage *image = [cache objectForKey:key];
+    if (image) return image;
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+    format.opaque = NO;
+    format.preferredRange = UIGraphicsImageRendererFormatRangeStandard;
+    image = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(diameter, diameter) format:format]
+        imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        CGContextRef ctx = context.CGContext;
+        CGContextAddEllipseInRect(ctx, CGRectMake(0, 0, diameter, diameter));
+        CGContextClip(ctx);
+        NSArray *colors = @[(id)OWUIColor(color, 1).CGColor, (id)OWUIColor(color, 0.94).CGColor,
+                            (id)OWUIColor(color, 0).CGColor];
+        CGFloat locations[] = {0, edge, 1};
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        CGGradientRef gradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, locations);
+        CGPoint middle = CGPointMake(diameter / 2, diameter / 2);
+        CGContextDrawRadialGradient(ctx, gradient, middle, 0, middle, diameter / 2, 0);
+        CGGradientRelease(gradient);
+        CGColorSpaceRelease(space);
+    }];
+    [cache setObject:image forKey:key];
+    return image;
+}
+
 // Одинаковая последовательность «случайных» чисел во всех копиях обоев
 static CGFloat OWRandom(uint32_t *state, CGFloat from, CGFloat to) {
     *state = *state * 1664525u + 1013904223u;
@@ -227,13 +259,13 @@ void OWSetPerspective(UIView *view, BOOL on, BOOL home) {
             CGPoint start = CGPointMake(home.x + OWRandom(&seed, -spread, spread), home.y + OWRandom(&seed, -spread, spread));
             if (depth == 2) start = CGPointMake(i % 2 ? size.width * 0.96 : size.width * 0.04, OWRandom(&seed, 0.05, 0.95) * size.height);
 
-            CAGradientLayer *dot = [CAGradientLayer layer];
-            dot.type = kCAGradientLayerRadial;
-            dot.startPoint = CGPointMake(0.5, 0.5);
-            dot.endPoint = CGPointMake(1, 1);
-            dot.colors = @[(id)OWUIColor(color, alpha).CGColor, (id)OWUIColor(color, alpha * 0.94).CGColor,
-                           (id)OWUIColor(color, 0).CGColor];
-            dot.locations = @[@0, @(depth == 0 ? 0.62 : (depth == 1 ? 0.88 : 0.95)), @1];
+            // картинка общая для пузырей одного цвета и слоя: берётся наибольший размер и уменьшается
+            CGFloat widest = size.width * (depth == 0 ? 0.13 : (depth == 1 ? 0.28 : 0.52));
+            CALayer *dot = [CALayer layer];
+            dot.contents = (id)OWBubbleImage(color, widest,
+                depth == 0 ? 0.62 : (depth == 1 ? 0.88 : 0.95)).CGImage;
+            dot.minificationFilter = kCAFilterTrilinear;
+            dot.opacity = alpha;
             dot.bounds = CGRectMake(0, 0, d, d);
             dot.position = start;
             CALayer *holder = [CALayer layer];
@@ -272,7 +304,7 @@ void OWSetPerspective(UIView *view, BOOL on, BOOL home) {
             OWLoop(dot, move, @"move", moveTime, fmod(phase, moveTime));
             // пузырь долго горит, гаснет и снова проступает
             CAKeyframeAnimation *life = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
-            life.values = @[@0, @1, @1, @0, @0];
+            life.values = @[@0, @(alpha), @(alpha), @0, @0];
             life.keyTimes = @[@0, @0.12, @0.82, @0.94, @1];
             OWLoop(dot, life, @"life", lifeTime, fmod(phase, lifeTime));
             CAKeyframeAnimation *grow = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
