@@ -741,21 +741,33 @@ static void OWPresentPreview(UIViewController *host, UIImage *image) {
 @end
 
 // ---------- Фотоальбом: сетка снимков ----------
-static UIImage *OWSquare(UIImage *image, CGSize size) {
+// Стопка альбома как в iOS 13: обложка и над ней края ещё двух снимков (отступы по 2 pt)
+static UIImage *OWStack(NSArray *shots, CGSize size) {
     UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:size];
     return [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        // две «карточки» позади, как у стопки альбома
-        [UIColor.systemGray4Color setFill];
-        UIRectFill(CGRectMake(4, 0, size.width - 8, 1));
-        [UIColor.systemGray3Color setFill];
-        UIRectFill(CGRectMake(2, 2, size.width - 4, 1));
-        CGRect box = CGRectMake(0, 4, size.width, size.height - 4);
-        UIRectFill(box);
-        if (!image || image.size.width <= 0 || image.size.height <= 0) return;
-        CGContextClipToRect(ctx.CGContext, box);
-        CGFloat k = MAX(box.size.width / image.size.width, box.size.height / image.size.height);
-        CGSize d = CGSizeMake(image.size.width * k, image.size.height * k);
-        [image drawInRect:CGRectMake(CGRectGetMidX(box) - d.width / 2, CGRectGetMidY(box) - d.height / 2, d.width, d.height)];
+        CGRect layers[3] = {
+            CGRectMake(0, 4, size.width, size.height - 4),
+            CGRectMake(2, 2, size.width - 4, 1.5),
+            CGRectMake(4, 0, size.width - 8, 1.5),
+        };
+        for (NSInteger i = 2; i >= 0; i--) {
+            CGRect box = layers[i];
+            [(i == 2 ? UIColor.systemGray4Color : UIColor.systemGray3Color) setFill];
+            UIRectFill(box);
+            UIImage *image = (NSUInteger)i < shots.count ? shots[i] : nil;
+            if (![image isKindOfClass:UIImage.class]) continue;
+            CGSize own = image.size;
+            if (own.width <= 0 || own.height <= 0) continue;
+            CGContextSaveGState(ctx.CGContext);
+            CGContextClipToRect(ctx.CGContext, box);
+            // у задних слоёв виден верхний край снимка, обложка — середина
+            CGFloat side = box.size.width;
+            CGFloat k = MAX(side / own.width, side / own.height);
+            CGSize d = CGSizeMake(own.width * k, own.height * k);
+            [image drawInRect:CGRectMake(CGRectGetMidX(box) - d.width / 2,
+                box.origin.y + (side - d.height) / 2, d.width, d.height)];
+            CGContextRestoreGState(ctx.CGContext);
+        }
     }];
 }
 
@@ -881,21 +893,20 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
     [self.tableView reloadData];
 }
 
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
+// одна секция: между категориями и альбомами в iOS 13 нет промежутка
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
-    return s == 0 ? 1 : MAX((NSInteger)self.albums.count, 1);
+    return 1 + MAX((NSInteger)self.albums.count, 1);
 }
 - (CGFloat)tableView:(UITableView *)t heightForRowAtIndexPath:(NSIndexPath *)ip {
-    // 15 пт сверху и снизу + 30 пт на подпись, как в оригинале
-    // строка альбома в iOS 13.4.1 — 89 pt
-    return ip.section == 0 ? OWCanonicalSize(UIScreen.mainScreen.bounds.size.width).height + 60 : 89;
+    // категории: 15 pt сверху, 30 pt подпись и 10 pt до первого альбома; строка альбома — 89 pt
+    return ip.row == 0 ? OWCanonicalSize(UIScreen.mainScreen.bounds.size.width).height + 55 : 89;
 }
 - (CGFloat)tableView:(UITableView *)t heightForHeaderInSection:(NSInteger)s { return CGFLOAT_MIN; }
 - (CGFloat)tableView:(UITableView *)t heightForFooterInSection:(NSInteger)s {
-    return s == 1 && !self.albums.count ? UITableViewAutomaticDimension : CGFLOAT_MIN;
+    return self.albums.count ? CGFLOAT_MIN : UITableViewAutomaticDimension;
 }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
-    if (s != 1 || self.albums.count) return nil;
+    if (self.albums.count) return nil;
     return [NSString stringWithFormat:@"Список альбомов недоступен (статус доступа: %ld).",
             (long)[PHPhotoLibrary authorizationStatusForAccessLevel:PHAccessLevelReadWrite]];
 }
@@ -903,26 +914,30 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
     c.backgroundColor = UIColor.systemGroupedBackgroundColor;
-    if (ip.section == 1) {
+    if (ip.row > 0) {
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         CGSize box = CGSizeMake(70, 74);   // обложка 70×70 и края стопки
         if (!self.albums.count) {
             c.textLabel.text = L(@"All Photos", @"Все фото");
-            c.imageView.image = OWSquare(nil, box);
+            c.imageView.image = OWStack(nil, box);
             return c;
         }
-        NSDictionary *album = self.albums[ip.row];
+        NSDictionary *album = self.albums[ip.row - 1];
         PHFetchResult<PHAsset *> *assets = album[@"assets"];
         c.textLabel.text = album[@"title"];
         c.detailTextLabel.text = [NSString stringWithFormat:@"%lu", (unsigned long)assets.count];
         c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
-        c.imageView.image = OWSquare(nil, box);
-        if (assets.lastObject) {
-            __weak UITableViewCell *weakCell = c;
-            [PHImageManager.defaultManager requestImageForAsset:assets.lastObject targetSize:CGSizeMake(210, 210)
-                contentMode:PHImageContentModeAspectFill options:nil
+        c.imageView.image = OWStack(nil, box);
+        // три последних снимка: обложка и два слоя под ней
+        NSMutableArray *shots = [NSMutableArray arrayWithObjects:NSNull.null, NSNull.null, NSNull.null, nil];
+        __weak UITableViewCell *weakCell = c;
+        for (NSUInteger i = 0; i < MIN((NSUInteger)3, assets.count); i++) {
+            [PHImageManager.defaultManager requestImageForAsset:assets[assets.count - 1 - i]
+                targetSize:CGSizeMake(210, 210) contentMode:PHImageContentModeAspectFill options:nil
                 resultHandler:^(UIImage *image, NSDictionary *info) {
-                    if (image) weakCell.imageView.image = OWSquare(image, box);
+                    if (!image) return;
+                    shots[i] = image;
+                    weakCell.imageView.image = OWStack(shots, box);
                 }];
         }
         return c;
@@ -950,6 +965,7 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
         // подпись 15 pt по центру полосы в 30 pt под миниатюрой
         UILabel *l = OWLabel(names[i], [UIFont systemFontOfSize:15], CGRectMake(x, size.height + 15, size.width, 30));
         l.textColor = UIColor.labelColor;
+        l.textAlignment = NSTextAlignmentLeft;   // по левому краю миниатюры
         l.adjustsFontSizeToFitWidth = YES;
         [c.contentView addSubview:l];
     }
@@ -962,9 +978,9 @@ static UIImage *OWSquare(UIImage *image, CGSize size) {
 
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [t deselectRowAtIndexPath:ip animated:YES];
-    if (ip.section != 1) return;
+    if (ip.row == 0) return;
     if (self.albums.count) {
-        NSDictionary *album = self.albums[ip.row];
+        NSDictionary *album = self.albums[ip.row - 1];
         OWAlbumController *grid = [[OWAlbumController alloc] initWithAssets:album[@"assets"]];
         grid.title = album[@"title"];
         [self.navigationController pushViewController:grid animated:YES];
