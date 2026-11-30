@@ -116,62 +116,26 @@ jobs:
           }
           SH
 
-      - name: iOS 13 No Older Notifications and list
+      - name: iOS 13 platter header, text fonts and buttons
         if: matrix.ios == '13.4.1'
         run: |
           cd w; . ./lib.sh; cat *.h > all.h
           {
-            echo "### classes"; echo '~~~'
-            grep -hE '^@interface' all.h | grep -Ei 'NCNotification.*(list|hint|view)|^@interface PL|DND|DoNotDisturb|Quiet' | awk '{print $2" : "$4}' | sort -u | head -150
+            echo "### constants"; echo '~~~'
+            for n in _kPLTitledMinimumContentPadding _kPLPlatterMinimumContentPadding _PLTitledMinimumContentPadding; do
+              A=$(ipsw dyld symaddr "$D" "$n" 2>/dev/null | grep -Eo '0x[0-9a-f]{8,}' | head -1)
+              echo "$n $A"
+              [ -n "$A" ] && python3 -c 'import struct,sys
+          f=open(sys.argv[1],"rb");h=f.read(32);o,c=struct.unpack_from("<II",h,16);f.seek(o)
+          m=[struct.unpack_from("<QQQ",f.read(32)) for _ in range(c)];a=int(sys.argv[2],16)
+          for s,z,fo in m:
+              if s<=a<s+z: f.seek(fo+a-s);print(struct.unpack("<4d",f.read(32)))' "$D" "$A"
+            done
+            grep -hE '^@interface' PlatterKit.h | awk '{print $2" : "$4}' | head -60
             echo '~~~'
-            echo "### dnd methods"; echo '~~~'
-            methods all.h | grep -E 'DoNotDisturb|DND[A-Z]|[Qq]uiet|[Bb]edtime' | grep -Ei 'notification|request|bulletin|insert|post|banner|content|view' | head -120
-            echo '~~~'
-          } >> "$GITHUB_STEP_SUMMARY"
-          dump "reveal hint" 'NCNotificationListSectionRevealHintView' 220 >> "$GITHUB_STEP_SUMMARY"
-          dump "list views" 'NCNotificationListView|NCNotificationListCell|NCNotificationListSectionHeaderView|NCNotificationListHeaderTitleView|NCNotificationStructuredSectionList|NCNotificationMasterList|NCNotificationRootList|NCNotificationStructuredListViewController' 130 >> "$GITHUB_STEP_SUMMARY"
-
-      - name: iOS 13 card content
-        if: matrix.ios == '13.4.1'
-        run: |
-          cd w; . ./lib.sh; cat *.h > all.h
-          dump "content view" 'NCNotificationContentView|NCNotificationShortLookView|BSUIEmojiLabelView|NCNotificationViewControllerView' >> "$GITHUB_STEP_SUMMARY"
-
-      - name: iOS 13 platter
-        if: matrix.ios == '13.4.1'
-        run: |
-          cd w; . ./lib.sh; cat *.h > all.h
-          dump "platter" 'PLPlatterHeaderContentView|PLTitledPlatterView|PLPlatterView' >> "$GITHUB_STEP_SUMMARY"
-
-      - name: iOS 13 swipe buttons, cover sheet list and Do Not Disturb
-        if: matrix.ios == '13.4.1'
-        run: |
-          cd w; . ./lib.sh; cat *.h > all.h
-          dump "swipe buttons" 'PLPlatterActionButtonsView|PLPlatterActionButton|NCToggleControl' 150 >> "$GITHUB_STEP_SUMMARY"
-          dump "cover sheet list" 'CSCombinedListViewController|SBDashBoardCombinedListViewController' >> "$GITHUB_STEP_SUMMARY"
-          {
-            echo "### do not disturb"; echo '~~~'
-            methods all.h | grep -E 'DoNotDisturb|DND[A-Z]|[Qq]uiet' | grep -Ei '^-\[(CS|NC|SBDashBoard|SBNC|SBNotification|PL|DNDNotification)' | head -60 > u.txt
+            echo "### header layout"; echo '~~~'
+            methods all.h | grep -E '^-\[(PL[A-Za-z]*HeaderContentViewLayoutManager|NCNotificationContentView|NCNotificationShortLookView|PLPlatterActionButtonsView|PLPlatterActionButton|PLSwipeInteraction)[ (]' | grep -Ei 'layout|height|size|baseline|padding|inset|lazy|font|width|spacing|frame|radius' | grep -v 'NCNotificationContentView _[a-zA-Z]*MeasuredNumberOfLines' > u.txt
             cat u.txt
-            while IFS= read -r s; do echo "=== $s"; dis13 "$s" | head -150; done < u.txt | head -c 200000
-            echo '~~~'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: iOS 17 Do Not Disturb state and clearing
-        if: matrix.ios == '17.4.1'
-        run: |
-          cd w; . ./lib.sh; cat *.h > all.h
-          {
-            echo "### interfaces"; echo '~~~'
-            for c in DNDStateService DNDState DNDStateUpdate DNDStateUpdateListener CSDNDBedtimeController; do echo "== $c"; block all.h $c; done | head -c 20000
-            echo '~~~'
-            echo "### dnd methods"; echo '~~~'
-            methods all.h | grep -E 'didReceiveDoNotDisturbStateUpdate|_updateActiveDNDState|ActiveDNDState|addStateUpdateListener|[Dd]oNotDisturbState' | head -80
-            echo '~~~'
-            echo "### disassembly"; echo '~~~'
-            methods all.h | grep -E 'didReceiveDoNotDisturbStateUpdate|_updateActiveDNDState|ActiveDNDState' | grep -Ev '^-\[(SBFocus|WG)' | head -30 > u.txt
-            methods all.h | grep -E '^-\[(NCNotificationStructuredListViewController|NCNotificationMasterList|NCNotificationStructuredSectionList|NCNotificationGroupList|CSCombinedListViewController)[ (]' | grep -Ei 'clear.*request|removeNotificationRequest|dismiss|_performClear|clearAction' | head -30 >> u.txt
-            cat u.txt
-            while IFS= read -r s; do echo "=== $s"; dis "$s" | head -110; done < u.txt | head -c 350000
+            while IFS= read -r s; do echo "=== $s"; dis13 "$s" | head -200; done < u.txt | head -c 600000
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
