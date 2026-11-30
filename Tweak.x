@@ -283,7 +283,9 @@ static UIImage *OWBokehThumb(NSDictionary *preset) {
 @property (nonatomic, strong) UIView *zoomer;         // приближение своего фото в режиме перспективы
 @property (nonatomic, assign) NSInteger location;     // 0: новые обои, 1 или 2: просмотр установленных
 @property (nonatomic, strong) UIButton *cancelButton;
-@property (nonatomic, strong) UIButton *modeButton;   // перспектива или Live — кнопка посередине
+@property (nonatomic, strong) UIButton *modeButton;   // круглая кнопка перспективы
+@property (nonatomic, strong) UIButton *liveButton;   // у Live-обоев левее неё: включить и отключить Live
+@property (nonatomic, strong) UILabel *stateLabel;    // «Live Photo: On», «Perspective Zoom: Off» над кнопками
 @property (nonatomic, assign) BOOL still;             // Live-обои выключены: ставится снимок
 @property (nonatomic, strong) NSArray<UILabel *> *hints;
 @property (nonatomic, assign) NSInteger hintTurn;
@@ -331,7 +333,8 @@ static UIImage *OWBokehThumb(NSDictionary *preset) {
     if (self.videoPath) {
         self.scroll.userInteractionEnabled = NO;
         self.movie = [[OWMovieView alloc] initWithFrame:self.view.bounds path:self.videoPath];
-        [self.view addSubview:self.movie];
+        // внутри слоя перспективы: выключенные Live-обои двигаются как обычный снимок
+        [self.zoomer addSubview:self.movie];
         [self.view addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(play:)]];
     }
 
@@ -365,43 +368,54 @@ static UIImage *OWBokehThumb(NSDictionary *preset) {
     [self.cancelButton setTitle:L(@"Cancel", @"Отменить") forState:UIControlStateNormal];
     self.setButton = [self pillWithAction:@selector(chooseLocation)];
     [self.setButton setTitle:L(@"Set", @"Установить") forState:UIControlStateNormal];
-    // посередине: у снимков перспектива, у Live — включение движения; у Dynamic кнопки нет
+    // посередине: перспектива, у Live — ещё и включение движения; у Dynamic кнопок нет
     if (self.bokeh) return;
-    self.modeButton = [self pillWithAction:@selector(toggleMode)];
-    [self updateModeButton];
+    if (self.videoPath) self.liveButton = [self pillWithAction:@selector(toggleLive)];
+    self.modeButton = [self pillWithAction:@selector(togglePerspective)];
+    [self updateModeButtons];
 }
 
-// Подсказки по центру экрана, как в iOS 13.4.1: вторая строка в середине, первая над ней
-- (void)showHint:(NSString *)first second:(NSString *)second holding:(NSTimeInterval)seconds {
+// Подсказки как в iOS 13.4.1: название режима — в 10 pt над кнопками, а инструкция Live —
+// по центру экрана (вторая строка в середине, первая над ней). Держатся 4 секунды.
+- (UILabel *)hintLabel:(UIFont *)font {
+    UILabel *l = OWLabel(@"", font, CGRectZero);
+    l.alpha = 0;
+    l.adjustsFontSizeToFitWidth = YES;
+    l.layer.shadowOpacity = 0.35;
+    l.layer.shadowRadius = 4;
+    l.layer.shadowOffset = CGSizeZero;
+    [self.view addSubview:l];
+    return l;
+}
+
+- (void)showState:(NSString *)state instructions:(BOOL)instructions {
     if (!self.hints) {
         CGFloat size = round([[UIFontMetrics metricsForTextStyle:UIFontTextStyleBody] scaledValueForValue:22] * 2) / 2;
-        NSMutableArray *labels = [NSMutableArray array];
-        for (NSInteger i = 0; i < 2; i++) {
-            UILabel *l = OWLabel(@"", [UIFont systemFontOfSize:size], CGRectZero);
-            l.alpha = 0;
-            l.adjustsFontSizeToFitWidth = YES;
-            l.layer.shadowOpacity = 0.35;
-            l.layer.shadowRadius = 4;
-            l.layer.shadowOffset = CGSizeZero;
-            [self.view addSubview:l];
-            [labels addObject:l];
-        }
-        self.hints = labels;
+        UIFont *font = [UIFont systemFontOfSize:size];
+        self.hints = @[[self hintLabel:font], [self hintLabel:font]];
+        self.hints[0].text = L(@"Press on the screen to see", @"Нажмите на экран, чтобы");
+        self.hints[1].text = L(@"this wallpaper animate.", @"увидеть анимацию этих обоев.");
+        self.stateLabel = [self hintLabel:self.setButton.titleLabel.font];
     }
-    self.hints[0].text = first;
-    self.hints[1].text = second;
+    self.stateLabel.text = state;
     [self layoutHints];
     NSInteger turn = ++self.hintTurn;
-    for (UILabel *l in self.hints) { [l.layer removeAllAnimations]; l.alpha = 0; }
-    [UIView animateWithDuration:0.25 animations:^{ for (UILabel *l in self.hints) l.alpha = 1; }];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((seconds + 0.25) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    for (UILabel *l in [self.hints arrayByAddingObject:self.stateLabel]) { [l.layer removeAllAnimations]; l.alpha = 0; }
+    [UIView animateWithDuration:0.25 animations:^{
+        for (UILabel *l in self.hints) l.alpha = instructions ? 1 : 0;
+        self.stateLabel.alpha = 1;
+    }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (self.hintTurn == turn) [self hideHint];
     });
 }
 
 - (void)hideHint {
     self.hintTurn++;
-    [UIView animateWithDuration:0.25 animations:^{ for (UILabel *l in self.hints) l.alpha = 0; }];
+    [UIView animateWithDuration:0.25 animations:^{
+        for (UILabel *l in self.hints) l.alpha = 0;
+        self.stateLabel.alpha = 0;
+    }];
 }
 
 - (void)layoutHints {
@@ -411,44 +425,65 @@ static UIImage *OWBokehThumb(NSDictionary *preset) {
     CGFloat y = round((box.height - height) / 2);
     self.hints[0].frame = CGRectMake(15, y - height, box.width - 30, height);
     self.hints[1].frame = CGRectMake(15, y, box.width - 30, height);
+    CGRect button = self.setButton.frame;
+    self.stateLabel.frame = CGRectMake(15, button.origin.y - button.size.height - 10, box.width - 30, button.size.height);
+}
+
+- (NSString *)liveState {
+    return self.still ? L(@"Live Photo: Off", @"Live Photo: выкл.") : L(@"Live Photo: On", @"Live Photo: вкл.");
+}
+
+- (NSString *)perspectiveState {
+    return self.perspective ? L(@"Perspective Zoom: On", @"Перспектива: вкл.") : L(@"Perspective Zoom: Off", @"Перспектива: выкл.");
 }
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
-    if (!self.videoPath || self.still || self.hinted) return;
+    if (self.hinted || self.bokeh) return;
     self.hinted = YES;
-    [self showHint:L(@"Press on the screen to see", @"Нажмите на экран, чтобы")
-            second:L(@"this wallpaper animate.", @"увидеть анимацию этих обоев.") holding:3];
+    if (self.videoPath && !self.still) [self showState:[self liveState] instructions:YES];
+    else if (self.perspective) [self showState:[self perspectiveState] instructions:NO];
 }
 
-- (void)updateModeButton {
-    BOOL live = self.videoPath != nil;
-    BOOL on = live ? !self.still : self.perspective;
-    NSString *name = live ? @"livephoto" : @"rectangle.and.arrow.up.right.and.arrow.down.left";
+- (void)showMode:(UIButton *)button symbol:(NSString *)name on:(BOOL)on {
     if (!on) name = [name stringByAppendingString:@".slash"];
     UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration
         configurationWithFont:[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline]];
     UIImage *symbol = [UIImage systemImageNamed:name withConfiguration:config];
-    [self.modeButton setImage:[symbol imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] forState:UIControlStateNormal];
-    [self.modeButton bringSubviewToFront:self.modeButton.imageView];
+    [button setImage:[symbol imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] forState:UIControlStateNormal];
+    [button bringSubviewToFront:button.imageView];
 }
 
-- (void)toggleMode {
-    if (self.videoPath) {
-        self.still = !self.still;
-        if (self.still) [self.movie rewind];
-        [self updateModeButton];
-        [self showHint:@"" second:self.still ? L(@"Live Photo: Off", @"Live Photo: выкл.") : L(@"Live Photo: On", @"Live Photo: вкл.") holding:1];
-        return;
-    }
-    self.perspective = !self.perspective;
-    [self updateModeButton];
-    [self showHint:@"" second:self.perspective ? L(@"Perspective Zoom: On", @"Перспектива: вкл.")
-                                              : L(@"Perspective Zoom: Off", @"Перспектива: выкл.") holding:1];
+- (void)updateModeButtons {
+    if (self.liveButton) [self showMode:self.liveButton symbol:@"livephoto" on:!self.still];
+    [self showMode:self.modeButton symbol:@"rectangle.and.arrow.up.right.and.arrow.down.left" on:self.perspective];
+}
+
+- (void)applyPerspective {
     [UIView animateWithDuration:0.35 animations:^{
         OWSetPerspective(self.stage, self.perspective, self.location == 2);
         [self refreshZoom];
     }];
+}
+
+// Live и перспектива в iOS 13 вместе не работают: включение одного выключает другое
+- (void)toggleLive {
+    self.still = !self.still;
+    if (self.still) [self.movie rewind];
+    else if (self.perspective) { self.perspective = NO; [self applyPerspective]; }
+    [self updateModeButtons];
+    [self showState:[self liveState] instructions:!self.still];
+}
+
+- (void)togglePerspective {
+    self.perspective = !self.perspective;
+    if (self.perspective && self.videoPath && !self.still) {
+        self.still = YES;
+        [self.movie rewind];
+    }
+    [self updateModeButtons];
+    [self showState:[self perspectiveState] instructions:NO];
+    [self applyPerspective];
 }
 
 // Высота — 1.8 кегля, но не меньше 34; ширина — длинная подпись плюс высота;
@@ -462,8 +497,16 @@ static UIImage *OWBokehThumb(NSDictionary *preset) {
     CGFloat y = bottom - height;
     self.cancelButton.frame = CGRectMake(35, y, width, height);
     self.setButton.frame = CGRectMake(box.width - 35 - width, y, width, height);
-    self.modeButton.frame = CGRectMake((box.width - height) / 2, y, height, height);
+    if (self.liveButton) {
+        // две круглые кнопки — с равными промежутками между «Cancel» и «Set»
+        CGFloat gap = (self.setButton.frame.origin.x - CGRectGetMaxX(self.cancelButton.frame) - 2 * height) / 3;
+        self.liveButton.frame = CGRectMake(CGRectGetMaxX(self.cancelButton.frame) + gap, y, height, height);
+        self.modeButton.frame = CGRectMake(CGRectGetMaxX(self.liveButton.frame) + gap, y, height, height);
+    } else {
+        self.modeButton.frame = CGRectMake((box.width - height) / 2, y, height, height);
+    }
     for (UIButton *b in @[self.cancelButton, self.setButton]) b.layer.cornerRadius = height / 2;
+    self.liveButton.layer.cornerRadius = height / 2;
     self.modeButton.layer.cornerRadius = height / 2;
 }
 
@@ -495,8 +538,10 @@ static UIImage *OWBokehThumb(NSDictionary *preset) {
 
 // Как в iOS: своё фото приближается, только если за краями экрана не хватает запаса 26×64 точки
 - (CGFloat)coverZoom {
-    if (self.fixed) return 1;
     CGSize box = self.view.bounds.size;
+    // у Live-обоев картинка ровно по экрану: запас даёт только приближение
+    if (self.videoPath) return MAX((box.width / 2 + 26) / (box.width / 2), (box.height / 2 + 64) / (box.height / 2));
+    if (self.fixed) return 1;
     CGRect shown = self.imageView.frame;
     CGFloat left = MIN(MAX(self.scroll.contentOffset.x, 0), MAX(shown.size.width - box.width, 0));
     CGFloat top = MIN(MAX(self.scroll.contentOffset.y, 0), MAX(shown.size.height - box.height, 0));
