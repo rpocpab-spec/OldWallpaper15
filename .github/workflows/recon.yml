@@ -549,6 +549,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: legacy status bar battery placement
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -565,5 +566,25 @@ jobs:
             for s in '-[_UIStatusBarBatteryView _batteryFillColor]' '-[_UIStatusBarBatteryView _shouldShowBolt]' '-[_UIStatusBarBatteryView isLowBattery]' '-[_UIBatteryView isLowBattery]'; do short "$s" 60; done
             short '-[_UIStatusBarBatteryItem applyUpdate:toDisplayItem:]' 200
             short '-[_UIStatusBarBatteryItem _create_batteryView]' 40
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: battery group and charging view
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          ipsw class-dump "$D" /System/Library/PrivateFrameworks/UIKitCore.framework/UIKitCore > ui.h 2>ui.err; methods ui.h > ui.all
+          code() { echo "=== $1"; dis13 "$1" < /dev/null | grep -E ' ; |^bl|mov[[:space:]]+[wx][0-9]+, |^(cmp|csel|cbz|cbnz|tbz|tbnz|b[.]|ret)' | grep -vE 'claimAutoreleased|_objc_(store|copy)|loc_[0-9a-f]+ ;' | head -$2; }
+          {
+            echo "### battery group"; echo '~~~'
+            grep -E 'PlacementBatteryGroup|_UIStatusBarBatteryItem (charging|icon|static|percent)' ui.all | head -30
+            code '+[_UIStatusBarDisplayItemPlacementBatteryGroup groupWithHighPriority:lowPriority:]' 120
+            code '-[_UIStatusBarBatteryItem _create_chargingView]' 40
+            code '-[_UIStatusBarBatteryItem applyUpdate:toDisplayItem:]' 330
+            code '-[_UIStatusBarBatteryView _shouldShowBolt]' 40
+            code '___44-[_UIStatusBarBatteryView _batteryFillColor]_block_invoke' 40
+            code '___44-[_UIStatusBarBatteryView _batteryFillColor]_block_invoke_2' 40
+            code '___44-[_UIStatusBarBatteryView _batteryFillColor]_block_invoke_3' 40
+            code '-[_UIStatusBarBatteryView _batteryFillColor]' 80
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
