@@ -1131,6 +1131,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: calendar icon
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -1147,4 +1148,19 @@ jobs:
               grep -iE '^[-+]\[[A-Za-z_]*(Calendar[A-Za-z]*Icon|CUIKIcon|CUIKDefaultIcon|DateIcon)[A-Za-z]* [^]]*([Dd]raw|[Ff]ont|[Ii]mage|[Ss]tring|[Dd]ate|[Cc]olor|[Ss]pec|[Ff]ormat)' cal.all | head -30 | while IFS= read -r s; do echo "=== $s"; dis13 "$s" < /dev/null | grep -E ' ;|^f|bl |^mov.*#' | head -140; done | head -c 200000
               echo '~~~'
             fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: calendar metrics
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          F=/System/Library/PrivateFrameworks/CalendarUIKit.framework/CalendarUIKit
+          ipsw class-dump "$D" $F > CalendarUIKit.h 2>CalendarUIKit.err
+          methods CalendarUIKit.h > cal.all
+          raw() { ipsw dyld disass "$D" --symbol "$1" 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev 'pacibsp|retab|autibsp|objc_(retain|release|autorelease|unsafeClaim)|stack_chk' | cut -c1-170; }
+          {
+            echo "### calendar draw"; echo '~~~'
+            grep -E '^[-+]\[CUIKIcon(DrawingObject|SizeMetricFactory) ' cal.all | grep -vE ' set[A-Z]|countries|BlackDay|J207|[Nn]otification' | while IFS= read -r s; do echo "=== $s"; raw "$s" < /dev/null | head -420; done | head -c 600000
+            echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
