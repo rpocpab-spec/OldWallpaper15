@@ -4,6 +4,7 @@
 #import <objc/runtime.h>
 #import <notify.h>
 #include <dlfcn.h>
+#import <substrate.h>
 
 BOOL OWUILocked(void);
 NSString *OWShadeReport(void);
@@ -487,13 +488,15 @@ static void OWCellStyle(UIView *cell) {
 
 %end
 
-// ---------- Удаление из «View», как в iOS 13 ----------
-// Развёрнутая карточка целиком уезжает вниз за экран, размытие под ней гаснет, а удаляемой
-// строки в списке под ним не видно (снято по кадрам записи с iPhone 5s).
+// ---------- Удаление из «View», как в iOS 13.4.1 ----------
+// Действие, убирающее уведомление, закрывает развёрнутую карточку «к краю»
+// (PLViewControllerEdgeAnimator): окно уезжает за нижний край, уменьшаясь до 0,9, размытие под ним
+// гаснет, а список перестраивается только после этого. Удаляемой строки под размытием не видно.
 static CFTimeInterval sGoneAt, sHideUntil;
 static NSString *sGoneID;
 static NSHashTable *sCells;
 static char kGoneKey;
+static NSString *sViewExit = @"-";
 
 static void OWCellGone(UIView *cell) {
     [sCells addObject:cell];
@@ -506,6 +509,27 @@ static void OWCellGone(UIView *cell) {
     objc_setAssociatedObject(cell, &kGoneKey, gone ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+static void OWCellsCheck(void) {
+    for (UIView *cell in sCells.allObjects) OWCellGone(cell);
+}
+
+// карточка уходит из «View»: строка прячется, а надпись ждёт конца ухода
+void OWRemoveStart(NSString *identifier) {
+    if (![identifier isKindOfClass:NSString.class]) return;
+    sGoneID = identifier;
+    sHideUntil = CACurrentMediaTime() + 2.5;
+    OWCellsCheck();
+    OWOlderHold(0.55);
+    // если уведомление всё же осталось, строка возвращается
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        OWCellsCheck();
+    });
+}
+
+static BOOL OWViewLeaving(void) {
+    return sGoneAt && CACurrentMediaTime() - sGoneAt < 1.5;
+}
+
 static void OWRemoving(id controller) {
     id identifier = OWGet(OWGet(controller, @"notificationRequest"), @"notificationIdentifier");
     if (![identifier isKindOfClass:NSString.class]) return;
@@ -513,54 +537,17 @@ static void OWRemoving(id controller) {
     sGoneAt = CACurrentMediaTime();
 }
 
-// части развёрнутой карточки: всё, что не занимает экран целиком (фон остаётся за бортом)
-static void OWParts(UIView *view, CGSize full, NSMutableArray *parts) {
-    for (UIView *sub in view.subviews) {
-        if (sub.hidden || sub.alpha < 0.01) continue;
-        CGSize size = sub.bounds.size;
-        if (size.width >= full.width - 1 && size.height >= full.height - 1) OWParts(sub, full, parts);
-        else if (size.width > 1 && size.height > 1) [parts addObject:sub];
-    }
-}
+// пружина ухода из 13.4.1: масса 2, жёсткость 300. Затухание там задано 300, но Core Animation
+// тех версий не пропускала больше критического (2·√(2·300))
+static void *(*sOldEdgeAnimator)(id, SEL);
 
-static void OWSlideAway(UIPresentationController *presentation) {
-    UIView *container = presentation.containerView;
-    UIWindow *window = container.window;
-    if (!window) return;
-    NSMutableArray *parts = [NSMutableArray array];
-    OWParts(container, container.bounds.size, parts);
-    UIView *stage = [[UIView alloc] initWithFrame:window.bounds];
-    stage.userInteractionEnabled = NO;
-    UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:
-        [UIBlurEffect effectWithStyle:UIBlurEffectStyleRegular]];
-    blur.frame = stage.bounds;
-    [stage addSubview:blur];
-    UIView *moving = [[UIView alloc] initWithFrame:stage.bounds];
-    [stage addSubview:moving];
-    CGFloat top = window.bounds.size.height;
-    for (UIView *part in parts) {
-        UIView *copy = [part snapshotViewAfterScreenUpdates:NO];
-        if (!copy) continue;
-        copy.frame = [part convertRect:part.bounds toView:window];
-        top = MIN(top, MAX(copy.frame.origin.y, 0));
-        [moving addSubview:copy];
-    }
-    if (!moving.subviews.count) return;
-    [window addSubview:stage];
-    container.hidden = YES;
-    sHideUntil = CACurrentMediaTime() + 2.5;
-    for (UIView *cell in sCells.allObjects) OWCellGone(cell);
-    OWOlderHold(0.85);
-    [UIView animateWithDuration:0.45 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
-        moving.transform = CGAffineTransformMakeTranslation(0, window.bounds.size.height - top + 40);
-        blur.effect = nil;
-    } completion:^(BOOL finished) {
-        [stage removeFromSuperview];
-    }];
-    // если уведомление всё же осталось, строка возвращается
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        for (UIView *cell in sCells.allObjects) OWCellGone(cell);
-    });
+static void *OWEdgeAnimator(id self, SEL _cmd) {
+    if (!OWViewLeaving()) return sOldEdgeAnimator(self, _cmd);
+    sViewExit = @"edge";
+    UISpringTimingParameters *spring = [[UISpringTimingParameters alloc] initWithMass:2 stiffness:300
+        damping:2 * sqrt(600) initialVelocity:CGVectorMake(0, 0)];
+    UIViewPropertyAnimator *animator = [[UIViewPropertyAnimator alloc] initWithDuration:0 timingParameters:spring];
+    return (void *)CFBridgingRetain(animator);
 }
 
 %group OWRemoval
@@ -582,12 +569,25 @@ static void OWSlideAway(UIPresentationController *presentation) {
 }
 %end
 
+// тип перехода 1 — «к краю», как выбирает 13.4.1 после такого действия
+%hook NCNotificationLongLookViewController
+- (long long)viewControllerTransitionTypeForTransitionDelegate:(id)delegate {
+    long long type = %orig;
+    return OWViewLeaving() ? 1 : type;
+}
+%end
+
+%hook PLExpandedPlatterTransitioningDelegate
+- (id)animationControllerForDismissedController:(id)controller {
+    id animator = %orig;
+    if (OWViewLeaving()) sViewExit = NSStringFromClass([animator class]) ?: @"none";
+    return animator;
+}
+%end
+
 %hook PLExpandedPlatterPresentationController
 - (void)dismissalTransitionWillBegin {
-    if (sGoneAt && CACurrentMediaTime() - sGoneAt < 1.5) {
-        sGoneAt = 0;
-        OWSlideAway((UIPresentationController *)self);
-    }
+    if (OWViewLeaving()) OWRemoveStart(sGoneID);
     %orig;
 }
 %end
@@ -721,6 +721,7 @@ NSString *OWNotificationsReport(void) {
         [out appendFormat:@"card %@ in %@ %.0fx%.0f app=%@\n", NSStringFromClass([card.look class]),
             NSStringFromClass([card.window class]), card.bounds.size.width, card.bounds.size.height, OWAppName(card.look)];
     }
+    [out appendFormat:@"view exit: %@\n", sViewExit];
     [out appendString:OWShadeReport()];
     NSCountedSet *classes = [NSCountedSet set];
     SEL all = NSSelectorFromString(@"allWindowsIncludingInternalWindows:onlyVisibleWindows:");
@@ -742,6 +743,10 @@ NSString *OWNotificationsReport(void) {
     dlopen("/System/Library/PrivateFrameworks/PlatterKit.framework/PlatterKit", RTLD_NOW);
     %init(OWNotifications);
     %init(OWRemoval);
+    Class edge = NSClassFromString(@"PLViewControllerEdgeAnimator");
+    SEL make = NSSelectorFromString(@"_newPropertyAnimator");
+    if ([edge instancesRespondToSelector:make])
+        MSHookMessageEx(edge, make, (IMP)OWEdgeAnimator, (IMP *)&sOldEdgeAnimator);
     %init(OWHintGroup);
     // после блокировки и разблокировки заново решаем, показывать ли надпись
     notify_register_dispatch("com.apple.springboard.lockstate", &sLockToken, dispatch_get_main_queue(), ^(int t) {
