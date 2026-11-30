@@ -9,6 +9,7 @@ NSString *OWShadeReport(void);
 BOOL OWIsQuiet(id request);
 extern NSString *const OWQuietText;
 BOOL OWOwnOlder(void);
+BOOL OWReallyLocked(void);
 
 @interface NCNotificationShortLookView : UIView
 - (NSString *)primaryText;
@@ -491,13 +492,23 @@ BOOL OWUILocked(void) {
     return state != 0;
 }
 
+// isUILocked отвечает «да» и для полностью открытой шторки на разблокированном телефоне.
+// Настоящая блокировка начинается с lockcomplete и заканчивается первым ответом «нет».
+static BOOL sReallyLocked = YES;
+static NSUInteger sLockCompletes;
+
+BOOL OWReallyLocked(void) {
+    if (!OWUILocked()) sReallyLocked = NO;
+    return sReallyLocked;
+}
+
 // Прячем только надпись: видимостью самого вида управляет система.
 static void OWHint(UIView *hint) {
     [sHints addObject:hint];
     UIView *label = OWGet(hint, @"revealHintTitle");
     if (![label isKindOfClass:UIView.class]) return;
     // в шторке вместо системной надписи стоит своя, на месте как в iOS 13
-    BOOL hide = OWUILocked() || OWOwnOlder();
+    BOOL hide = OWReallyLocked() || OWOwnOlder();
     if (label.hidden != hide) label.hidden = hide;
 }
 
@@ -542,6 +553,7 @@ static void OWCountViews(UIView *view, NSCountedSet *classes) {
 
 NSString *OWNotificationsReport(void) {
     NSMutableString *out = [NSMutableString string];
+    [out appendFormat:@"lock: real=%d completes=%lu\n", OWReallyLocked(), (unsigned long)sLockCompletes];
     [out appendFormat:@"notif: locked=%d coverLocked=%ld coverUnlocked=%ld hints=%lu cards=%lu\n", OWUILocked(),
         (long)sAppearLocked, (long)sAppearUnlocked, (unsigned long)sHints.allObjects.count, (unsigned long)sCards.allObjects.count];
     for (UIView *hint in sHints.allObjects) {
@@ -582,6 +594,12 @@ NSString *OWNotificationsReport(void) {
     // после блокировки и разблокировки заново решаем, показывать ли надпись
     notify_register_dispatch("com.apple.springboard.lockstate", &sLockToken, dispatch_get_main_queue(), ^(int t) {
         dispatch_async(dispatch_get_main_queue(), ^{ OWHints(); });
+    });
+    int lockToken;
+    notify_register_dispatch("com.apple.springboard.lockcomplete", &lockToken, dispatch_get_main_queue(), ^(int t) {
+        sReallyLocked = YES;
+        sLockCompletes++;
+        OWHints();
     });
     // «now» со временем превращается в «5m ago»
     dispatch_async(dispatch_get_main_queue(), ^{
