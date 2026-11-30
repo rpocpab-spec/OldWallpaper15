@@ -1151,7 +1151,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: calendar metrics
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -1162,5 +1162,25 @@ jobs:
           {
             echo "### calendar draw"; echo '~~~'
             grep -E '^[-+]\[CUIKIcon(DrawingObject|SizeMetricFactory) ' cal.all | grep -vE ' set[A-Z]|countries|BlackDay|J207|[Nn]otification' | while IFS= read -r s; do echo "=== $s"; raw "$s" < /dev/null | head -420; done | head -c 600000
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 17 click presentation
+        if: matrix.ios == '17.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          ipsw class-dump "$D" $P/ControlCenterUI.framework/ControlCenterUI > ccui.h 2>/dev/null
+          ipsw class-dump "$D" $P/UIKitCore.framework/UIKitCore --class '^_UI(Click|LongPressClick)[A-Za-z_]*$' --re > clk.h 2>clk.err
+          methods clk.h ccui.h > all.h
+          one() { echo "=== $1"; dis13 "$1" < /dev/null | grep -E ';|^bl|^b[.]|^b |cbz|cbnz|cmp|^f[a-z]+|^mov.*#|tbn?z' | head -$2; }
+          {
+            echo "### click code"; echo '~~~'
+            wc -l ccui.h clk.h; head -3 clk.err
+            grep -E '^[-+]\[(_UIClick|_UILongPressClick)' all.h | head -150
+            grep -E '^[-+]\[CCUIContentModuleContainerViewController ' all.h | grep -iE 'click|interaction|highlight|viewDidLoad|activation' | tee cc.txt
+            while IFS= read -r s; do one "$s" 220; done < cc.txt
+            grep -E '^-\[_UIClickPresentationInteraction ' all.h | grep -iE 'present|cancel|end|reset|highlight|clean|clickDriver|clickInteraction|MoveToView|init' | head -30 | while IFS= read -r s; do one "$s" 150; done
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
