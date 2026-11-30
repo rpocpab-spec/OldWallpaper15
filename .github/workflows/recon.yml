@@ -116,26 +116,20 @@ jobs:
           }
           SH
 
-      - name: iOS 13 platter header, text fonts and buttons
+      - name: iOS 13 wallpaper preview buttons
         if: matrix.ios == '13.4.1'
         run: |
-          cd w; . ./lib.sh; cat *.h > all.h
+          cd w; . ./lib.sh
+          for f in SpringBoardUIServices SpringBoardFoundation PhotoLibrary PhotosUICore WallpaperKit SpringBoardUI; do ipsw class-dump "$D" "/System/Library/PrivateFrameworks/$f.framework/$f" > "wp-$f.h" 2>/dev/null || true; wc -l "wp-$f.h"; done
+          ipsw class-dump "$D" "/System/Library/Frameworks/PhotosUI.framework/PhotosUI" > wp-PhotosUI.h 2>/dev/null || true
+          cat wp-*.h SpringBoard.h > all.h
           {
-            echo "### constants"; echo '~~~'
-            for n in _kPLTitledMinimumContentPadding _kPLPlatterMinimumContentPadding _PLTitledMinimumContentPadding; do
-              A=$(ipsw dyld symaddr "$D" "$n" 2>/dev/null | grep -Eo '0x[0-9a-f]{8,}' | head -1)
-              echo "$n $A"
-              [ -n "$A" ] && python3 -c 'import struct,sys
-          f=open(sys.argv[1],"rb");h=f.read(32);o,c=struct.unpack_from("<II",h,16);f.seek(o)
-          m=[struct.unpack_from("<QQQ",f.read(32)) for _ in range(c)];a=int(sys.argv[2],16)
-          for s,z,fo in m:
-              if s<=a<s+z: f.seek(fo+a-s);print(struct.unpack("<4d",f.read(32)))' "$D" "$A"
-            done
-            grep -hE '^@interface' PlatterKit.h | awk '{print $2" : "$4}' | head -60
+            echo "### classes"; echo '~~~'
+            for h in wp-*.h; do echo "== $h"; grep -hE '^@interface' "$h" | grep -Ei 'wallpaper|cropoverlay' | awk '{print $2" : "$4}' | head -60; done
             echo '~~~'
-            echo "### header layout"; echo '~~~'
-            methods all.h | grep -E '^-\[(PL[A-Za-z]*HeaderContentViewLayoutManager|NCNotificationContentView|NCNotificationShortLookView|PLPlatterActionButtonsView|PLPlatterActionButton|PLSwipeInteraction)[ (]' | grep -Ei 'layout|height|size|baseline|padding|inset|lazy|font|width|spacing|frame|radius' | grep -v 'NCNotificationContentView _[a-zA-Z]*MeasuredNumberOfLines' > u.txt
+            echo "### preview buttons"; echo '~~~'
+            methods all.h | grep -E '^-\[(SBSUI[A-Za-z]*Wallpaper[A-Za-z]*|SBFWallpaper[A-Za-z]*(Button|Preview)[A-Za-z]*|PLWallpaper[A-Za-z]*|PLCropOverlay[A-Za-z]*(Bar|Button)[A-Za-z]*|PUWallpaper[A-Za-z]*|SBSWallpaper[A-Za-z]*Preview[A-Za-z]*)[ (]' | grep -Ei 'button|layout|frame|corner|radius|bottombar|_setup|loadView|viewDidLoad|initWithFrame|inset|height|width' > u.txt
             cat u.txt
-            while IFS= read -r s; do echo "=== $s"; dis13 "$s" | head -200; done < u.txt | head -c 600000
+            while IFS= read -r s; do echo "=== $s"; dis13 "$s" | head -260; done < u.txt | head -c 600000
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
