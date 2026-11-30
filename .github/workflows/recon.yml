@@ -276,7 +276,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: iOS 13 dynamic tile image
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -288,7 +288,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: iOS 13 control center glyphs
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w/mnt/System/Library
@@ -308,5 +308,25 @@ jobs:
               exe="$b/$(basename "$b" .bundle)"
               [ -f "$exe" ] && strings - "$exe" | grep -iE 'glyph|airplane|systemImage|flashlight|camera\.|\.fill|ca(ml|package)' | head -60
             done
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 13 camera glyph and dynamic collection
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          B=/System/Library/ControlCenter/Bundles/CameraModule.bundle/CameraModule
+          {
+            echo "### camera"; echo '~~~'
+            ipsw class-dump "$D" "$B" > cam.h 2>cam.err; wc -l cam.h; head -3 cam.err
+            methods cam.h | head -40
+            methods cam.h | grep -iE 'glyph|viewDidLoad|init|icon' | while IFS= read -r s; do echo "=== $s"; dis13 "$s" < /dev/null | grep -E ';|bl' | head -60; done
+            ipsw dyld macho "$D" CameraModule --strings 2>/dev/null | grep -iE 'camera|fill|glyph' | head -40
+            echo '~~~'
+            echo "### wallpaper collections"; echo '~~~'
+            cd mnt/Library/Wallpaper
+            ls . */ | head -60
+            find . -name '*.plist' ! -path './Stills/*' ! -path './Live/*' | head -12 | while read -r p; do echo "--- $p"; plutil -p "$p" | grep -v '=> {length' | head -60; done
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
