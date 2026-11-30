@@ -591,6 +591,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: legacy provider battery calls
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -602,5 +603,26 @@ jobs:
               wc -l < p.txt
               grep -B4 -A12 -E 'BatteryItem|BatteryGroup|chargingDisplayIdentifier|IconDisplayIdentifier|iconDisplayIdentifier' p.txt | head -330
             done
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: who places the charging bolt
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          ipsw class-dump "$D" /System/Library/PrivateFrameworks/UIKitCore.framework/UIKitCore > ui.h 2>ui.err; methods ui.h > ui.all
+          code() { echo "=== $1"; dis13 "$1" < /dev/null | grep -E ' ; |^bl|^mov[[:space:]]|^(cmp|cbz|cbnz|tbz|tbnz|ret)' | grep -vE 'claimAutoreleased|_objc_(store|copy)|loc_[0-9a-f]+ ;' | head -$2; }
+          {
+            echo "### charging placement users"; echo '~~~'
+            grep -E '^[-+]\[(_UIStatusBarVisualProvider_[A-Za-z0-9_]*(Phone|SE|Legacy)[A-Za-z0-9_]* orderedDisplayItem|_UIStatusBarDisplayItemPlacement[A-Za-z]*Group )' ui.all > m.txt
+            wc -l < m.txt
+            while IFS= read -r s; do
+              n=$(dis13 "$s" < /dev/null | grep -c -E 'chargingDisplayIdentifier|iconDisplayIdentifier \(|staticIconDisplayIdentifier|PlacementBatteryGroup')
+              echo "$n $(dis13 "$s" < /dev/null | grep -c chargingDisplayIdentifier) $s"
+            done < m.txt | grep -v '^0 0 ' | head -60
+            grep -E '^[-+]\[_UIStatusBarBatteryItem ' ui.all
+            code '-[_UIStatusBarBatteryItem _create_staticBatteryView]' 50
+            code '-[_UIStatusBarBatteryItem viewForIdentifier:]' 60
+            code '_reorderedPlacementsFromGroupForLegacyLayout' 80
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
