@@ -58,7 +58,8 @@ static UIVisualEffectView *OWMaterial(UIBlurEffectStyle style, CGFloat radius) {
 // ---------- Развёрнутое уведомление, как в iOS 13 ----------
 @interface OW13LongLook : UIView
 + (void)showIn:(UIWindow *)window icon:(UIImage *)icon app:(NSString *)app title:(NSString *)title
-          body:(NSString *)body actions:(NSArray<NSString *> *)titles handlers:(NSArray<void (^)(void)> *)handlers;
+          body:(NSString *)body actions:(NSArray<NSString *> *)titles handlers:(NSArray<void (^)(void)> *)handlers
+     identifier:(NSString *)identifier removing:(NSIndexSet *)removing;
 @end
 
 @implementation OW13LongLook {
