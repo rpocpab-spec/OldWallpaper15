@@ -413,9 +413,18 @@ static NSUInteger OWOlderCount(void) {
     return ((NSUInteger (*)(id, SEL))[history methodForSelector:count])(history, count);
 }
 
+// карточка, которую сейчас убирают: система сначала сжимает её и только потом удаляет,
+// из-за этого надпись переезжала двумя рывками
+static char kOWLeavingKey;
+
+static BOOL OWLeaving(UIView *view) {
+    NSNumber *since = objc_getAssociatedObject(view, &kOWLeavingKey);
+    return since && CACurrentMediaTime() - since.doubleValue < 1.5;
+}
+
 // самый нижний край уведомлений в списке; 0 — уведомлений нет
 static CGFloat OWBottom(UIView *view, UIView *list) {
-    if (view.hidden || view.alpha < 0.01 || view == sOlder) return 0;
+    if (view.hidden || view.alpha < 0.01 || view == sOlder || OWLeaving(view)) return 0;
     if ([NSStringFromClass([view class]) isEqualToString:@"NCNotificationListCell"])
         return CGRectGetMaxY([view convertRect:view.bounds toView:list]);
     CGFloat bottom = 0;
@@ -442,6 +451,7 @@ static void OWOlderUpdate(void) {
         sOlder.hidden = YES;
         return;
     }
+    BOOL fresh = !sOlder || sOlder.hidden || sOlder.superview != host;
     if (!sOlder) {
         // iOS 13: стиль Body (17 pt), 20 pt ниже предыдущего
         sOlder = OWLabel(@"No Older Notifications", 17, UIColor.whiteColor);
@@ -471,8 +481,21 @@ static void OWOlderUpdate(void) {
     } else {
         x = pages ? base - pages.contentOffset.x : 0;
     }
-    CGRect frame = CGRectMake(x, y, host.bounds.size.width, 20.5);
-    if (!CGRectEqualToRect(sOlder.frame, frame)) sOlder.frame = frame;
+    CGRect frame = CGRectMake(x, y, host.bounds.size.width, 20.5), old = sOlder.frame;
+    if (CGRectEqualToRect(old, frame)) return;
+    // смахнули карточку: надпись, как в iOS 13, плавно переезжает на новое место, а не прыгает
+    UIScrollView *rows = [list isKindOfClass:UIScrollView.class] ? (UIScrollView *)list : nil;
+    BOOL glide = !fresh && fabs(old.origin.x - x) < 0.5 && fabs(old.origin.y - y) > 8
+        && !rows.dragging && !rows.decelerating;
+    if (!glide) {
+        sOlder.frame = frame;
+        return;
+    }
+    // снято по кадрам записи iOS 13: 0,3 с с плавным разгоном и торможением
+    [UIView animateWithDuration:0.3 delay:0
+        options:UIViewAnimationOptionCurveEaseInOut | UIViewAnimationOptionBeginFromCurrentState
+            | UIViewAnimationOptionAllowUserInteraction
+        animations:^{ sOlder.frame = frame; } completion:nil];
 }
 
 // для отчёта: что система делает со слоями над списком
@@ -529,6 +552,15 @@ NSString *OWShadeReport(void) {
 %group OWShade
 
 %hook NCNotificationGroupList
+// убранная карточка больше не держит под собой надпись
+- (void)removeNotificationRequest:(id)request {
+    UIView *cell = request ? [self _currentCellForNotificationRequest:request] : nil;
+    if ([cell isKindOfClass:UIView.class])
+        objc_setAssociatedObject(cell, &kOWLeavingKey, @(CACurrentMediaTime()), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    %orig;
+    OWOlderSoon();
+}
+
 // свайп вправо: «Open»
 - (BOOL)shouldShowDefaultActionForNotificationListCell:(id)cell {
     id request = [self _requestForListCell:cell];
