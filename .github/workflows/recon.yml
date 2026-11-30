@@ -1055,7 +1055,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: iOS 13 transport button press and header text width
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -1081,3 +1081,51 @@ jobs:
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: iOS 13 close glyph and settings icons
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          ipsw class-dump "$D" $P/PlatterKit.framework/PlatterKit > pk.h 2>pk.err
+          methods pk.h > pk.all
+          {
+            echo "### close names"; echo '~~~'
+            grep -iE 'dismissControl|close|xmark|DismissButton|ClearButton' pk.all | head -60
+            echo '~~~'
+            echo "### close code"; echo '~~~'
+            grep -E '^-\[(PLExpandedPlatterView|PLInterceptingDismissControl|PLGlyphDismissControl|PLPlatterCloseButton|PLExpandedPlatter[A-Za-z]*) [^]]*([Cc]lose|[Dd]ismiss|[Gg]lyph|xmark|_configure[A-Za-z]*Button)' pk.all | head -14 | while IFS= read -r s; do echo "=== $s"; dis13 "$s" < /dev/null | grep -E ' ;|^f|bl ' | head -90; done
+            echo '~~~'
+            echo "### close assets"; echo '~~~'
+            for c in mnt$P/PlatterKit.framework/Assets.car mnt$P/UserNotificationsUIKit.framework/Assets.car; do
+              echo "== $c"; ls "$(dirname $c)" | grep -v lproj | head -30
+              [ -f "$c" ] && xcrun assetutil --info "$c" | grep -E '"(Name|PixelWidth|Scale)"' | head -80
+            done
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat > car.py <<'PY'
+          import json, sys
+          try: items = json.load(sys.stdin)
+          except Exception: sys.exit(0)
+          seen = set()
+          for it in items:
+              name = it.get('Name') or it.get('RenditionName')
+              row = '%s | %s | %s' % (sys.argv[1], name, it.get('PixelWidth'))
+              if name and (name, sys.argv[1]) not in seen:
+                  seen.add((name, sys.argv[1])); print(row)
+          PY
+          find mnt -name '*.car' | while IFS= read -r c; do xcrun assetutil --info "$c" 2>/dev/null | python3 car.py "${c#mnt}"; done > assets.txt
+          {
+            echo "### settings assets"; echo '~~~'; wc -l assets.txt
+            grep -iE '\| *[^|]*(airplane|cellular|bluetooth|wi-?fi|hotspot|vpn|notification|sounds|do.?not.?disturb|screen.?time|general|control.?cent|display|accessib|wallpaper|siri|passcode|touch.?id|sos|battery|privacy|passwords|mail|contacts|calendar)[^|]*\|' assets.txt | grep -iE 'setting|pref|icon' | grep -vE 'lproj' | head -300
+            echo '~~~'
+            echo "### settings cars"; echo '~~~'
+            cut -d'|' -f1 assets.txt | grep -iE 'setting|pref|mobileicons|iconservices|coretypes' | uniq -c
+            echo '~~~'
+            echo "### settings icon files"; echo '~~~'
+            find mnt/System/Library mnt/Applications/Preferences.app -iname '*.png' | grep -iE 'Preferences|PreferenceBundles|MobileIcons|CoreTypes' | grep -iE 'airplane|cellular|bluetooth|wifi|hotspot|vpn|notification|sound|donotdisturb|dnd|screentime|general|controlcent|display|accessib|wallpaper|siri|touchid|passcode|sos|battery|privacy|general' | sed 's/^mnt//' | head -200
+            grep -rl 'graphic-icon' mnt/System/Library/CoreServices/*.bundle/Info.plist mnt/System/Library/PrivateFrameworks/PreferencesUI.framework mnt/Applications/Preferences.app 2>/dev/null | sed 's/^mnt//' | head -20
+            F=mnt/System/Library/PrivateFrameworks/PreferencesUI.framework
+            grep -c . $F/Settings.plist; plutil -p $F/Settings.plist | grep -iE 'icon|"id"|label' | head -120
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
