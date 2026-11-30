@@ -240,3 +240,37 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           methods mc.h cs.h > all.h
           SIZES='viewDidLoad|preferredContentSize|sizeThatFits|_updateContent|setNowPlaying|NowPlayingViewController|_addItem|_insertItem|registerHandlers' dump "hosting code" 'CSAdjunctListViewController|CSNowPlayingController|CSActivityItemViewController|MRULockscreenViewController' 120 >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 17 lock player layout
+        if: matrix.ios == '17.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          one() { echo "=== $1"; dis13 "$1" < /dev/null | grep -vE '^(mov +x[0-9]+, x|mov +fp, fp|ldp +fp)|^adrp +x[0-9]+, 0x1|Claim|_stub$' | head -${2:-420}; }
+          P=/System/Library/PrivateFrameworks
+          ipsw class-dump "$D" $P/Settings/DisplayAndBrightnessSettings.framework/DisplayAndBrightnessSettings > dbs.h 2>/dev/null
+          {
+            echo "### lock classes"; echo '~~~'
+            for k in MRUNowPlayingHeaderView MRUNowPlayingLabelView MRUNowPlayingTimeControlsView MRUNowPlayingTransportControlsView MRUNowPlayingVolumeControlsView MRUArtworkView; do block mc.h $k | grep -vE '@property|^ *$' | head -90; done
+            grep -E '^[-+]\[DBS[A-Za-z]+ .*([Hh]eight|layoutSubviews)' dbs.h
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### lock layout"; echo '~~~'
+            one '-[MRUNowPlayingView layoutSubviews]' 200
+            one '-[MRUNowPlayingView layoutSubviewsVertical]'
+            one '-[MRUNowPlayingView sizeThatFits:]' 200
+            one '-[MRUNowPlayingView updateVisibility]' 120
+            one '-[MRULockscreenViewController updatePreferredContentSize]' 80
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### lock parts"; echo '~~~'
+            for k in MRUNowPlayingHeaderView MRUNowPlayingLabelView MRUNowPlayingTimeControlsView MRUNowPlayingTransportControlsView MRUNowPlayingVolumeControlsView; do one "-[$k layoutSubviews]" 260; done
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### display rows"; echo '~~~'
+            grep -E '^-\[DBS[A-Za-z]+ (tableView:heightForRowAtIndexPath:|preferredHeightForWidth:[A-Za-z:]*)\]' dbs.h | sed 's/;$//' | while IFS= read -r s; do one "$s" 120; done
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
