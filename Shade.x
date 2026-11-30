@@ -26,6 +26,8 @@ NSString *const OWQuietText = @"Calls and notifications will be silenced while y
 @end
 @interface CSFocusActivityIndicator : UIView
 @end
+@interface CSCoverSheetView : UIView
+@end
 
 static id OWAsk(id target, NSString *name) {
     SEL selector = NSSelectorFromString(name);
@@ -224,7 +226,7 @@ static BOOL sQuiet, sQuietCleared;
 static __weak NCNotificationStructuredListViewController *sList;
 static id sRequest;
 static UILabel *sOlder;
-static __weak CSCombinedListViewController *sCombined;
+static __weak UIView *sSheet;      // сама шторка (CSCoverSheetView)
 
 BOOL OWIsQuiet(id request) {
     NSString *identifier = OWAsk(request, @"notificationIdentifier");
@@ -425,13 +427,18 @@ BOOL OWOwnOlder(void) {
     return sList != nil && OWOlderCount() == 0;
 }
 
+static UIScrollView *OWPages(UIView *sheet) {
+    return (UIScrollView *)OWFindView(sheet, NSClassFromString(@"CSScrollView"));
+}
+
 static void OWOlderUpdate(void) {
     UIView *list = OWAsk(sList, @"masterListView");
     if (![list isKindOfClass:UIView.class]) return;
+    UIView *host = sSheet;
     // системную подсказку прячет Notifications.x: на её видимость здесь не смотрим,
     // иначе после первой же прокрутки наша надпись пропадала
     // полностью открытую шторку система тоже считает «заблокированной», поэтому смотрим на настоящую блокировку
-    if (OWReallyLocked() || OWOlderCount() != 0) {
+    if (!host.window || OWReallyLocked() || OWOlderCount() != 0) {
         sOlder.hidden = YES;
         return;
     }
@@ -444,31 +451,58 @@ static void OWOlderUpdate(void) {
         sOlder.layer.shadowRadius = 3;
         sOlder.layer.shadowOffset = CGSizeZero;
     }
-    // надпись держим вне списка: опустевший список система после остановки шторки может прятать
-    UIView *host = sCombined.viewIfLoaded ?: list;
+    // iOS 17 после остановки пустой шторки убирает слой списка с экрана, поэтому надпись лежит на самой шторке
+    sOlder.layer.zPosition = 100;
     if (sOlder.superview != host) [host addSubview:sOlder];
     if (sOlder.hidden) sOlder.hidden = NO;
     if (sOlder.alpha < 1) sOlder.alpha = 1;
-    CGFloat bottom = 0;
-    for (UIView *sub in list.subviews) bottom = MAX(bottom, OWBottom(sub, list));
-    // как на iOS 12/13: под последней карточкой, а в пустом списке — сразу под датой
-    CGFloat y = [list convertPoint:CGPointMake(0, bottom + 20) toView:host].y;
-    CGRect frame = CGRectMake(0, y, host.bounds.size.width, 20.5);
+    // y — под последней карточкой, а в пустом списке сразу под датой; x — вместе со страницей шторки
+    static CGFloat y = 225, base = 0;
+    UIScrollView *pages = OWPages(host);
+    CGFloat x;
+    if (list.window == host.window) {
+        CGFloat bottom = 0;
+        for (UIView *sub in list.subviews) bottom = MAX(bottom, OWBottom(sub, list));
+        CGPoint point = [list convertPoint:CGPointMake(list.bounds.origin.x, bottom + 20) toView:host];
+        x = point.x;
+        // пока список скрыт и пуст, его прежнее место надёжнее нового
+        if (point.y > 0 && point.y < host.bounds.size.height) y = point.y;
+        base = x + pages.contentOffset.x;
+    } else {
+        x = pages ? base - pages.contentOffset.x : 0;
+    }
+    CGRect frame = CGRectMake(x, y, host.bounds.size.width, 20.5);
     if (!CGRectEqualToRect(sOlder.frame, frame)) sOlder.frame = frame;
+}
+
+// для отчёта: что система делает со слоями над списком
+static NSString *OWChain(UIView *view) {
+    NSMutableString *text = [NSMutableString stringWithFormat:@"window=%d", view.window != nil];
+    for (NSInteger i = 0; view && i < 14; view = view.superview, i++)
+        [text appendFormat:@" %@:%d/%.2f", NSStringFromClass([view class]), view.hidden, view.alpha];
+    return text;
 }
 
 // пока шторка на экране, сверяемся сами: не каждое изменение списка вызывает его раскладку
 static NSTimer *sTimer;
 
-static void OWOlderWatch(BOOL watch) {
-    [sTimer invalidate];
-    sTimer = watch ? [NSTimer scheduledTimerWithTimeInterval:0.2 repeats:YES block:^(NSTimer *timer) {
+static void OWOlderWatch(void) {
+    if (sTimer.valid) return;
+    __block NSInteger away = 0;
+    sTimer = [NSTimer scheduledTimerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *timer) {
+        UIView *sheet = sSheet;
+        if (!sheet.window || sheet.window.hidden) {
+            if (++away > 30) [timer invalidate];
+            return;
+        }
+        away = 0;
         OWOlderUpdate();
         UIView *list = OWAsk(sList, @"masterListView");
-        sOlderTick = [NSString stringWithFormat:@"ui=%d real=%d older=%lu hidden=%d y=%.0f list=%d/%.2f root=%.2f",
+        if (![list isKindOfClass:UIView.class]) return;
+        sOlderTick = [NSString stringWithFormat:@"ui=%d real=%d older=%lu hidden=%d at=%.0f,%.0f\nchain: %@",
             OWUILocked(), OWReallyLocked(), (unsigned long)OWOlderCount(), sOlder.hidden,
-            sOlder.frame.origin.y, list.hidden, list.alpha, sList.viewIfLoaded.alpha];
-    }] : nil;
+            sOlder.frame.origin.x, sOlder.frame.origin.y, OWChain(list)];
+    }];
 }
 
 static void OWOlderSoon(void) {
@@ -562,17 +596,29 @@ NSString *OWShadeReport(void) {
 }
 %end
 
+%hook CSCoverSheetView
+- (void)didMoveToWindow {
+    %orig;
+    sSheet = self;
+}
+- (void)layoutSubviews {
+    %orig;
+    sSheet = self;
+    OWOlderWatch();
+    OWOlderSoon();
+}
+%end
+
 %hook CSCombinedListViewController
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
-    sCombined = self;
+    OWOlderWatch();
     dispatch_async(dispatch_get_main_queue(), ^{
         OWQuietSync(YES);
         OWOlderSoon();
     });
 }
-- (void)viewDidAppear:(BOOL)animated { %orig; sCombined = self; OWOlderSoon(); OWOlderWatch(YES); }
-- (void)viewDidDisappear:(BOOL)animated { %orig; OWOlderWatch(NO); }
+- (void)viewDidAppear:(BOOL)animated { %orig; OWOlderWatch(); OWOlderSoon(); }
 - (void)_updateActiveDNDState:(id)state {
     %orig;
     BOOL quiet = OWActive(state);
