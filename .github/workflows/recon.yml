@@ -855,7 +855,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: SystemStatusUI status bar battery on iOS 17
-        if: matrix.ios == '17.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -872,5 +872,49 @@ jobs:
             echo "### st code"; echo '~~~'
             for s in $(grep -oE '^-\[STUIStatusBarBatteryItem [A-Za-z_:]+' st.h | sed 's/ /@/'); do slim "${s/@/ }]" 110; done | head -c 40000
             for s in '-[STUIStatusBarVisualProvider_LegacyPhone orderedDisplayItemPlacementsInRegionWithIdentifier:]' '-[STUIStatusBarVisualProvider_LegacyPhone setupInContainerView:]'; do slim "$s" 80; done
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 13 Do Not Disturb menu of Control Center
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          slim() { dis13 "$1" < /dev/null > one.txt; test -s one.txt || return 0; echo "=== $1"; grep -E ' ;|^f[a-z]+|^mov.*#|^mov[a-z]* +v|^cb|^cmp|^b[.]' one.txt | grep -vE '__stack|claimAutoreleased|OBJC_IVAR|; objc|__NSConcrete|block_descriptor' | sed -E 's/^(add|ldr)[^;]*; /; /' | cut -c1-120 | head -$2; }
+          B=mnt/System/Library/ControlCenter/Bundles
+          ipsw class-dump "$D" $P/ControlCenterUIKit.framework/ControlCenterUIKit > ccui.h 2>ccui.err
+          {
+            echo "### dnd bundle"; echo '~~~'
+            ls $B; M=$(ls -d $B/*DoNotDisturb*.bundle | head -1); echo "$M"; ls "$M" "$M/en.lproj"
+            for f in "$M"/en.lproj/*.strings; do plutil -convert json -o - "$f"; echo; done
+            ipsw class-dump "$M/$(basename "$M" .bundle)" 2>&1 | grep -E '^@interface|^[-+]\[' | cut -c1-140 | head -60
+            ipsw class-dump "$D" "/System/Library/ControlCenter/Bundles/$(basename "$M")/$(basename "$M" .bundle)" > dnd.h 2>dnd.err; grep -E '^@interface|^[-+]\[' dnd.h | head -60
+            echo '~~~'
+            echo "### menu module"; echo '~~~'
+            for k in CCUIMenuModuleViewController CCUIMenuModuleItemView; do echo "--- $k"; block ccui.h $k | grep -E '^@interface|^[-+]\[|^ +[A-Za-z_{@]' | head -90; done
+            echo '~~~'
+            echo "### menu code"; echo '~~~'
+            methods ccui.h | grep -E '^[-+]\[(CCUIMenuModuleViewController|CCUIMenuModuleItemView) ' | grep -E 'layoutSubviews|_layout|viewDidLoad|viewWillLayoutSubviews|viewDidLayoutSubviews|initWith|preferredExpandedContent|_menuItemsHeight|_headerHeight|[Hh]eight|[Ff]ont|_setupTitle|_configure|Separator|setupView|_createFooter|setFooter|_footerButton' > mm.txt; cat mm.txt
+            while IFS= read -r s; do slim "$s" 220; done < mm.txt | head -c 100000
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Focus module on iOS 17
+        if: matrix.ios == '17.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          ipsw class-dump "$D" $P/FocusUI.framework/FocusUI > fu.h 2>fu.err
+          ipsw class-dump "$D" $P/DoNotDisturb.framework/DoNotDisturb > dn.h 2>dn.err
+          {
+            echo "### focus classes"; echo '~~~'
+            wc -l fu.h dn.h; head -3 fu.err
+            grep -E '^@interface' fu.h | cut -c1-170
+            grep -E '^[-+]\[(FCCC|FCUI)[A-Za-z]* ' fu.h | cut -c1-150 | head -170
+            echo '~~~'
+            echo "### dnd api"; echo '~~~'
+            for k in DNDModeAssertionService DNDModeAssertionDetails DNDModeAssertionLifetime DNDModeAssertionDateIntervalLifetime DNDModeAssertionScheduleLifetime DNDStateService; do echo "--- $k"; block dn.h $k | grep -E '^@interface|^[-+]\[' | head -30; done
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
