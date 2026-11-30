@@ -1170,17 +1170,16 @@ jobs:
         run: |
           set +e; set -u
           cd w; . ./lib.sh
-          P=/System/Library/PrivateFrameworks
-          ipsw class-dump "$D" $P/ControlCenterUI.framework/ControlCenterUI > ccui.h 2>/dev/null
-          ipsw class-dump "$D" $P/UIKitCore.framework/UIKitCore --class '^_UI(Click|LongPressClick)[A-Za-z_]*$' --re > clk.h 2>clk.err
-          methods clk.h ccui.h > all.h
-          one() { echo "=== $1"; dis13 "$1" < /dev/null | grep -E ';|^bl|^b[.]|^b |cbz|cbnz|cmp|^f[a-z]+|^mov.*#|tbn?z' | head -$2; }
+          U=/System/Library/PrivateFrameworks/UIKitCore.framework/UIKitCore
+          ipsw class-dump "$D" $U --class '^_UI(Click|LongPressClick)[A-Za-z_]*$' --re --verbose > clk.h 2>clk.err
+          methods clk.h > all.h
+          one() { echo "=== $1"; dis13 "$1" < /dev/null | grep -vE '^(mov +x[0-9]+, x|mov +fp|ldp +fp|adrp)' | head -$2; }
+          C=CCUIContentModuleContainerViewController
           {
             echo "### click code"; echo '~~~'
-            wc -l ccui.h clk.h; head -3 clk.err
-            grep -E '^[-+]\[(_UIClick|_UILongPressClick)' all.h | head -150
-            grep -E '^[-+]\[CCUIContentModuleContainerViewController ' all.h | grep -iE 'click|interaction|highlight|viewDidLoad|activation' | tee cc.txt
-            while IFS= read -r s; do one "$s" 220; done < cc.txt
-            grep -E '^-\[_UIClickPresentationInteraction ' all.h | grep -iE 'present|cancel|end|reset|highlight|clean|clickDriver|clickInteraction|MoveToView|init' | head -30 | while IFS= read -r s; do one "$s" 150; done
+            for s in "-[$C clickPresentationInteractionShouldPresent:]" "-[$C clickPresentationInteractionEnded:wasCancelled:]" "-[$C clickPresentationInteraction:previewForHighlightingAtLocation:]"; do one "$s" 200; done
+            for n in "" _2 _3 _4 _5; do one "___86-[$C clickPresentationInteractionShouldPresent:]_block_invoke$n" 120; done
+            wc -l clk.h; head -3 clk.err; head -200 all.h
+            grep -E '^-\[_UIClickPresentationInteraction ' all.h | grep -iE 'shouldPresent|cancel|didEnd|reset|highlight|clean|clickDriver|_perform|_present' | head -20 | while IFS= read -r s; do one "$s" 130; done
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
