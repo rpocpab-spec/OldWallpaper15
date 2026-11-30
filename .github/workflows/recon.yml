@@ -645,7 +645,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: hang stack symbols
-        if: matrix.ios == '17.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -660,7 +660,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: iOS 13 button highlight and marquee
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -686,5 +686,65 @@ jobs:
             echo '~~~'
             echo "### header marquee"; echo '~~~'
             grep -E '^-\[MediaControlsHeaderView ' mq.all | grep -iE 'init|marquee|layoutSubviews|_update' | while IFS= read -r s; do echo "=== $s"; dis13 "$s" < /dev/null | grep -iE -B8 -A8 'marquee' | head -120; done | head -c 70000
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 13 marquee, press blocks and route cells
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          ipsw class-dump "$D" $P/MediaControls.framework/MediaControls > mc13.h 2>mc13.err
+          ipsw class-dump "$D" /System/Library/Frameworks/MediaPlayer.framework/MediaPlayer > mp13.h 2>mp13.err
+          ipsw class-dump "$D" $P/MPUFoundation.framework/MPUFoundation > mpuf.h 2>mpuf.err
+          methods mc13.h mp13.h mpuf.h > mq.all
+          all() { echo "=== $1"; dis13 "$1" < /dev/null | grep -E ' ;|^bl|^f[a-z]+|^mov.*#|^mov[a-z]* +v|^cb|^b[.]|^ld.*d[0-9]|^ld.*q[0-9]' | grep -vE '__stack|claimAutoreleased' | cut -c1-120 | head -$2; }
+          {
+            echo "### where"; echo '~~~'
+            ipsw dyld symaddr "$D" '_OBJC_CLASS_$_MPUMarqueeView' 2>&1 | head -5
+            wc -l mpuf.h
+            block mpuf.h MPUMarqueeView | head -80
+            grep -E '^[-+]\[MPUMarqueeView ' mq.all
+            echo '~~~'
+            echo "### press blocks"; echo '~~~'
+            for s in '___47-[MediaControlsTransportButton setHighlighted:]_block_invoke' '___47-[MediaControlsTransportButton setHighlighted:]_block_invoke.7' '___47-[MediaControlsTransportButton setHighlighted:]_block_invoke_2' ; do all "$s" 60; done
+            echo '~~~'
+            echo "### marquee"; echo '~~~'
+            grep -E '^[-+]\[MPUMarqueeView ' mq.all | grep -E 'initWithFrame|layoutSubviews|_createMarqueeAnimation|[Aa]nimat|_updateMask|_applyMarqueeFade|setContentGap|setFade|MarqueeView setViewportEdges|_marqueeDelay|setMarqueeDelay|setMarqueeScrollRate' | while IFS= read -r s; do all "$s" 220; done | head -c 100000
+            grep -E '^[-+]\[MPUMarqueeCoordinator ' <(methods mpuf.h) | while IFS= read -r s; do all "$s" 90; done | head -c 20000
+            echo '~~~'
+            echo "### header setup"; echo '~~~'
+            all '-[MediaControlsHeaderView initWithFrame:]' 700 | grep -A14 -iE 'marquee' | head -300
+            for s in '___45-[MediaControlsHeaderView setMarqueeEnabled:]_block_invoke' '-[MediaControlsHeaderView layoutSubviews]'; do all "$s" 600 | grep -B6 -A8 -iE 'marquee|fade|gap' | head -200; done
+            echo '~~~'
+            echo "### route cells"; echo '~~~'
+            grep -E '^-\[(MPAVRoutingTableViewCell|MPAVRoutingViewController|MPAVRoutingTableHeaderView|MediaControlsRoutingViewController) ' mq.all | grep -E 'layoutSubviews|initWithStyle|heightFor|_configure|_createIcon|setIconStyle|viewDidLoad|viewDidLayoutSubviews|_updateStyle|_newTableView|loadView' | while IFS= read -r s; do all "$s" 240; done | head -c 200000
+            echo '~~~'
+            echo "### route assets"; echo '~~~'
+            for f in MediaControls MediaPlayer; do d=mnt/System/Library/PrivateFrameworks/$f.framework; [ -d "$d" ] || d=mnt/System/Library/Frameworks/$f.framework; echo "--- $d"; for car in $d/*.car; do xcrun assetutil --info "$car" | grep -E '"Name"' | sort -u | head -80; done; done
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: flashlight, route controller and transport button on iOS 17
+        if: matrix.ios == '17.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          {
+            echo "### flashlight"; echo '~~~'
+            for i in /System/Library/ControlCenter/Bundles/FlashlightModule.bundle/FlashlightModule; do ipsw class-dump "$D" $i 2>&1 | grep -E '^@interface|^[-+]\[|@property|^    ' | cut -c1-150 | head -90; done
+            ipsw class-dump "$D" $P/ControlCenterUIKit.framework/ControlCenterUIKit > ccui.h 2>ccui.err
+            for k in CCUIMenuModuleViewController CCUISliderModuleBackgroundViewController CCUIBaseSliderView CCUISteppedSliderView; do echo "--- $k"; block ccui.h $k | grep -iE '@interface|glyph|header|package' ; done
+            echo '~~~'
+            echo "### routing 17"; echo '~~~'
+            ipsw class-dump "$D" /System/Library/Frameworks/MediaPlayer.framework/MediaPlayer > mp17.h 2>mp17.err
+            wc -l mp17.h
+            for k in MPAVRoutingController MPAVRoute; do echo "--- $k"; block mp17.h $k | grep -iE '@interface|^[-+]\[' | grep -iE '@interface|route|pick|select|discover|name|type|picked|category|init|delegate' | head -70; done
+            echo '~~~'
+            echo "### transport 17"; echo '~~~'
+            ipsw class-dump "$D" $P/MediaControls.framework/MediaControls > mc17.h 2>mc17.err
+            for k in MRUTransportButton MRUNowPlayingTransportControlsView; do echo "--- $k"; block mc17.h $k | head -70; done
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
