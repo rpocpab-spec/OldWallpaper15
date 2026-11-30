@@ -223,7 +223,8 @@ static id sRequest;
 static UILabel *sOlder;
 
 BOOL OWIsQuiet(id request) {
-    return [OWAsk(request, @"notificationIdentifier") isEqual:kOWQuietID];
+    NSString *identifier = OWAsk(request, @"notificationIdentifier");
+    return [identifier isKindOfClass:NSString.class] && [identifier hasPrefix:kOWQuietID];
 }
 
 static void OWSend(id target, NSString *name, id argument) {
@@ -268,8 +269,10 @@ static id OWQuietRequest(void) {
     [content setValue:OWQuietText forKey:@"message"];
     [content setValue:[NSDate date] forKey:@"date"];
     [request setValue:@"com.apple.donotdisturb" forKey:@"sectionIdentifier"];
-    [request setValue:kOWQuietID forKey:@"notificationIdentifier"];
-    [request setValue:kOWQuietID forKey:@"threadIdentifier"];
+    // у каждого включения свой идентификатор: смахнутую карточку система запоминает по нему
+    NSString *identifier = [NSString stringWithFormat:@"%@.%@", kOWQuietID, NSUUID.UUID.UUIDString];
+    [request setValue:identifier forKey:@"notificationIdentifier"];
+    [request setValue:identifier forKey:@"threadIdentifier"];
     // дата в будущем держит карточку выше остальных уведомлений
     [request setValue:[NSDate dateWithTimeIntervalSinceNow:365 * 86400] forKey:@"timestamp"];
     [request setValue:[NSSet setWithObjects:@"BulletinDestinationNotificationCenter",
@@ -284,24 +287,31 @@ static id OWQuietRequest(void) {
     return request;
 }
 
+static NSString *sQuietError;
+
 // refresh: вернуть карточку наверх, если после разблокировки система убрала её к старым уведомлениям
 static void OWQuietSync(BOOL refresh) {
     NCNotificationStructuredListViewController *list = sList;
     if (!list) return;
     BOOL wanted = sQuiet && !sQuietCleared;
-    @try {
-        id incoming = OWAsk(OWAsk(list, @"masterList"), @"incomingSectionList");
-        if (sRequest && (!wanted || (refresh && !OWHolds(incoming, sRequest)))) {
-            id old = sRequest;
+    id incoming = OWAsk(OWAsk(list, @"masterList"), @"incomingSectionList");
+    if (sRequest && (!wanted || (refresh && !OWHolds(incoming, sRequest)))) {
+        // забываем карточку до удаления: если система на нём споткнётся, следующая всё равно появится
+        id old = sRequest;
+        sRequest = nil;
+        @try {
             OWSend(list, @"removeNotificationRequest:", old);
-            sRequest = nil;
+        } @catch (NSException *exception) {
+            sQuietError = exception.reason;
         }
+    }
+    @try {
         if (wanted && !sRequest) {
             sRequest = OWQuietRequest();
             if (sRequest) OWSend(list, @"insertNotificationRequest:", sRequest);
         }
     } @catch (NSException *exception) {
-        NSLog(@"[OW15] Do Not Disturb: %@", exception);
+        sQuietError = exception.reason;
     }
 }
 
@@ -312,6 +322,30 @@ static void OWQuietRun(id action) {
     } else if ([identifier isEqual:@"ow15.clear"]) {
         sQuietCleared = YES;
         dispatch_async(dispatch_get_main_queue(), ^{ OWQuietSync(NO); });
+    }
+}
+
+// включение и выключение «Do Not Disturb»: каждое новое включение возвращает карточку
+static void OWQuietState(BOOL quiet) {
+    if (quiet != sQuiet) sQuietCleared = NO;
+    sQuiet = quiet;
+    OWQuietSync(NO);
+}
+
+static BOOL OWActive(id state) {
+    SEL active = NSSelectorFromString(@"isActive");
+    if (![state respondsToSelector:active]) return state != nil;
+    return ((BOOL (*)(id, SEL))[state methodForSelector:active])(state, active);
+}
+
+// смахнутую карточку убираем из списка сами: приложения, которое отозвало бы её, нет
+static void OWQuietCleared(id requests) {
+    if (![requests conformsToProtocol:@protocol(NSFastEnumeration)]) return;
+    for (id request in requests) {
+        if (!OWIsQuiet(request)) continue;
+        sQuietCleared = YES;
+        dispatch_async(dispatch_get_main_queue(), ^{ OWQuietSync(NO); });
+        return;
     }
 }
 
@@ -354,33 +388,32 @@ static NSUInteger OWOlderCount(void) {
     return ((NSUInteger (*)(id, SEL))[history methodForSelector:count])(history, count);
 }
 
-static void OWWalk(UIView *view, UIView *list, CGFloat *bottom, BOOL *systemHint) {
-    if (view.hidden || view.alpha < 0.01 || view == sOlder) return;
-    NSString *name = NSStringFromClass([view class]);
-    if ([name isEqualToString:@"NCNotificationListCell"]) {
-        *bottom = MAX(*bottom, CGRectGetMaxY([view convertRect:view.bounds toView:list]));
-        return;
-    }
-    if ([name isEqualToString:@"NCNotificationListSectionRevealHintView"]) {
-        UIView *label = OWAsk(view, @"revealHintTitle");
-        if (label && !label.hidden && label.alpha > 0.01) *systemHint = YES;
-    }
-    for (UIView *sub in view.subviews) OWWalk(sub, list, bottom, systemHint);
+// самый нижний край уведомлений в списке; 0 — уведомлений нет
+static CGFloat OWBottom(UIView *view, UIView *list) {
+    if (view.hidden || view.alpha < 0.01 || view == sOlder) return 0;
+    if ([NSStringFromClass([view class]) isEqualToString:@"NCNotificationListCell"])
+        return CGRectGetMaxY([view convertRect:view.bounds toView:list]);
+    CGFloat bottom = 0;
+    for (UIView *sub in view.subviews) bottom = MAX(bottom, OWBottom(sub, list));
+    return bottom;
+}
+
+BOOL OWOwnOlder(void) {
+    return sList != nil && OWOlderCount() == 0;
 }
 
 static void OWOlderUpdate(void) {
     UIView *list = OWAsk(sList, @"masterListView");
     if (![list isKindOfClass:UIView.class]) return;
-    CGFloat bottom = 0;
-    BOOL systemHint = NO;
-    for (UIView *sub in list.subviews) OWWalk(sub, list, &bottom, &systemHint);
-    BOOL wanted = !OWUILocked() && !systemHint && OWOlderCount() == 0;
-    if (!wanted) {
+    // системную подсказку прячет Notifications.x: на её видимость здесь не смотрим,
+    // иначе после первой же прокрутки наша надпись пропадала
+    if (OWUILocked() || OWOlderCount() != 0) {
         sOlder.hidden = YES;
         return;
     }
     if (!sOlder) {
-        sOlder = OWLabel(@"No Older Notifications", 16, UIColor.whiteColor);
+        // iOS 13: стиль Body (17 pt), 20 pt ниже предыдущего
+        sOlder = OWLabel(@"No Older Notifications", 17, UIColor.whiteColor);
         sOlder.textAlignment = NSTextAlignmentCenter;
         sOlder.layer.shadowColor = UIColor.blackColor.CGColor;
         sOlder.layer.shadowOpacity = 0.25;
@@ -388,10 +421,22 @@ static void OWOlderUpdate(void) {
         sOlder.layer.shadowOffset = CGSizeZero;
     }
     if (sOlder.superview != list) [list addSubview:sOlder];
-    sOlder.hidden = NO;
-    CGFloat y = bottom > 0 ? bottom + 20 : round(list.bounds.size.height * 0.4);
-    CGRect frame = CGRectMake(0, y, list.bounds.size.width, 21);
+    if (sOlder.hidden) sOlder.hidden = NO;
+    CGFloat bottom = 0;
+    for (UIView *sub in list.subviews) bottom = MAX(bottom, OWBottom(sub, list));
+    // как на iOS 12/13: под последней карточкой, а в пустом списке — сразу под датой
+    CGRect frame = CGRectMake(0, bottom + 20, list.bounds.size.width, 20.5);
     if (!CGRectEqualToRect(sOlder.frame, frame)) sOlder.frame = frame;
+}
+
+// пока шторка на экране, сверяемся сами: не каждое изменение списка вызывает его раскладку
+static NSTimer *sTimer;
+
+static void OWOlderWatch(BOOL watch) {
+    [sTimer invalidate];
+    sTimer = watch ? [NSTimer scheduledTimerWithTimeInterval:0.2 repeats:YES block:^(NSTimer *timer) {
+        OWOlderUpdate();
+    }] : nil;
 }
 
 static void OWOlderSoon(void) {
@@ -407,10 +452,10 @@ static void OWOlderSoon(void) {
 NSString *OWShadeReport(void) {
     id master = OWAsk(sList, @"masterList");
     return [NSString stringWithFormat:
-        @"shade: quiet=%d cleared=%d list=%d request=%d incoming=%d older=%lu label=%d shown=%d frame=%@\n",
+        @"shade: quiet=%d cleared=%d list=%d request=%d incoming=%d older=%lu label=%d shown=%d frame=%@ error=%@\n",
         sQuiet, sQuietCleared, sList != nil, sRequest != nil,
         OWHolds(OWAsk(master, @"incomingSectionList"), sRequest), (unsigned long)OWOlderCount(),
-        sOlder.superview != nil, sOlder != nil && !sOlder.hidden, NSStringFromCGRect(sOlder.frame)];
+        sOlder.superview != nil, sOlder != nil && !sOlder.hidden, NSStringFromCGRect(sOlder.frame), sQuietError ?: @"-"];
 }
 
 %group OWShade
@@ -491,15 +536,29 @@ NSString *OWShadeReport(void) {
         OWOlderSoon();
     });
 }
-- (void)viewDidAppear:(BOOL)animated { %orig; OWOlderSoon(); }
+- (void)viewDidAppear:(BOOL)animated { %orig; OWOlderSoon(); OWOlderWatch(YES); }
+- (void)viewDidDisappear:(BOOL)animated { %orig; OWOlderWatch(NO); }
 - (void)_updateActiveDNDState:(id)state {
     %orig;
-    SEL active = NSSelectorFromString(@"isActive");
-    BOOL quiet = state != nil;
-    if ([state respondsToSelector:active]) quiet = ((BOOL (*)(id, SEL))[state methodForSelector:active])(state, active);
-    if (quiet != sQuiet) sQuietCleared = NO;
-    sQuiet = quiet;
-    dispatch_async(dispatch_get_main_queue(), ^{ OWQuietSync(NO); });
+    BOOL quiet = OWActive(state);
+    dispatch_async(dispatch_get_main_queue(), ^{ OWQuietState(quiet); });
+}
+// сюда приходит каждое изменение, в том числе выключение
+- (void)stateService:(id)service didReceiveDoNotDisturbStateUpdate:(id)update {
+    %orig;
+    id state = OWAsk(update, @"state");
+    if (!state) return;
+    BOOL quiet = OWActive(state);
+    dispatch_async(dispatch_get_main_queue(), ^{ OWQuietState(quiet); });
+}
+- (void)notificationStructuredListViewController:(id)controller requestsClearingNotificationRequests:(id)requests {
+    %orig;
+    OWQuietCleared(requests);
+}
+- (void)notificationStructuredListViewController:(id)controller
+        requestsClearingFromIncomingSectionNotificationRequests:(id)requests {
+    %orig;
+    OWQuietCleared(requests);
 }
 %end
 
