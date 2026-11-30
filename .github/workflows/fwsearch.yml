@@ -1,0 +1,48 @@
+# Поиск по разобранной прошивке (кэш из firmware.yml): минута вместо нового разбора.
+name: fwsearch
+on:
+  workflow_dispatch:
+    inputs:
+      ios:
+        default: '13.4.1'
+      files:
+        description: 'file name pattern inside the database'
+        default: '*.h'
+      query:
+        description: 'extended regular expression'
+        required: true
+      mode:
+        description: 'grep, or func to print whole functions whose label matches'
+        default: 'grep'
+      limit:
+        default: '1500'
+run-name: ${{ inputs.mode }} ${{ inputs.files }} ${{ inputs.query }}
+jobs:
+  search:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/cache/restore@v4
+        with:
+          path: fwdb
+          key: fwdb-${{ inputs.ios }}-v1
+          fail-on-cache-miss: true
+      - name: Search
+        env:
+          FILES: ${{ inputs.files }}
+          QUERY: ${{ inputs.query }}
+          MODE: ${{ inputs.mode }}
+          LIMIT: ${{ inputs.limit }}
+        run: |
+          set -f
+          cd fwdb
+          LIST=$(find . -maxdepth 1 -type f -name "$FILES" | sort)
+          [ -n "$LIST" ] || { echo "no files"; exit 1; }
+          {
+            echo "### result"; echo '~~~'
+            if [ "$MODE" = func ]; then
+              awk '/^[^ 0\t].*:$/ { p = ($0 ~ ENVIRON["QUERY"]); if (p) print "=== " FILENAME } p' $LIST
+            else
+              grep -HE -e "$QUERY" $LIST
+            fi | head -n "$LIMIT" | head -c 900000
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
