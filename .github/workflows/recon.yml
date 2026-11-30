@@ -750,7 +750,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: iOS 13 header, route list layout and settings root
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -779,7 +779,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: battery in the status bar of iOS 17
-        if: matrix.ios == '17.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -795,5 +795,61 @@ jobs:
             echo "### battery code"; echo '~~~'
             for s in '-[_UIBatteryView _batteryFillColor]' '-[_UIStatusBarBatteryView _batteryFillColor]' '-[_UIStaticBatteryView _batteryFillColor]' '-[_UIBatteryView _updateFillColor]' '-[_UIBatteryView setChargingState:]' '-[_UIStatusBarBatteryItem applyUpdate:toDisplayItem:]' '+[_UIStatusBarVisualProvider_Phone class]' '-[_UIStatusBar_Base _prepareVisualProviderIfNeeded]' '+[_UIStatusBar _visualProviderClassForScreen:visualProviderInfo:]' '+[_UIStatusBarVisualProvider_Phone visualProviderSubclassForScreen:visualProviderInfo:]'; do slim "$s" 90; done | head -c 40000
             grep -E '^[-+]\[_UIStatusBar(_Base)? [^]]*[Vv]isualProvider' uk.h | head
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 13 long look dismissal, list collapse and settings root
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          for f in UserNotificationsUIKit PlatterKit; do ipsw class-dump "$D" $P/$f.framework/$f > $f.h 2>$f.err; done
+          methods UserNotificationsUIKit.h PlatterKit.h > n.all
+          slim() { dis13 "$1" < /dev/null > one.txt; test -s one.txt || return 0; echo "=== $1"; grep -E ' ;|^f[a-z]+|^mov.*#|^mov[a-z]* +v|^cb|^cmp|^b[.]' one.txt | grep -vE '__stack|claimAutoreleased|OBJC_IVAR|; objc|__NSConcrete|block_descriptor' | sed -E 's/^(add|ldr)[^;]*; /; /' | cut -c1-120 | head -$2; }
+          withblocks() { slim "$1" $2; n=${#1}; for x in '' _2 _3 _4 .1 .2; do slim "___$n$1_block_invoke$x" 60; done; }
+          {
+            echo "### transition classes"; echo '~~~'
+            wc -l UserNotificationsUIKit.h PlatterKit.h
+            grep -hE '^@interface [A-Za-z_]*(Transition|Animator|LongLook|Expanded|RevealHint|Animation)[A-Za-z_]*' UserNotificationsUIKit.h PlatterKit.h | cut -c1-150
+            grep -E '^[-+]\[[A-Za-z_]*(Transition|Animator|LongLook|Expanded)[A-Za-z_]* [^]]*([Aa]nimat|[Tt]ransition|[Dd]ismiss|[Dd]uration|[Ss]pring)' n.all | tee tr.txt | head -150
+            echo '~~~'
+            echo "### dismissal code"; echo '~~~'
+            grep -E 'animateTransition|transitionDuration|[Dd]ismiss|interruptibleAnimator|_animat|[Ss]pring|performAnimations|FinalFrame|finalFrame' tr.txt | while IFS= read -r s; do withblocks "$s" 170; done | head -c 160000
+            echo '~~~'
+            echo "### list code"; echo '~~~'
+            grep -E '^[-+]\[NCNotification[A-Za-z]*(List|Section)[A-Za-z]* [^]]*(RevealHint|[Rr]emov[a-zA-Z]*[Rr]equest|_animat|[Aa]nimationSettings|[Aa]nimator|performRemov|[Cc]ollapse|_performAnimat|[Dd]elet|[Cc]lear)' n.all | tee li.txt
+            grep -E '^[-+]\[NCAnimat|^[-+]\[NC[A-Za-z]*Animat' n.all | tee -a li.txt
+            while IFS= read -r s; do withblocks "$s" 120; done < li.txt | head -c 200000
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### settings plist"; echo '~~~'
+            F=mnt/System/Library/PrivateFrameworks/PreferencesUI.framework
+            plutil -convert json -o - $F/Settings.plist | head -c 30000; echo
+            echo '~~~'
+            echo "### settings strings"; echo '~~~'
+            ls $F $F/en.lproj | grep -vE 'lproj$' | head -60
+            plutil -convert json -o - $F/en.lproj/Settings.strings | head -c 9000; echo
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: notification long look and list on iOS 17
+        if: matrix.ios == '17.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          for f in UserNotificationsUIKit PlatterKit; do ipsw class-dump "$D" $P/$f.framework/$f > $f.h 2>$f.err; done
+          methods UserNotificationsUIKit.h PlatterKit.h > n.all
+          {
+            echo "### transition classes 17"; echo '~~~'
+            wc -l UserNotificationsUIKit.h PlatterKit.h
+            grep -hE '^@interface [A-Za-z_]*(Transition|Animator|LongLook|Expanded|RevealHint|Animation|Presentation)[A-Za-z_]*' UserNotificationsUIKit.h PlatterKit.h | cut -c1-170
+            grep -E '^[-+]\[[A-Za-z_]*(Transition|Animator|LongLook|Expanded|Presentation)[A-Za-z_]* [^]]*([Aa]nimat|[Tt]ransition|[Dd]ismiss|[Dd]uration|[Ss]pring)' n.all | cut -c1-170 | head -170
+            echo '~~~'
+            echo "### list 17"; echo '~~~'
+            grep -E '^[-+]\[NCNotification[A-Za-z]*(List|Section|Root)[A-Za-z]* [^]]*(RevealHint|[Rr]emov[a-zA-Z]*[Rr]equest|_animat|[Aa]nimator|performRemov|[Cc]lear|[Dd]ismiss[A-Za-z]*Presented)' n.all | cut -c1-170 | head -90
+            echo "--- ncviewcontroller"; for k in NCNotificationViewController NCNotificationShortLookViewController NCNotificationLongLookViewController; do block UserNotificationsUIKit.h $k | grep -iE '@interface|dismiss|present|transition|action' | head -40; done
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
