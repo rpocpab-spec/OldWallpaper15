@@ -690,7 +690,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: iOS 13 marquee, press blocks and route cells
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -727,7 +727,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: flashlight, route controller and transport button on iOS 17
-        if: matrix.ios == '17.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -746,5 +746,54 @@ jobs:
             echo "### transport 17"; echo '~~~'
             ipsw class-dump "$D" $P/MediaControls.framework/MediaControls > mc17.h 2>mc17.err
             for k in MRUTransportButton MRUNowPlayingTransportControlsView; do echo "--- $k"; block mc17.h $k | head -70; done
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 13 header, route list layout and settings root
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          ipsw class-dump "$D" $P/MediaControls.framework/MediaControls > mc13.h 2>mc13.err
+          ipsw class-dump "$D" /System/Library/Frameworks/MediaPlayer.framework/MediaPlayer > mp13.h 2>mp13.err
+          methods mc13.h mp13.h > mq.all
+          slim() { echo "=== $1"; dis13 "$1" < /dev/null | grep -E ' ;|^f(mov|add|sub|mul|div|max|min|csel|neg|cmp)|^mov.*#' | grep -vE '__stack|claimAutoreleased|OBJC_IVAR|; objc|loc_|__NSConcrete|block_descriptor' | sed -E 's/^(add|ldr)[^;]*; /; /' | head -$2; }
+          {
+            echo "### header 13"; echo '~~~'
+            for s in '-[MPUMarqueeView _duration]' '-[MediaControlsHeaderView initWithFrame:]' '-[MediaControlsHeaderView layoutTextInAvailableBounds:setFrames:]' '-[MediaControlsHeaderView _updateStyle]' '-[MediaControlsHeaderView layoutSubviews]'; do slim "$s" 330; done | head -c 60000
+            echo '~~~'
+            echo "### list 13"; echo '~~~'
+            for s in '-[MPAVRoutingViewController _normalCellHeight]' '-[MPAVRoutingViewController tableView:heightForRowAtIndexPath:]' '-[MPAVRoutingViewController viewDidLayoutSubviews]' '-[MPAVRoutingViewController _layoutTableView]'; do slim "$s" 120; done
+            grep -E '^-\[(MRPlatterViewController|MediaControlsContainerView|MediaControlsParentContainerView|MediaControlsEndpointsViewController) ' mq.all | grep -E 'viewDidLayoutSubviews|layoutSubviews|_layout|preferredContentSize|_setRoutingPickerVisible|_updateRouting|setSelectedMode|setRouting' | tee names.txt
+            while IFS= read -r s; do slim "$s" 220; done < names.txt | head -c 90000
+            echo '~~~'
+            echo "### settings 13"; echo '~~~'
+            A=mnt/Applications/Preferences.app
+            ls $A | grep -vE 'lproj$' | head -80
+            for f in $A/Settings*.plist; do echo "--- $f"; plutil -convert json -o - "$f" | head -c 14000; echo; done
+            for car in $A/*.car mnt/System/Library/PrivateFrameworks/Preferences.framework/*.car mnt/System/Library/PrivateFrameworks/PreferencesUI.framework/*.car; do echo "--- $car"; xcrun assetutil --info "$car" | grep -E '"Name"' | sort -u | head -90; done
+            ls mnt/System/Library/PreferenceBundles | head -100
+            ls $A/en.lproj mnt/System/Library/PrivateFrameworks/PreferencesUI.framework 2>/dev/null | head -60
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: battery in the status bar of iOS 17
+        if: matrix.ios == '17.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          ipsw class-dump "$D" /System/Library/PrivateFrameworks/UIKitCore.framework/UIKitCore > uk.h 2>uk.err
+          slim() { echo "=== $1"; dis "$1" < /dev/null | grep -E '^bl| ;|^f(mov|add|sub)|^cb|^cmp' | grep -vE 'claimAutoreleased|objc_(retain|release)' | head -$2; }
+          {
+            echo "### battery classes"; echo '~~~'
+            wc -l uk.h; head -5 uk.err
+            grep -E '^@interface [A-Za-z_]*(Battery|VisualProvider)[A-Za-z_]*' uk.h | cut -c1-140
+            for k in _UIBatteryView _UIStatusBarBatteryView _UIStatusBarStaticBatteryView _UIStatusBarBatteryItem _UIStaticBatteryView; do echo "--- $k"; block uk.h $k | grep -E '^@interface|^[-+]\[' | grep -iE '@interface|color|fill|bolt|charg|update|saver|layout|init' | head -45; done
+            grep -E '^\+\[_UIStatusBar[A-Za-z_]*VisualProvider[A-Za-z_]* ' uk.h | head -5
+            echo '~~~'
+            echo "### battery code"; echo '~~~'
+            for s in '-[_UIBatteryView _batteryFillColor]' '-[_UIStatusBarBatteryView _batteryFillColor]' '-[_UIStaticBatteryView _batteryFillColor]' '-[_UIBatteryView _updateFillColor]' '-[_UIBatteryView setChargingState:]' '-[_UIStatusBarBatteryItem applyUpdate:toDisplayItem:]' '+[_UIStatusBarVisualProvider_Phone class]' '-[_UIStatusBar_Base _prepareVisualProviderIfNeeded]' '+[_UIStatusBar _visualProviderClassForScreen:visualProviderInfo:]' '+[_UIStatusBarVisualProvider_Phone visualProviderSubclassForScreen:visualProviderInfo:]'; do slim "$s" 90; done | head -c 40000
+            grep -E '^[-+]\[_UIStatusBar(_Base)? [^]]*[Vv]isualProvider' uk.h | head
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
