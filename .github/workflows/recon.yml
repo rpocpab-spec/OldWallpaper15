@@ -275,44 +275,14 @@ jobs:
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: iOS 13 dynamic tile and volume
+      - name: iOS 13 dynamic tile image
         if: matrix.ios == '13.4.1'
         run: |
           set +e; set -u
           cd w; . ./lib.sh
-          one() { echo "=== $1"; dis13 "$1" < /dev/null | grep -vE '^(mov +x[0-9]+, x|mov +fp, fp|ldp +(fp|x))|adrp +x8, 0x1[bc]' | head -${2:-260}; }
+          one() { echo "=== $1"; dis13 "$1" < /dev/null | grep -vE '^(mov +x[0-9]+, x|mov +fp, fp|ldp +(fp|x))|adrp +x8, 0x1[bc]' | head -${2:-120}; }
           {
-            echo "### tile names"; echo '~~~'
-            grep -E '^[-+]\[WS' ws.h | sed 's/;$//' | grep -iE 'dynamic|procedural|thumb|categor|collection|previewimage|representative' | sort -u | tee ws.sym | head -60
-            echo '~~~'
-            echo "### tile code"; echo '~~~'
-            grep -iE 'dynamic|procedural|thumb|previewimage|representative|_configure|setupCollection|loadCollection|tableView:cellForRow' ws.sym | head -14 | while IFS= read -r s; do one "$s" 200; done
-            echo '~~~'
-            echo "### tile files"; echo '~~~'
-            find mnt/System/Library/PrivateFrameworks/Settings/WallpaperSettings.framework mnt/System/Library/PreferenceBundles/Wallpaper*.bundle mnt/System/Library/ProceduralWallpaper -type f 2>/dev/null | grep -v lproj | head -60
-            for c in $(find mnt/System/Library/PrivateFrameworks/Settings/WallpaperSettings.framework mnt/System/Library/PreferenceBundles/Wallpaper*.bundle mnt/System/Library/ProceduralWallpaper -name Assets.car 2>/dev/null); do echo "== $c"; xcrun assetutil -I "$c" | grep -E '"Name"' | sort -u | head -60; done
-            echo '~~~'
-            echo "### volume"; echo '~~~'
-            ipsw class-dump "$D" /System/Library/PrivateFrameworks/MediaControls.framework/MediaControls > mc13.h 2>/dev/null
-            grep -E '^[-+]\[MediaControls[A-Za-z]*(Volume|Transport|Route|Routing)[A-Za-z]* ' mc13.h | sed 's/;$//' | grep -iE 'init|image|thumb|style|layout' | head -12 | tee vol.sym
-            head -8 vol.sym | while IFS= read -r s; do one "$s" 150; done
-            echo '~~~'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: iOS 17 slider touches
-        if: matrix.ios == '17.4.1'
-        run: |
-          set +e; set -u
-          cd w; . ./lib.sh
-          one() { echo "=== $1"; dis13 "$1" < /dev/null | grep -vE '^(mov +x[0-9]+, x|mov +fp, fp|ldp +fp)|^adrp +x[0-9]+, 0x1|Claim' | head -${2:-220}; }
-          {
-            echo "### slider classes"; echo '~~~'
-            for k in $(grep -hE '^@interface [A-Za-z]*(Slider)[A-Za-z]*' mc.h | awk '{print $2}' | head -8) MRUNowPlayingVolumeControlsView MRUNowPlayingTimeControlsView CSAdjunctItemView; do echo "--- $k"; { block mc.h $k; block cs.h $k; } | grep -vE '@property|^ *$' | head -60; done
-            echo '~~~'
-            echo "### gesture names"; echo '~~~'
-            grep -hE '^[-+]\[' mc.h cs.h | sed 's/;$//' | grep -E 'gestureRecognizer|GestureRecognizer|touchesBegan|beginTracking|ouchDeliver|cancelTouches|HostGesture|hostGesture' | grep -E '^[-+]\[(MRU|CSAdjunct|CSNowPlaying|CSActivity|CSMedia|CSCoverSheetViewController|CSScroll)' | sort -u | head -60 | tee g.sym
-            echo '~~~'
-            echo "### gesture code"; echo '~~~'
-            grep -E 'MRUSlider|MRUNowPlayingVolume|MRUNowPlayingTime|CSAdjunct|CSScroll' g.sym | head -14 | while IFS= read -r s; do one "$s" 130; done
+            echo "### tile image"; echo '~~~'
+            one '-[WSBundleCollectionOptionView _imageForButtonForCurrentInterfaceStyle]'
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
