@@ -141,30 +141,30 @@ jobs:
           rm -rf fs
           du -sh root/*
 
-      - name: iOS 13 wallpaper previews
+      - name: iOS 13 thumbnail status bar
         run: |
           set +e; set -u
           cd w; . ./lib.sh
           W=/System/Library/PrivateFrameworks/Settings/WallpaperSettings.framework/WallpaperSettings
-          ipsw class-dump "$D" "$W" > ws.h 2>/dev/null
-          for f in SpringBoardUIServices SpringBoardFoundation PhotoLibrary PhotosUICore PhotoLibraryServices SpringBoard UIKitCore PrototypeTools PhotoLibraryServices; do [ -s "wp-$f.h" ] || ipsw class-dump "$D" "/System/Library/PrivateFrameworks/$f.framework/$f" > "wp-$f.h" 2>/dev/null; done
-          ipsw class-dump "$D" /System/Library/Frameworks/PhotosUI.framework/PhotosUI > wp-PhotosUI.h 2>/dev/null
-          cat ws.h wp-*.h > all.h
+          for f in SpringBoard SpringBoardUIServices SpringBoardFoundation SpringBoardUI SpringBoardHome; do ipsw class-dump "$D" "/System/Library/PrivateFrameworks/$f.framework/$f" > "sb-$f.h" 2>/dev/null; done
+          cat sb-*.h > all.h
           {
-            echo "### wallpaper settings classes"; echo '~~~'
-            grep -hE '^@interface' ws.h | awk '{print $2" : "$4}' | sort -u
-            grep -hE '^[-+]\[(WS|Wallpaper)' ws.h | sed 's/;$//' | sort -u | grep -vE 'cxx_' | head -400
-            echo "== battery and status bar"
-            grep -hE '^[-+]\[' all.h | sed 's/;$//' | sort -u | grep -iE '(wallpaper|preview|fake|thumbnail|lockscreen).*(battery|statusbar)|(battery|statusbar).*(wallpaper|preview|fake|thumbnail)' | head -80
+            echo "### preview views"; echo '~~~'
+            grep -hE '^[-+]\[SB[A-Za-z]*(PreviewView|WallpaperPreview[A-Za-z]*)[ (]' all.h | sed 's/;$//' | sort -u > u.txt
+            cat u.txt
+            grep -E 'StatusBar|[Bb]attery|PreviewView\]|layoutSubviews|initWithFrame' u.txt > v.txt
+            while IFS= read -r s; do echo "=== $s"; dis13 "$s" | head -300; done < v.txt | head -c 300000
             echo '~~~'
-          } >> "$GITHUB_STEP_SUMMARY"
-          {
-            echo "### wallpaper settings code"; echo '~~~'
-            for s in '___58-[WallpaperAlbumListTableViewControllerSpec thumbnailSize]_block_invoke' '-[WSBundleCollectionsTableViewCell _configureView]' '-[WSBundleCollectionsTableViewCell addViewForBundleCollection:]' '-[WSBundleCollectionOptionView _configureView]'; do echo "=== $s"; dis13 "$s" | head -420; done
-            { grep -hE '^[-+]\[' ws.h | sed 's/;$//' | grep -iE 'preview|battery|statusbar|snapshot|heightFor|cellFor|canonical' | grep -E '^-\[(WS|Wallpaper)'
-              grep -hE '^[-+]\[' all.h | sed 's/;$//' | grep -iE '(wallpaper|preview|fake|thumbnail|lockscreen).*(battery|statusbar)|(battery|statusbar).*(wallpaper|preview|fake|thumbnail)' | head -30
-              grep -hE '^[-+]\[PUAlbumListTableViewController[ (]' all.h | sed 's/;$//' | grep -iE 'heightFor|thumbnail|rowHeight|configureCell'; } | sort -u > u.txt
-            wc -l < u.txt
-            while IFS= read -r s; do echo "=== $s"; dis13 "$s" | head -230; done < u.txt | head -c 520000
+            echo "### swift screen"; echo '~~~'
+            ipsw dyld extract "$D" "$W" -o ext >/dev/null 2>&1
+            B=$(find ext -type f -name WallpaperSettings | head -1); echo "bin=$B"
+            strings -a "$B" | grep -iE 'battery|capacity|statusbar|PreviewView|carrier|cellular|wifi|signal' | sort -u | head -80
+            ipsw dyld macho --help 2>&1 | head -60
+            ipsw dyld disass --help 2>&1 | head -60
+            echo '~~~'
+            echo "### swift code"; echo '~~~'
+            ipsw dyld disass "$D" --image "$W" > sw.txt 2>sw.err; wc -l sw.txt; head -5 sw.err
+            python3 annotate.py "$D" < sw.txt | full > swa.txt
+            grep -n -iE -B14 -A14 'capacity|battery|cellular|wifientry|PreviewView|statusbar' swa.txt | head -c 260000
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
