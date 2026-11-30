@@ -629,6 +629,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: static battery view
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -640,5 +641,50 @@ jobs:
             grep -E '^@interface (_UIStaticBatteryView|_UIStatusBarStaticBatteryView|_UIBatteryView)' ui.h
             grep -E '^[-+]\[(_UIStaticBatteryView|_UIStatusBarStaticBatteryView) ' ui.all > m.txt; cat m.txt
             while IFS= read -r s; do code "$s" 90; done < m.txt | head -c 40000
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: hang stack symbols
+        if: matrix.ios == '17.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          {
+            echo "### hang stack"; echo '~~~'
+            n=0
+            for a in 0x18983da90 0x18988d854 0x18988d7b8 0x18a4687ec 0x18a468514 0x18a468080 0x18a467f9c 0x1898595b0 0x189859424 0x189848790 0x189848660 0x1898485d8 0x18a43b7e0 0x18a439ccc 0x1afd3bdb0 0x18a4550f8 0x18987fe30 0x18a4581a8 0x18a484b38 0x1afd3cad4 0x1afde4204 0x1afde3fa4 CC12_NowPlayingView 0x18a439e20 0x1afdf1180 CC12_ControlCenterView 0x1afdccc0c 0x18a4a8000 0x18a4a597c 0x18b6a34c0 0x1afdc42ac 0x1afdcca40 0x1afda889c 0x1afda6edc 0x1afda46b0 0x1afdcdab8 0x1afdcd984 0x18a54ba78 0x18a54b568 0x18a54abf8 0x18b23ecc8 0x18b23d1b8 0x18a5f0ee8 0x18a6ca8c8 0x18a6c9f54 0x18a6c9edc 0x18a4a73f0 0x18a4a6b88 0x18a4a61f4 0x18a488704; do
+              case "$a" in 0x*) echo "$n $a $(ipsw dyld a2s "$D" "$a" 2>&1 | tail -1 | cut -c1-200)";; *) echo "$n $a";; esac
+              n=$((n+1))
+            done
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 13 button highlight and marquee
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          ipsw class-dump "$D" $P/MediaControls.framework/MediaControls > mc13.h 2>mc13.err
+          ipsw class-dump "$D" /System/Library/Frameworks/MediaPlayer.framework/MediaPlayer > mp13.h 2>mp13.err
+          ipsw class-dump "$D" $P/MediaPlayerUI.framework/MediaPlayerUI > mpu13.h 2>mpu13.err
+          methods mc13.h mp13.h mpu13.h > mq.all
+          one() { echo "=== $1"; dis13 "$1" < /dev/null | grep -E ' ;|^bl|^f[a-z]+|^mov.*#|^cb|^b[.]' | grep -vE 'loc_[0-9a-f]+ ;|__stack|claimAutoreleased' | head -$2; }
+          {
+            echo "### classes"; echo '~~~'
+            wc -l mc13.h mp13.h mpu13.h
+            grep -hE '^@interface [A-Za-z_]*(Marquee|MPButton|Transport|HeaderView)[A-Za-z_]*' mc13.h mp13.h mpu13.h
+            for k in MPButton MediaControlsTransportButton MediaControlsTransportStackView MPUMarqueeView MediaControlsHeaderView; do echo "--- $k"; { block mc13.h $k; block mp13.h $k; block mpu13.h $k; } | head -90; done
+            ls mnt/System/Library/PrivateFrameworks/MediaControls.framework mnt/System/Library/PrivateFrameworks/MediaPlayerUI.framework 2>&1 | head -80
+            echo '~~~'
+            echo "### button code"; echo '~~~'
+            grep -E '^-\[(MPButton|MediaControlsTransportButton) ' mq.all | grep -iE 'init|highlight|touch|hold|layoutSubviews|setImage|selected' | while IFS= read -r s; do one "$s" 130; done | head -c 90000
+            grep -E '^-\[MediaControlsTransportStackView ' mq.all | grep -iE 'init|_update.*button|_create|_configure|_transport|image|touch|hold' | while IFS= read -r s; do one "$s" 150; done | head -c 110000
+            echo '~~~'
+            echo "### marquee code"; echo '~~~'
+            grep -E '^[-+]\[MPUMarqueeView ' mq.all | while IFS= read -r s; do one "$s" 220; done | head -c 140000
+            echo '~~~'
+            echo "### header marquee"; echo '~~~'
+            grep -E '^-\[MediaControlsHeaderView ' mq.all | grep -iE 'init|marquee|layoutSubviews|_update' | while IFS= read -r s; do echo "=== $s"; dis13 "$s" < /dev/null | grep -iE -B8 -A8 'marquee' | head -120; done | head -c 70000
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
