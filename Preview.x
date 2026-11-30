@@ -271,14 +271,14 @@ UIView *OWStatusOverlay(CGSize size, BOOL home) {
     box.clipsToBounds = YES;
     UIView *page = OWPageIn(box);
     CGSize screen = page.bounds.size;
-    OWSymbol(page, @"cellularbars", CGRectMake(6, 3, 18, 14));
-    OWSymbol(page, @"wifi", CGRectMake(29, 3, 18, 14));
+    OWSymbol(page, @"wifi", CGRectMake(6, 3, 18, 14));
     // в миниатюре батарея всегда полная
     OWSymbol(page, @"battery.100", CGRectMake(screen.width - 34, 3, 28, 14));
     if (home) {
-        NSDateFormatter *f = [NSDateFormatter new];
-        f.timeStyle = NSDateFormatterShortStyle;
-        [page addSubview:OWText([f stringFromDate:NSDate.date], 12, UIFontWeightSemibold, CGRectMake(screen.width / 2 - 45, 3, 90, 15))];
+        // как в iOS 13.4.1: на миниатюре всегда 9:41
+        NSString *hourFormat = [NSDateFormatter dateFormatFromTemplate:@"j" options:0 locale:NSLocale.currentLocale];
+        NSString *time = [hourFormat containsString:@"a"] ? @"9:41" : @"09:41";
+        [page addSubview:OWText(time, 12, UIFontWeightSemibold, CGRectMake(screen.width / 2 - 45, 3, 90, 15))];
     } else {
         // точка страницы и значок камеры внизу экрана блокировки
         UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(screen.width / 2 - 13, screen.height - 14, 7, 7)];
