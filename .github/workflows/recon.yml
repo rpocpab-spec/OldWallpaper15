@@ -505,6 +505,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: battery colour and bolt placement
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -529,7 +530,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: iOS 13 press blocks and dynamic preview
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -544,5 +545,25 @@ jobs:
             dis13 '-[WKWallpaperBundleImporter _loadWallpapersFromDisk]' < /dev/null > imp.txt
             grep -B3 -A90 -E '^0x[0-9a-f]+:  ; loc_[0-9a-f]+b100' imp.txt | head -130
             grep -n -B6 -A6 'initWithWallpaperType:previewBundle:' imp.txt | tail -60
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: legacy status bar battery placement
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          ipsw class-dump "$D" /System/Library/PrivateFrameworks/UIKitCore.framework/UIKitCore > ui.h 2>ui.err
+          methods ui.h > ui.all
+          short() { echo "=== $1"; dis13 "$1" < /dev/null | grep -E ' ; |mov +w[0-9]+, #|^(cbz|cbnz|tbz|tbnz|b[.])' | grep -vE 'claimAutoreleased|loc_[0-9a-f]+ ;' | sed -E 's/bl\t_objc_msgSend[$]/> /' | head -$2; }
+          {
+            echo "### legacy placement"; echo '~~~'
+            short '-[_UIStatusBarVisualProvider_LegacyPhone orderedDisplayItemPlacementsInRegionWithIdentifier:]' 900 | grep -n . | grep -iE -B14 -A14 'batter|charg|PercentDisplay|iconDisplayIdentifier|region|Trailing' | head -330
+            echo '~~~'
+            echo "### status battery view"; echo '~~~'
+            grep -E '^[-+]\[_UIStatusBarBatteryView ' ui.all | head -90
+            block ui.h _UIStatusBarBatteryView | head -50
+            for s in '-[_UIStatusBarBatteryView _batteryFillColor]' '-[_UIStatusBarBatteryView _shouldShowBolt]' '-[_UIStatusBarBatteryView isLowBattery]' '-[_UIBatteryView isLowBattery]'; do short "$s" 60; done
+            short '-[_UIStatusBarBatteryItem applyUpdate:toDisplayItem:]' 200
+            short '-[_UIStatusBarBatteryItem _create_batteryView]' 40
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
