@@ -166,32 +166,19 @@ jobs:
           hdiutil detach "$PWD/mnt" || true
           rm -rf fs
 
-      - name: iOS 13 status overrides and albums
+      - name: iOS 13 who draws thumbnail status bars
         run: |
           set +e; set -u
           cd w; . ./lib.sh
-          P=/System/Library/PrivateFrameworks
+          for f in SpringBoard SpringBoardFoundation SpringBoardUI SpringBoardUIServices SpringBoardHome; do ipsw class-dump "$D" "/System/Library/PrivateFrameworks/$f.framework/$f" > "sb-$f.h" 2>/dev/null; done
+          cat sb-*.h > all.h
           {
-            echo "### status overrides"; echo '~~~'
-            for f in SpringBoard SpringBoardFoundation SpringBoardUI SpringBoardUIServices SpringBoardHome; do
-              ipsw dyld symaddr "$D" --image "$f" --all 2>/dev/null | grep -F 'sb_setSnapshotOverrides' | head -6 > sym.txt
-              [ -s sym.txt ] || continue
-              echo "== $f"; cat sym.txt
-              A=$(grep -F 'sb_setSnapshotOverridesWithTimeEnabled' sym.txt | grep -Eo '0x[0-9a-f]{9,}' | head -1)
-              echo "addr=$A"; [ -n "$A" ] && ipsw dyld disass "$D" --vaddr "$A" 2>/dev/null | python3 annotate.py "$D" | full | head -420
-              break
-            done
-            echo '~~~'
-            echo "### instructions"; echo '~~~'
-            for s in '___75-[SBSUIWallpaperPreviewView displayInstructionsForEffect:enabled:animated:]_block_invoke' '___75-[SBSUIWallpaperPreviewView displayInstructionsForEffect:enabled:animated:]_block_invoke_2' '___75-[SBSUIWallpaperPreviewView displayInstructionsForEffect:enabled:animated:]_block_invoke_3' '___75-[SBSUIWallpaperPreviewView displayInstructionsForEffect:enabled:animated:]_block_invoke.67' '-[SBSUIWallpaperPreviewView irisWallpaperViewPlaybackStateDidChange:]' '-[SBSUIWallpaperPreviewView _userDidTapOnIrisButton:]' '-[SBSUIWallpaperPreviewViewController userDidTapOnParallaxButton:]' '-[SBSUIWallpaperPreviewViewController userDidTapOnIrisButton:]' '-[SBSUIWallpaperPreviewViewController loadView]' '-[SBFDashBoardViewMetrics suggestedFrameForDateTimeViewInScreenCoordinates:centeredX:]'; do echo "=== $s"; dis13 "$s" | head -260; done
-            echo '~~~'
-            echo "### album list"; echo '~~~'
-            ipsw class-dump "$D" /System/Library/Frameworks/PhotosUI.framework/PhotosUI > pui.h 2>/dev/null
-            ipsw class-dump "$D" $P/PhotosUICore.framework/PhotosUICore > puc.h 2>/dev/null
-            cat pui.h puc.h > all.h
-            grep -hE '^[-+]\[PU(AlbumList|PhotosAlbumList|AlbumListCell|AlbumListTableViewCell|AlbumListViewControllerPhoneSpec|AlbumListViewControllerSpec)[A-Za-z]*[ (]' all.h | sed 's/;$//' | sort -u > u.txt
-            cut -c1-150 u.txt | head -200
-            grep -iE 'Spec .*(thumbnail|height|size|inset|spacing|margin|font)|PhoneSpec .*(configure|height)|TableViewCell .*(layoutSubviews|configure)|heightForRow|configureTableCell' u.txt | head -60 > v.txt
-            while IFS= read -r s; do echo "=== $s"; dis13 "$s" | head -200; done < v.txt | head -c 200000
+            echo "### callers"; echo '~~~'
+            grep -hE '^[-+]\[' all.h | sed 's/;$//' | sort -u | grep -iE '(HomeScreen|LockScreen|Wallpaper)[A-Za-z]*(Preview|Snapshot)|(Preview|Snapshot)[A-Za-z]*(HomeScreen|LockScreen|Wallpaper)|BatteryCapacity|_statusBarOverride' > u.txt
+            wc -l < u.txt; cut -c1-160 u.txt | head -150
+            while IFS= read -r s; do
+              dis13 "$s" > m.txt < /dev/null
+              if grep -qE 'StatusBar|sb_set|[Bb]attery|DataOverrides' m.txt; then echo "=== $s"; head -330 m.txt; fi
+            done < <(head -220 u.txt) | head -c 420000
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
