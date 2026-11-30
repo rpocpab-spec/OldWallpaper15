@@ -332,7 +332,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: iOS 13 which wallpaper the Dynamic tile shows
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -345,5 +345,29 @@ jobs:
             echo "### dynamic symbols"; echo '~~~'; wc -l ws.h wk.h; pick; echo '~~~'
             echo "### dynamic code"; echo '~~~'
             pick | while IFS= read -r s; do echo "=== $s"; dis13 "$s" < /dev/null | grep -E ';|^bl|cbz|cbnz|cmp|^mov.*#' | head -70; done | head -c 600000
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 13 routing button of the small player
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          ipsw class-dump "$D" $P/MediaControls.framework/MediaControls > mc13.h 2>mc13.err
+          methods mc13.h > mc13.all
+          {
+            echo "### routing classes"; echo '~~~'
+            grep -hE '^@interface [A-Za-z_]*(Rout|Corner|Header|Panel|Parent|Container|Module)[A-Za-z_]*' mc13.h | awk '{print $2, $3, $4}' | sort -u
+            for k in MediaControlsHeaderView MediaControlsParentContainerView MediaControlsContainerView; do block mc13.h $k | grep -E '^[-+]|@property' | grep -iE 'rout|corner|launch|layout|style' | head -30; done
+            echo '~~~'
+            echo "### routing assets"; echo '~~~'
+            F=mnt/System/Library/PrivateFrameworks/MediaControls.framework
+            find $F mnt/System/Library/ControlCenter/Bundles/MediaControls*.bundle -type f ! -path '*.lproj/*' | head -80
+            for car in $(find $F -name Assets.car); do xcrun assetutil --info "$car" | grep -E '"(Name|PixelWidth|PixelHeight)"' | paste -sd' ' - | head -c 3000; echo; done
+            for f in $(find $F -name main.caml | grep -iE 'rout|airplay|audio' | head -4); do echo "--- $f"; head -c 3500 "$f"; echo; done
+            echo '~~~'
+            echo "### routing code"; echo '~~~'
+            grep -E '^-\[(MediaControls[A-Za-z]*(HeaderView|ParentContainerView|ContainerView|CornerView|RoutingButtonView|EndpointsViewController|PanelViewController)|MPAVRoutingCornerView|MRPlatterViewController) ' mc13.all | grep -iE 'layoutSubviews|rout|corner|initWithFrame|_updateStyle|setStyle:' | while IFS= read -r s; do echo "=== $s"; dis13 "$s" < /dev/null | grep -E ';|^bl|cbz|cbnz|cmp|^f[a-z]+|^mov.*#' | head -150; done | head -c 600000
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
