@@ -70,7 +70,22 @@ CAR="$WORK/mnt/System/Library/PrivateFrameworks/Settings/DisplayAndBrightnessSet
 [ -f "$CAR" ] || { echo "missing appearance assets" >&2; exit 1; }
 clang -fobjc-arc -framework AppKit "$ROOT/scripts/carpng.m" -o "$WORK/carpng"
 "$WORK/carpng" "$CAR" "$OUT/Appearance"
+# картинка плитки «Dynamic» с экрана выбора обоев
+TILE="$WORK/mnt/System/Library/PrivateFrameworks/Settings/WallpaperSettings.framework/Assets.car"
+[ -f "$TILE" ] || { echo "missing wallpaper settings assets" >&2; exit 1; }
+"$WORK/carpng" "$TILE" "$OUT/Appearance" tile
+# значки плеера iOS 13
+mkdir -p "$OUT/Player"
+GLYPHS="$WORK/mnt/System/Library/CoreServices/CoreGlyphs.bundle/Assets.car"
+[ -f "$GLYPHS" ] || { echo "missing symbol assets" >&2; exit 1; }
+"$WORK/carpng" "$GLYPHS" "$OUT/Player" glyphs
+# в сводку сборки: чтобы посмотреть картинки, не скачивая пакет
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    for f in "$OUT"/Appearance/Motion*.png "$OUT"/Player/*.png; do
+        { echo "### tile $(basename "$f")"; echo '~~~'; sips -Z 200 "$f" --out "$WORK/small.png" >/dev/null; base64 -i "$WORK/small.png"; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
+    done
+fi
 
 hdiutil detach "$WORK/mnt" || true
 rm -rf "$WORK" || true
-ls -l "$OUT/Stills" "$OUT/Live" "$OUT/Appearance"
+ls -l "$OUT/Stills" "$OUT/Live" "$OUT/Appearance" "$OUT/Player"
