@@ -88,6 +88,9 @@ cp -R "$WORK/mnt/System/Library/PrivateFrameworks/MediaControls.framework/AudioR
 test -f "$OUT/Control/AudioRoutingCorner.ca/main.caml"
 # молния справа от батареи при зарядке на iPhone с кнопкой «Домой» (для CC12)
 "$WORK/carpng" "$WORK/mnt/System/Library/PrivateFrameworks/UIKitCore.framework/Artwork.bundle/Assets.car" "$OUT/Control" named Black_lightning
+# крестик развёрнутого уведомления из PlatterKit
+"$WORK/carpng" "$WORK/mnt/System/Library/PrivateFrameworks/PlatterKit.framework/Assets.car" "$OUT/Control" named x
+mv "$OUT/Control/x@2x.png" "$OUT/Control/DismissX@2x.png"
 # значки устройств из списка AirPlay iOS 13 (MediaPlayer.framework), для CC12 и плеера на экране блокировки
 mkdir -p "$OUT/Routes"
 for name in iphone airpods speaker genericBluetooth headphones appleTV homePod; do
@@ -102,6 +105,9 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     done
     { echo "### names Preferences.app"; echo '~~~'; ls "$WORK/mnt/Applications/Preferences.app" | grep -v lproj; xcrun assetutil --info "$WORK/mnt/Applications/Preferences.app/Assets.car" | grep '"Name"' | sort -u; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY" || true
 fi
+# значки разделов настроек iOS 13
+mkdir -p "$OUT/Settings"
+cp "$WORK/mnt/System/Library/PrivateFrameworks/Preferences.framework/iconCache@2x.artwork" "$OUT/Settings/"
 # плитка «Dynamic» в выборе обоев, вариант для экрана 4,7 дюйма
 mkdir -p "$OUT/Dynamic"
 cp "$WORK/mnt/System/Library/ProceduralWallpaper/ProceduralWallpapers.bundle/NewBokeh-Dark-Mixed_thumb-667h.png" "$OUT/Dynamic/tile.png"
