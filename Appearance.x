@@ -244,8 +244,72 @@ static UIImage *OWSunImage(UIImage *current) {
 
 %end
 
+// ---------- Главный список настроек, как в iOS 13.4.1 ----------
+// Названия сверены с Settings.plist из PreferencesUI прошивки 13.4.1. Строки не удаляются из списка,
+// а сжимаются до нуля: так не сбивается нумерация, которую ведёт сама система.
+@interface PSUIPrefsListController : UIViewController
+- (id)specifierAtIndexPath:(NSIndexPath *)path;
+@end
+
+static NSString *OWRootName(id specifier) {
+    if (![specifier respondsToSelector:NSSelectorFromString(@"name")]) return nil;
+    id name = [specifier valueForKey:@"name"];
+    return [name isKindOfClass:NSString.class] ? name : nil;
+}
+
+static BOOL OWRootAbsent(id specifier) {
+    static NSSet *absent;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        absent = [NSSet setWithObjects:@"StandBy", @"Home Screen & App Library", @"Exposure Notifications",
+            @"Режим ожидания", @"Экран «Домой» и библиотека приложений", @"Уведомления о контакте", nil];
+    });
+    NSString *name = OWRootName(specifier);
+    return name && [absent containsObject:name];
+}
+
+static void OWRootRename(id specifier) {
+    static NSDictionary *names;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        BOOL russian = [NSLocale.preferredLanguages.firstObject hasPrefix:@"ru"];
+        names = @{@"Focus": @"Do Not Disturb", @"Privacy & Security": @"Privacy", @"Siri": @"Siri & Search",
+            @"App Store": russian ? @"iTunes Store и App Store" : @"iTunes & App Store",
+            @"Passwords": @"Passwords & Accounts",
+            @"Фокусирование": @"Не беспокоить", @"Конфиденциальность и безопасность": @"Конфиденциальность",
+            @"Пароли": @"Пароли и учетные записи"};
+    });
+    NSString *name = OWRootName(specifier);
+    NSString *old = name ? names[name] : nil;
+    if (old) [specifier setValue:old forKey:@"name"];
+}
+
+%group OWRoot
+
+%hook PSUIPrefsListController
+- (double)tableView:(UITableView *)table heightForRowAtIndexPath:(NSIndexPath *)path {
+    double height = %orig;
+    return OWRootAbsent([self specifierAtIndexPath:path]) ? 0.0 : height;
+}
+- (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
+    id specifier = [self specifierAtIndexPath:path];
+    OWRootRename(specifier);
+    UITableViewCell *cell = %orig;
+    // ячейки переиспользуются, поэтому видимость задаётся каждый раз
+    cell.hidden = OWRootAbsent(specifier);
+    return cell;
+}
+%end
+
+%end
+
 %ctor {
     if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.Preferences"]) return;
+    dlopen("/System/Library/PrivateFrameworks/Settings/PreferencesUI.framework/PreferencesUI", RTLD_NOW);
+    dlopen("/System/Library/PrivateFrameworks/PreferencesUI.framework/PreferencesUI", RTLD_NOW);
+    if (NSClassFromString(@"PSUIPrefsListController")) {
+        %init(OWRoot);
+    }
     // страница подгружается настройками позже, поэтому загружаем её библиотеку заранее
     if (!dlopen("/System/Library/PrivateFrameworks/Settings/DisplayAndBrightnessSettings.framework/DisplayAndBrightnessSettings", RTLD_NOW)) return;
     %init(OWDisplay);
