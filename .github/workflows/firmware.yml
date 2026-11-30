@@ -1,0 +1,133 @@
+# Разбор прошивки один раз: тексты лежат только в кэше Actions, искать по ним — fwsearch.yml.
+name: firmware
+on: workflow_dispatch
+jobs:
+  db:
+    runs-on: macos-15-intel
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        ios: ['13.4.1', '17.4.1']
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Already built
+        id: db
+        uses: actions/cache/restore@v4
+        with:
+          path: fwdb
+          key: fwdb-${{ matrix.ios }}-v1
+          lookup-only: true
+
+      - name: Restore firmware cache
+        id: dsc
+        if: steps.db.outputs.cache-hit != 'true' && matrix.ios == '17.4.1'
+        uses: actions/cache@v4
+        with:
+          path: w/out
+          key: dsc-se2020-${{ matrix.ios }}-v1
+
+      - name: Get firmware
+        if: steps.db.outputs.cache-hit != 'true'
+        run: |
+          set -eu
+          brew tap blacktop/tap
+          brew trust --formula blacktop/tap/ipsw blacktop/tap/ipsw-frida || true
+          brew install blacktop/tap/ipsw && ipsw version
+          mkdir -p w fwdb && cd w
+          if [ "${{ matrix.ios }}" = "13.4.1" ] || [ "${{ steps.dsc.outputs.cache-hit }}" != "true" ]; then
+            URL=$(ipsw download ipsw --device iPhone12,8 --version ${{ matrix.ios }} --urls | grep -Eo 'https?://[^ "]+\.ipsw' | head -1)
+            case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*|http://updates-http.cdn-apple.com/*|http://*.apple.com/*) ;; *) echo "not an Apple URL: $URL"; exit 1;; esac
+            if [ "${{ matrix.ios }}" = "13.4.1" ]; then
+              curl -fsSL --retry 3 -o fw.ipsw "$URL"
+              DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1, $4}' | sort -n | tail -1 | awk '{print $2}')
+              unzip -q fw.ipsw "$DMG" -d fs && rm fw.ipsw
+              mkdir -p mnt out
+              hdiutil attach "fs/$DMG" -mountpoint "$PWD/mnt" -nobrowse -readonly
+              cp mnt/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e out/
+            else
+              ipsw extract --dyld --dyld-arch arm64e --remote "$URL" -o out
+            fi
+          fi
+          D=$(find out -name dyld_shared_cache_arm64e | head -1)
+          test -n "$D"
+          echo "D=$PWD/$D" >> "$GITHUB_ENV"
+
+      - name: Index of pictures and settings files
+        if: steps.db.outputs.cache-hit != 'true' && matrix.ios == '13.4.1'
+        run: |
+          set -u
+          cd w
+          cat > car.py <<'PY'
+          import json, sys
+          try: items = json.load(sys.stdin)
+          except Exception: sys.exit(0)
+          seen = set()
+          for it in items:
+              name = it.get('Name') or it.get('RenditionName')
+              row = '%s\t%s\t%sx%s@%s' % (sys.argv[1], name, it.get('PixelWidth'), it.get('PixelHeight'), it.get('Scale'))
+              if name and row not in seen:
+                  seen.add(row); print(row)
+          PY
+          find mnt -name '*.car' | while IFS= read -r c; do xcrun assetutil --info "$c" 2>/dev/null | python3 car.py "${c#mnt}"; done > ../fwdb/assets.txt
+          find mnt/System/Library mnt/Applications -type f \( -name '*.png' -o -name '*.pdf' \) | sed 's/^mnt//' > ../fwdb/pictures.txt
+          for p in mnt/System/Library/PrivateFrameworks/PreferencesUI.framework/*.plist mnt/Applications/Preferences.app/*.plist; do
+            echo "=== ${p#mnt}"; plutil -p "$p"
+          done > ../fwdb/settings-plists.txt 2>/dev/null || true
+          wc -l ../fwdb/*
+
+      - name: Class dumps and disassembly
+        if: steps.db.outputs.cache-hit != 'true'
+        run: |
+          set -u
+          cd w
+          awk "/cat > annotate.py <<'PY'/{p=1;next} p&&/^ *PY\$/{exit} p" ../.github/workflows/recon.yml | sed 's/^          //' > annotate.py
+          python3 -c "compile(open('annotate.py').read(),'a','exec')" && test -s annotate.py
+          P=/System/Library/PrivateFrameworks
+          F=/System/Library/Frameworks
+          LIST="$P/PlatterKit.framework/PlatterKit
+          $P/UserNotificationsUIKit.framework/UserNotificationsUIKit
+          $P/UserNotificationsKit.framework/UserNotificationsKit
+          $P/MediaControls.framework/MediaControls
+          $P/CoverSheet.framework/CoverSheet
+          $P/ControlCenterUIKit.framework/ControlCenterUIKit
+          $P/ControlCenterUI.framework/ControlCenterUI
+          $P/SpringBoardUIServices.framework/SpringBoardUIServices
+          $P/SpringBoardFoundation.framework/SpringBoardFoundation
+          $P/Preferences.framework/Preferences
+          $P/PreferencesUI.framework/PreferencesUI
+          $P/Settings/WallpaperSettings.framework/WallpaperSettings
+          $P/Settings/DisplayAndBrightnessSettings.framework/DisplayAndBrightnessSettings
+          $F/MediaPlayer.framework/MediaPlayer
+          $F/PhotosUI.framework/PhotosUI
+          $P/SpringBoard.framework/SpringBoard"
+          for path in $LIST; do
+            name=${path##*/}
+            ipsw class-dump "$D" "$path" > "../fwdb/$name.h" 2>/dev/null || true
+            echo "$name: $(wc -l < ../fwdb/$name.h) header lines"
+          done
+          if [ "${{ matrix.ios }}" = "13.4.1" ]; then
+            end=$(( $(date +%s) + 6600 ))
+            for path in $LIST; do
+              name=${path##*/}
+              left=$(( end - $(date +%s) ))
+              [ $left -gt 60 ] || { echo "no time for $name"; continue; }
+              [ $left -lt 1800 ] || left=1800
+              start=$(date +%s)
+              perl -e 'alarm shift; exec @ARGV' $left ipsw dyld disass "$D" --image "$path" --cache "$PWD/dsc.a2s" --force 2>"$name.err" \
+                | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' \
+                | grep -Ev '^(pacibsp|autibsp|nop)|objc_(retain|release|autorelease|unsafeClaim)|stack_chk' | cut -c1-200 > "../fwdb/$name.s"
+              echo "$name: $(wc -l < ../fwdb/$name.s) lines, $(( $(date +%s) - start )) s"
+              tail -3 "$name.err"
+            done
+          fi
+          ls -l ../fwdb
+          { echo "### database ${{ matrix.ios }}"; echo '~~~'; cd ../fwdb && wc -l *; du -sh .; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save database
+        if: steps.db.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: fwdb
+          key: fwdb-${{ matrix.ios }}-v1
