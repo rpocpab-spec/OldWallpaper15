@@ -432,6 +432,13 @@ static CGFloat OWBottom(UIView *view, UIView *list) {
     return bottom;
 }
 
+// после удаления из «View» надпись сначала стоит на месте и только потом поднимается
+static CFTimeInterval sOlderHeld;
+
+void OWOlderHold(NSTimeInterval seconds) {
+    sOlderHeld = CACurrentMediaTime() + seconds;
+}
+
 BOOL OWOwnOlder(void) {
     return sList != nil && OWOlderCount() == 0;
 }
@@ -452,6 +459,7 @@ static void OWOlderUpdate(void) {
         return;
     }
     BOOL fresh = !sOlder || sOlder.hidden || sOlder.superview != host;
+    if (!fresh && CACurrentMediaTime() < sOlderHeld) return;
     if (!sOlder) {
         // iOS 13: стиль Body (17 pt), 20 pt ниже предыдущего
         sOlder = OWLabel(@"No Older Notifications", 17, UIColor.whiteColor);
@@ -491,8 +499,8 @@ static void OWOlderUpdate(void) {
         sOlder.frame = frame;
         return;
     }
-    // снято по кадрам записи iOS 13: 0,3 с с плавным разгоном и торможением
-    [UIView animateWithDuration:0.3 delay:0
+    // снято по кадрам записи iOS 13: 0,35 с с плавным разгоном и торможением
+    [UIView animateWithDuration:0.35 delay:0
         options:UIViewAnimationOptionCurveEaseInOut | UIViewAnimationOptionBeginFromCurrentState
             | UIViewAnimationOptionAllowUserInteraction
         animations:^{ sOlder.frame = frame; } completion:nil];
