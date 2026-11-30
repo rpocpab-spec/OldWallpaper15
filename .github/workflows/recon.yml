@@ -961,7 +961,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: iOS 13 View removal, full code
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -991,3 +991,19 @@ jobs:
             part "list owners" '^-\[NCNotification(StructuredListViewController|ListViewController|MasterList|StructuredSectionList|GroupList|RootList|CombinedListViewController) [^]]*(executeAction|removeNotificationRequest|_removeSection|_removeNotification|shouldFinishLongLook|didDismissLongLook|willDismissLongLook|_updateNoOlder|_updateHasContent|_revealHint)' 140 90000
           } >> "$GITHUB_STEP_SUMMARY"
           echo done
+
+      - name: iOS 17 module expansion
+        if: matrix.ios == '17.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          ipsw class-dump "$D" $P/ControlCenterUI.framework/ControlCenterUI > ccui.h 2>ccui.err
+          methods ccui.h > cc.all
+          grep -E '^-\[CCUI(ContentModuleContainerViewController|ContentModuleContainerView|ModuleCollectionViewController) ' cc.all | grep -E '[Ee]xpan|[Cc]lick|[Pp]ress|[Ii]nteraction|ShouldBegin|shouldBegin|canBegin|[Gg]esture|[Rr]ecognizer|[Pp]review|ontextMenu' > ex.txt
+          {
+            echo "### expansion methods"; echo '~~~'; cat ex.txt; echo '~~~'
+            echo "### expansion code"; echo '~~~'
+            grep -E '^-\[CCUIContentModuleContainerViewController (expandModule|clickPresentation[^]]*(ShouldBegin|shouldBegin|previewForHighlighting|shouldPresent)|viewDidLoad|_handle[^]]*(Press|Tap|Click)|_?canExpand)' cc.all | while IFS= read -r s; do echo "=== $s"; dis "$s" < /dev/null | grep -E ' ;|^cb|^cmp|^b[.]|^tb' | grep -vE 'claimAutoreleased|__stack' | cut -c1-140 | head -120; done | head -c 60000
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
