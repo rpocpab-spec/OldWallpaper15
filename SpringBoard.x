@@ -319,12 +319,13 @@ static void OWDumpView(UIView *view, NSInteger depth, NSMutableString *out) {
 }
 
 NSString *OWNotificationsReport(void);
+NSString *OWPlayerReport(void);
 
 static void OWWriteReport(void) {
     sOWReady = YES;
     OWCopyIcons(YES);
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"OW15 1.5.8 SB, iOS %@\n", UIDevice.currentDevice.systemVersion];
+    [out appendFormat:@"OW15 1.5.9 SB, iOS %@\n", UIDevice.currentDevice.systemVersion];
     [out appendFormat:@"lockImg=%d homeImg=%d lockShown=%d\n", sOWLock != nil, sOWHome != nil, sOWLockShown];
     [out appendFormat:@"dim=%d night=%d bubblesLock=%d bubblesHome=%d\n", sOWDim, OWSystemDark(), sOWLockBokeh != nil, sOWHomeBokeh != nil];
     [out appendFormat:@"tiltLock=%d tiltHome=%d icons=%ld\n", sOWLockTilt, sOWHomeTilt, (long)sOWIcons];
@@ -347,6 +348,7 @@ static void OWWriteReport(void) {
         }
     }
     [out appendString:OWNotificationsReport()];
+    [out appendString:OWPlayerReport()];
     [out writeToFile:[kOWDir stringByAppendingPathComponent:@"status.txt"] atomically:YES
             encoding:NSUTF8StringEncoding error:nil];
 }
