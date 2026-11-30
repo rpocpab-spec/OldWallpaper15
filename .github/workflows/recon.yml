@@ -130,5 +130,6 @@ jobs:
             P='SBSUIWallpaperPreviewView'
             P='SBSUIWallpaperPreviewView'
             for x in "___75-[$P displayInstructionsForEffect:enabled:animated:]_block_invoke.266" "___75-[$P displayInstructionsForEffect:enabled:animated:]_block_invoke_2.267" "___75-[$P displayInstructionsForEffect:enabled:animated:]_block_invoke_3"; do echo "=== $x"; dis13 "$x" < /dev/null | head -120; done
+            for x in '-[SBSUIWallpaperPreviewViewController setMotionEnabled:updateParallaxOnWallpaperView:]'; do echo "=== $x"; dis13 "$x" < /dev/null | head -150; done
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
