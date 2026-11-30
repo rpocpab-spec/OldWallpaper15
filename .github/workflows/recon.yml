@@ -2,7 +2,7 @@ name: recon
 on: workflow_dispatch
 jobs:
   recon:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 90
     strategy:
       fail-fast: false
