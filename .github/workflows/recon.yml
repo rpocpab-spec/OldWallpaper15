@@ -14,7 +14,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: w/out
-          key: dsc-iPhone12,8-${{ matrix.ios }}-v1
+          key: dsc-se2020-${{ matrix.ios }}-v1
 
       - name: Install ipsw
         run: brew install blacktop/tap/ipsw && ipsw version
