@@ -197,8 +197,10 @@ static UIImage *OWSunImage(UIImage *current) {
     NSString *text = current.description;
     NSString *name = [text containsString:@"sun.min"] ? @"LessBright" : [text containsString:@"sun.max"] ? @"MoreBright" : nil;
     if (!name) return nil;
-    return [UIImage imageWithContentsOfFile:[kOWAppearance stringByAppendingPathComponent:
+    UIImage *old = [UIImage imageWithContentsOfFile:[kOWAppearance stringByAppendingPathComponent:
         [name stringByAppendingString:@"@2x.png"]]];
+    // серый в обеих темах, каким бы ни был цвет самой картинки
+    return [old imageWithTintColor:UIColor.systemGrayColor renderingMode:UIImageRenderingModeAlwaysOriginal];
 }
 
 // на iOS 13 полоска ползунка вдвое уже, чем на iOS 17
