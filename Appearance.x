@@ -108,10 +108,10 @@ static char kOWCheckKey;
 @end
 
 @implementation OW13Check
-// круг 21,5 pt; как на iOS 13, кольцо тонкое и цвета tertiaryLabel, форма галочки снята со скриншота
+// круг 22 pt; как на iOS 13, кольцо тонкое и цвета tertiaryLabel, форма галочки снята со скриншота
 - (void)drawRect:(CGRect)rect {
     CGPoint c = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
-    CGRect circle = CGRectMake(c.x - 10.75, c.y - 10.75, 21.5, 21.5);
+    CGRect circle = CGRectMake(c.x - 11, c.y - 11, 22, 22);
     if (!self.on) {
         UIBezierPath *ring = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(circle, 0.5, 0.5)];
         ring.lineWidth = 1;
@@ -122,10 +122,10 @@ static char kOWCheckKey;
     [UIColor.systemBlueColor setFill];
     [[UIBezierPath bezierPathWithOvalInRect:circle] fill];
     UIBezierPath *mark = [UIBezierPath bezierPath];
-    [mark moveToPoint:CGPointMake(c.x - 6, c.y + 0.75)];
-    [mark addLineToPoint:CGPointMake(c.x - 2.75, c.y + 3.75)];
-    [mark addLineToPoint:CGPointMake(c.x + 5, c.y - 3.75)];
-    mark.lineWidth = 1.15;
+    [mark moveToPoint:CGPointMake(c.x - 6.4, c.y + 0.6)];
+    [mark addLineToPoint:CGPointMake(c.x - 2.85, c.y + 3.8)];
+    [mark addLineToPoint:CGPointMake(c.x + 5.4, c.y - 4.1)];
+    mark.lineWidth = 1.35;
     // галочка того же цвета, что и фон строки
     [UIColor.secondarySystemGroupedBackgroundColor setStroke];
     [mark stroke];
@@ -146,7 +146,17 @@ static UIFont *OWTimeFont(void) {
     return font;
 }
 
+// на iOS 13 левая миниатюра с подписью и кружком стоит на 1 pt правее, правая — на 2 pt
+static void OWShiftOption(UIView *view) {
+    UIView *cell = view.superview;
+    while (cell && ![cell isKindOfClass:UITableViewCell.class]) cell = cell.superview;
+    if (!cell) return;
+    CGFloat x = [view.superview convertPoint:view.center toView:cell].x;
+    view.transform = CGAffineTransformMakeTranslation(x > cell.bounds.size.width / 2 ? 2 : 1, 0);
+}
+
 static void OWStyleOption(DBSDeviceAppearanceOptionView *view) {
+    OWShiftOption(view);
     if ([view respondsToSelector:@selector(_timeLabel)]) {
         UILabel *time = [view _timeLabel];
         UIFont *font = OWTimeFont();
@@ -171,7 +181,8 @@ static void OWStyleOption(DBSDeviceAppearanceOptionView *view) {
     if (check.superview != view) [view addSubview:check];
     original.alpha = 0;
     CGRect box = [original convertRect:original.bounds toView:view];
-    check.frame = CGRectMake(CGRectGetMidX(box) - 12, CGRectGetMidY(box) - 12, 24, 24);
+    // кружок на iOS 13 на 2 pt выше
+    check.frame = CGRectMake(CGRectGetMidX(box) - 12, CGRectGetMidY(box) - 14, 24, 24);
     check.on = view.traitCollection.userInterfaceStyle == (view.appearanceOption == 1 ? 2 : 1);
     [check setNeedsDisplay];
 }
@@ -218,6 +229,12 @@ static UIImage *OWSunImage(UIImage *current) {
 %end
 
 %hook DBSSettingsController
+// ячейка с миниатюрами на iOS 13 на 4 pt ниже, чем получается на iOS 17
+- (double)tableView:(UITableView *)table heightForRowAtIndexPath:(NSIndexPath *)path {
+    double height = %orig;
+    if (path.section == 0 && path.row == 0) return height > 150 ? height - 4 : 211;
+    return height;
+}
 - (id)specifiers {
     id specifiers = %orig;
     OWFilter(specifiers);
