@@ -570,6 +570,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: battery group and charging view
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -586,5 +587,20 @@ jobs:
             code '___44-[_UIStatusBarBatteryView _batteryFillColor]_block_invoke_2' 40
             code '___44-[_UIStatusBarBatteryView _batteryFillColor]_block_invoke_3' 40
             code '-[_UIStatusBarBatteryView _batteryFillColor]' 80
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: legacy provider battery calls
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          {
+            echo "### legacy battery calls"; echo '~~~'
+            for s in '-[_UIStatusBarVisualProvider_LegacyPhone orderedDisplayItemPlacementsInRegionWithIdentifier:]' '-[_UIStatusBarVisualProvider_LegacyPhone itemCreated:]' '-[_UIStatusBarVisualProvider_LegacyPhone willUpdateWithData:]'; do
+              echo "=== $s"
+              dis13 "$s" < /dev/null | grep -E ' ; |^bl|^mov[[:space:]]' | grep -vE 'claimAutoreleased|_objc_(store|copy)|loc_[0-9a-f]+ ;' > p.txt
+              wc -l < p.txt
+              grep -B4 -A12 -E 'BatteryItem|BatteryGroup|chargingDisplayIdentifier|IconDisplayIdentifier|iconDisplayIdentifier' p.txt | head -330
+            done
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
