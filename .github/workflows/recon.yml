@@ -141,30 +141,44 @@ jobs:
           rm -rf fs
           du -sh root/*
 
-      - name: iOS 13 thumbnail status bar
+      - name: Restore preview strings cache
+        id: str
+        uses: actions/cache@v4
+        with:
+          path: w/res
+          key: strings-se2020-${{ matrix.ios }}-v1
+
+      - name: Copy preview strings from the firmware
+        if: steps.str.outputs.cache-hit != 'true'
+        run: |
+          set -u
+          mkdir -p w && cd w
+          URL=$(ipsw download ipsw --device iPhone12,8 --version ${{ matrix.ios }} --urls | grep -Eo 'https?://[^ "]+\.ipsw' | head -1)
+          case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*|http://updates-http.cdn-apple.com/*|http://*.apple.com/*) ;; *) echo "not an Apple URL: $URL"; exit 1;; esac
+          curl -fsSL --retry 3 -o fw.ipsw "$URL"
+          DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1, $4}' | sort -n | tail -1 | awk '{print $2}')
+          unzip -q fw.ipsw "$DMG" -d fs && rm fw.ipsw
+          mkdir -p mnt res
+          hdiutil attach "fs/$DMG" -mountpoint "$PWD/mnt" -nobrowse -readonly
+          F=mnt/System/Library/PrivateFrameworks/SpringBoardUIServices.framework
+          for l in en English ru; do [ -d "$F/$l.lproj" ] && cp -R "$F/$l.lproj" "res/$l.lproj"; done
+          ls "$F" | head -80 > res/files.txt
+          hdiutil detach "$PWD/mnt" || true
+          rm -rf fs
+
+      - name: iOS 13 thumbnail overrides
         run: |
           set +e; set -u
           cd w; . ./lib.sh
-          W=/System/Library/PrivateFrameworks/Settings/WallpaperSettings.framework/WallpaperSettings
           for f in SpringBoard SpringBoardUIServices SpringBoardFoundation SpringBoardUI SpringBoardHome; do ipsw class-dump "$D" "/System/Library/PrivateFrameworks/$f.framework/$f" > "sb-$f.h" 2>/dev/null; done
           cat sb-*.h > all.h
           {
-            echo "### preview views"; echo '~~~'
-            grep -hE '^[-+]\[SB[A-Za-z]*(PreviewView|WallpaperPreview[A-Za-z]*)[ (]' all.h | sed 's/;$//' | sort -u > u.txt
+            echo "### preview strings"; echo '~~~'
+            for p in res/*.lproj/*.strings; do case "$p" in *SpringBoardUIServices*) echo "== $p"; plutil -p "$p" | grep -E 'WALLPAPER|IRIS|PARALLAX|PERSPECTIVE';; esac; done
+            echo '~~~'
+            echo "### overrides"; echo '~~~'
+            grep -hE '^[-+]\[' all.h | sed 's/;$//' | sort -u | grep -E 'sb_setSnapshotOverrides|^-\[SBSUIWallpaperPreviewView (_layoutIrisInstructionLabels|_layoutDateView|displayInstructionsForEffect|_fadeOutInstructions)|^-\[_SBUIWallpaperInstructionView ' > u.txt
             cat u.txt
-            grep -E 'StatusBar|[Bb]attery|PreviewView\]|layoutSubviews|initWithFrame' u.txt > v.txt
-            while IFS= read -r s; do echo "=== $s"; dis13 "$s" | head -300; done < v.txt | head -c 300000
-            echo '~~~'
-            echo "### swift screen"; echo '~~~'
-            ipsw dyld extract "$D" "$W" -o ext >/dev/null 2>&1
-            B=$(find ext -type f -name WallpaperSettings | head -1); echo "bin=$B"
-            strings -a "$B" | grep -iE 'battery|capacity|statusbar|PreviewView|carrier|cellular|wifi|signal' | sort -u | head -80
-            ipsw dyld macho --help 2>&1 | head -60
-            ipsw dyld disass --help 2>&1 | head -60
-            echo '~~~'
-            echo "### swift code"; echo '~~~'
-            ipsw dyld disass "$D" --image "$W" > sw.txt 2>sw.err; wc -l sw.txt; head -5 sw.err
-            python3 annotate.py "$D" < sw.txt | full > swa.txt
-            grep -n -iE -B14 -A14 'capacity|battery|cellular|wifientry|PreviewView|statusbar' swa.txt | head -c 260000
+            while IFS= read -r s; do echo "=== $s"; dis13 "$s" | head -420; done < u.txt | head -c 200000
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
