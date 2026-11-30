@@ -264,7 +264,7 @@ static UIImage *OWBokehThumb(NSDictionary *preset) {
     return [UIImage imageNamed:name inBundle:OWProcBundle() compatibleWithTraitCollection:nil];
 }
 
-// плитка «Dynamic» на iOS 13 — голубые пузыри, а не первый вариант списка
+// запасная картинка плитки «Dynamic», если своей из прошивки в пакете нет
 static NSDictionary *OWCategoryPreset(void) {
     NSArray *presets = OWBokehPresets();
     for (NSDictionary *preset in presets) {
@@ -272,6 +272,16 @@ static NSDictionary *OWCategoryPreset(void) {
         if ([name isKindOfClass:NSString.class] && [name containsString:@"Light-Default_thumb"]) return preset;
     }
     return presets.firstObject;
+}
+
+// плитка «Dynamic» — картинка WP_Motion из настроек обоев iOS 13
+static UIImage *OWMotionTile(UITraitCollection *traits) {
+    NSString *folder = @"/var/jb/Library/OldWallpaper15/Appearance/";
+    UIImage *image = nil;
+    if (traits.userInterfaceStyle == UIUserInterfaceStyleDark)
+        image = [UIImage imageWithContentsOfFile:[folder stringByAppendingString:@"Motion~dark@2x.png"]];
+    if (!image) image = [UIImage imageWithContentsOfFile:[folder stringByAppendingString:@"Motion@2x.png"]];
+    return image ?: OWBokehThumb(OWCategoryPreset());
 }
 
 // ---------- Предпросмотр: перемещение, масштаб, «Установить» ----------
@@ -895,20 +905,35 @@ static UIImage *OWStack(NSArray *shots, CGSize size) {
 @end
 
 // ---------- «Выбрать новые обои» ----------
-// строка альбома: положения сняты со скриншота iOS 13
+// строка альбома: положения сняты со скриншота iOS 13. Свои подписи: iOS 17 раскладывает
+// стандартные заново и сдвигала их с заданных мест
 @interface OWAlbumCell : UITableViewCell
+@property (nonatomic, strong) UIImageView *coverView;
+@property (nonatomic, strong) UILabel *albumLabel;
+@property (nonatomic, strong) UILabel *countLabel;
 @end
 
 @implementation OWAlbumCell
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)identifier {
+    if (!(self = [super initWithStyle:UITableViewCellStyleDefault reuseIdentifier:identifier])) return nil;
+    _coverView = [UIImageView new];
+    _albumLabel = [UILabel new];
+    _countLabel = [UILabel new];
+    // в прошивке iOS 13.4.1 обе подписи — Subheadline, 15 pt
+    _albumLabel.font = _countLabel.font = [UIFont systemFontOfSize:15];
+    _albumLabel.textColor = UIColor.labelColor;
+    _countLabel.textColor = UIColor.secondaryLabelColor;
+    for (UIView *view in @[_coverView, _albumLabel, _countLabel]) [self.contentView addSubview:view];
+    return self;
+}
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat middle = self.contentView.bounds.size.height / 2;
-    CGRect image = self.imageView.frame;
-    image.origin.x = 15;
-    self.imageView.frame = image;
     CGFloat width = self.contentView.bounds.size.width - 109;
-    self.textLabel.frame = CGRectMake(101, middle - 17, width, 18);
-    self.detailTextLabel.frame = CGRectMake(101, middle + 3, width, 18);
+    _coverView.frame = CGRectMake(15, middle - 37, 70, 74);
+    // базовые линии: на 2,5 pt выше середины и на 18 pt ниже неё
+    _albumLabel.frame = CGRectMake(101, middle - 16.5, width, 18);
+    _countLabel.frame = CGRectMake(101, middle + 4, width, 18);
 }
 @end
 
@@ -988,32 +1013,28 @@ static UIImage *OWStack(NSArray *shots, CGSize size) {
     UITableViewCell *c = [(UITableViewCell *)[kind alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
     c.backgroundColor = UIColor.systemGroupedBackgroundColor;
     if (ip.row > 0) {
-        // в прошивке iOS 13.4.1 обе подписи — Subheadline, 15 pt
-        c.textLabel.font = [UIFont systemFontOfSize:15];
-        c.detailTextLabel.font = [UIFont systemFontOfSize:15];
-        c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        OWAlbumCell *row = (OWAlbumCell *)c;
+        row.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         CGSize box = CGSizeMake(70, 74);   // обложка 70×70 и края стопки
+        row.coverView.image = OWStack(nil, box);
         if (!self.albums.count) {
-            c.textLabel.text = L(@"All Photos", @"Все фото");
-            c.imageView.image = OWStack(nil, box);
+            row.albumLabel.text = L(@"All Photos", @"Все фото");
             return c;
         }
         NSDictionary *album = self.albums[ip.row - 1];
         PHFetchResult<PHAsset *> *assets = album[@"assets"];
-        c.textLabel.text = album[@"title"];
-        c.detailTextLabel.text = [NSString stringWithFormat:@"%lu", (unsigned long)assets.count];
-        c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
-        c.imageView.image = OWStack(nil, box);
+        row.albumLabel.text = album[@"title"];
+        row.countLabel.text = [NSString stringWithFormat:@"%lu", (unsigned long)assets.count];
         // три последних снимка: обложка и два слоя под ней
         NSMutableArray *shots = [NSMutableArray arrayWithObjects:NSNull.null, NSNull.null, NSNull.null, nil];
-        __weak UITableViewCell *weakCell = c;
+        __weak OWAlbumCell *weakCell = row;
         for (NSUInteger i = 0; i < MIN((NSUInteger)3, assets.count); i++) {
             [PHImageManager.defaultManager requestImageForAsset:assets[assets.count - 1 - i]
                 targetSize:CGSizeMake(210, 210) contentMode:PHImageContentModeAspectFill options:nil
                 resultHandler:^(UIImage *image, NSDictionary *info) {
                     if (!image) return;
                     shots[i] = image;
-                    weakCell.imageView.image = OWStack(shots, box);
+                    weakCell.coverView.image = OWStack(shots, box);
                 }];
         }
         return c;
@@ -1023,7 +1044,7 @@ static UIImage *OWStack(NSArray *shots, CGSize size) {
     CGSize size = OWCanonicalSize(UIScreen.mainScreen.bounds.size.width);
     for (NSInteger i = 0; i < 3; i++) {
         CGFloat x = 15 + i * (size.width + OWGap());
-        UIImage *tile = i == 0 ? OWBokehThumb(OWCategoryPreset()) : nil;
+        UIImage *tile = i == 0 ? OWMotionTile(self.traitCollection) : nil;
         UIImageView *v = [[UIImageView alloc] initWithFrame:CGRectMake(x, 15, size.width, size.height)];
         NSString *first = i ? OWFiles(i == 1 ? kStillsDir : kLiveDir).firstObject : nil;
         if (first) tile = [UIImage imageWithContentsOfFile:OWSibling(first, @"thumb") ?: first];
