@@ -350,7 +350,49 @@ static NSString *OWIconKey(NSString *name) {
     return name ? keys[name] : nil;
 }
 
+// Старый значок строки главного списка (nil для остальных ячеек).
+static UIImage *OWCellIcon(UITableViewCell *cell) {
+    SEL get = NSSelectorFromString(@"specifier");
+    if (![cell respondsToSelector:get]) return nil;
+    id specifier = ((id (*)(id, SEL))[cell methodForSelector:get])(cell, get);
+    NSString *key = OWIconKey(OWRootName(specifier));
+    if (!key) return nil;
+    Class root = NSClassFromString(@"PSUIPrefsListController");
+    SEL owner = NSSelectorFromString(@"target");
+    if ([specifier respondsToSelector:owner] &&
+        [((id (*)(id, SEL))[specifier methodForSelector:owner])(specifier, owner) isKindOfClass:root])
+        return OWOldIcon(key);
+    for (UIResponder *r = cell; r; r = r.nextResponder)
+        if ([r isKindOfClass:root]) return OWOldIcon(key);
+    return nil;
+}
+
 %group OWRoot
+
+// При возвращении в приложение значки загружаются заново, с задержкой и мимо cellForRow,
+// поэтому старый значок подменяется там, где его получает сама ячейка.
+%hook PSTableCell
+- (void)setIcon:(UIImage *)icon {
+    UIImage *old = OWCellIcon((UITableViewCell *)self);
+    %orig(old ?: icon);
+}
+- (id)getLazyIcon {
+    UIImage *old = OWCellIcon((UITableViewCell *)self);
+    return old ?: %orig;
+}
+- (void)layoutSubviews {
+    UITableViewCell *cell = (UITableViewCell *)self;
+    UIImage *old = OWCellIcon(cell);
+    if (old) {
+        SEL get = NSSelectorFromString(@"iconImageView");
+        UIImageView *view = [cell respondsToSelector:get]
+            ? ((id (*)(id, SEL))[cell methodForSelector:get])(cell, get) : nil;
+        if (!view) view = cell.imageView;
+        if (view.image && view.image != old) view.image = old;
+    }
+    %orig;
+}
+%end
 
 %hook PKIconImageCache
 - (id)imageForKey:(NSString *)key {
