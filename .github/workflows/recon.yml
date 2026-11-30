@@ -312,7 +312,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: iOS 13 camera glyph and dynamic collection
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -328,5 +328,22 @@ jobs:
             cd mnt/Library/Wallpaper
             ls . */ | head -60
             find . -name '*.plist' ! -path './Stills/*' ! -path './Live/*' | head -12 | while read -r p; do echo "--- $p"; plutil -p "$p" | grep -v '=> {length' | head -60; done
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 13 which wallpaper the Dynamic tile shows
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          ipsw class-dump "$D" $P/Settings/WallpaperSettings.framework/WallpaperSettings > ws.h 2>/dev/null
+          ipsw class-dump "$D" $P/WallpaperKit.framework/WallpaperKit > wk.h 2>wk.err
+          methods ws.h wk.h > all.h
+          pick() { grep -iE 'previewBundle|previewWallpaper|[Dd]ynamic|[Pp]rocedural|[Mm]agic|_loadBundle|loadWallpapers|_setupBundle|collectionWithIdentifier|initWith.*[Cc]ollection' all.h | grep -vE ' set[A-Z][A-Za-z]*:\]' ; }
+          {
+            echo "### dynamic symbols"; echo '~~~'; wc -l ws.h wk.h; pick; echo '~~~'
+            echo "### dynamic code"; echo '~~~'
+            pick | while IFS= read -r s; do echo "=== $s"; dis13 "$s" < /dev/null | grep -E ';|^bl|cbz|cbnz|cmp|^mov.*#' | head -70; done | head -c 600000
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
