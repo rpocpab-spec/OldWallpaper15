@@ -7,7 +7,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ios: ['13.4.1']
+        ios: ['13.4.1', '17.4.1']
     steps:
       - name: Restore firmware cache
         id: dsc
@@ -50,7 +50,15 @@ jobs:
           test -n "$D"
           echo "D=$PWD/$D" >> "$GITHUB_ENV"
           P=/System/Library/PrivateFrameworks
-          for f in SpringBoardUIServices SpringBoardFoundation; do ipsw class-dump "$D" "$P/$f.framework/$f" > "$f.h" 2>"$f.err" || true; wc -l "$f.h"; done
+          cd_() { ipsw class-dump "$D" "$2" > "$1.h" 2>"$1.err" || true; wc -l "$1.h"; }
+          if [ "${{ matrix.ios }}" = "13.4.1" ]; then
+            cd_ dbs $P/Settings/DisplayAndBrightnessSettings.framework/DisplayAndBrightnessSettings
+            cd_ ws $P/Settings/WallpaperSettings.framework/WallpaperSettings
+            cd_ pui /System/Library/Frameworks/PhotosUI.framework/PhotosUI
+            cd_ puic $P/PhotosUICore.framework/PhotosUICore
+          fi
+          cd_ mc $P/MediaControls.framework/MediaControls
+          cd_ cs $P/CoverSheet.framework/CoverSheet
           # дописывает к инструкциям значения констант, загружаемых из кэша
           cat > annotate.py <<'PY'
           import re, struct, sys
@@ -116,20 +124,101 @@ jobs:
           }
           SH
 
-      - name: iOS 13 live wallpaper preview buttons and hint timing
+      - name: Mount iOS 13 filesystem
+        if: matrix.ios == '13.4.1'
+        run: |
+          set -u
+          cd w
+          URL=$(ipsw download ipsw --device iPhone12,8 --version 13.4.1 --urls | grep -Eo 'https?://[^ "]+\.ipsw' | head -1)
+          case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*|http://updates-http.cdn-apple.com/*|http://*.apple.com/*) ;; *) echo "not an Apple URL: $URL"; exit 1;; esac
+          curl -fsSL --retry 3 -o fw.ipsw "$URL"
+          DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1, $4}' | sort -n | tail -1 | awk '{print $2}')
+          unzip -q fw.ipsw "$DMG" -d fs && rm fw.ipsw
+          mkdir -p mnt
+          hdiutil attach "fs/$DMG" -mountpoint "$PWD/mnt" -nobrowse -readonly
+
+      - name: iOS 13 dynamic wallpapers and brightness images
+        if: matrix.ios == '13.4.1'
         run: |
           set +e; set -u
           cd w; . ./lib.sh
-          methods SpringBoardUIServices.h SpringBoardFoundation.h > m.all
+          S=mnt/System/Library
           {
-            echo "### names"; echo '~~~'
-            grep -E 'allowsParallax|[Ii]nstruction|[Ii]ris.*(Button|Playback|Delegate|Wallpaper)|irisWallpaperView|displayInstructions' m.all | head -80
+            echo "### procedural files"; echo '~~~'
+            (cd $S/ProceduralWallpaper && find . -type f -exec stat -f '%z %N' {} + | sort -k2 | head -200)
+            for p in $(find $S/ProceduralWallpaper -name '*.plist' ! -name Info.plist | head -8); do echo "== $p"; plutil -p "$p" | head -150; done
+            B=$S/ProceduralWallpaper/ProceduralWallpapers.bundle
+            for c in $(find $B -name Assets.car); do echo "== assets"; xcrun assetutil --info $c | grep '"Name"' | sort -u | head -80; done
             echo '~~~'
-            echo "### code"; echo '~~~'
-            grep -hE '^@interface SBF[A-Za-z]*(Iris|Static)[A-Za-z]*View ' SpringBoardFoundation.h
-            P='SBSUIWallpaperPreviewView'
-            P='SBSUIWallpaperPreviewView'
-            for x in "___75-[$P displayInstructionsForEffect:enabled:animated:]_block_invoke.266" "___75-[$P displayInstructionsForEffect:enabled:animated:]_block_invoke_2.267" "___75-[$P displayInstructionsForEffect:enabled:animated:]_block_invoke_3"; do echo "=== $x"; dis13 "$x" < /dev/null | head -120; done
-            for x in '-[SBSUIWallpaperPreviewViewController setMotionEnabled:updateParallaxOnWallpaperView:]'; do echo "=== $x"; dis13 "$x" < /dev/null | head -150; done
+            if [ -f $B/ProceduralWallpapers ]; then
+              otool -tvV $B/ProceduralWallpapers > proc.s
+              echo "### preset options code"; echo '~~~'
+              awk '/^[+-]\[.*\]:$/ {p = ($0 ~ /\+\[(SBFBokeh|Bokeh)[A-Za-z]* (presetWallpaperOptions|defaultThumbnail|thumbnail|representative|identifier)|\[Bokeh[A-Za-z]* [^]]*([Tt]humbnail|[Pp]reset|[Cc]olorsFor|[Vv]ariant)/)} p' proc.s | cut -c19-200 | head -700
+              echo '~~~'
+              echo "### strings"; echo '~~~'
+              strings -a $B/ProceduralWallpapers | grep -iE 'bokeh|thumb|variant|newblue|color' | head -150
+              echo '~~~'
+            else
+              echo "no binary in bundle"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### brightness and settings images"; echo '~~~'
+            for F in $S/PrivateFrameworks/Settings/DisplayAndBrightnessSettings.framework $S/PrivateFrameworks/Preferences.framework $S/PrivateFrameworks/PreferencesUI.framework $S/PrivateFrameworks/Settings/WallpaperSettings.framework; do
+              echo "== $F"; ls $F | grep -v lproj | head -60
+              for c in $F/Assets.car; do [ -f $c ] && xcrun assetutil --info $c | python3 -c 'import json,sys
+          for a in json.load(sys.stdin):
+              n = a.get("Name") or ""
+              if any(k in n.lower() for k in ("bright","sun","light","dark","appear","check","glyph","min","max")): print(n, a.get("RenditionName"), a.get("PixelWidth"), a.get("PixelHeight"), a.get("Scale"), a.get("AssetType"), a.get("SizeOnDisk"))' | head -80; done
+              for p in $F/Display*.plist $F/Brightness*.plist; do [ -f "$p" ] && { echo "== $p"; plutil -p "$p" | grep -iE -B3 -A3 'image|slider|bright' | head -120; }; done
+            done
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 13 appearance picker
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          { echo "### classes"; echo '~~~'; grep -E '^@interface' dbs.h | head -60; for k in $(grep -oE '^@interface [A-Za-z]*(Appearance|Check|Brightness)[A-Za-z]*' dbs.h | awk '{print $2}' | sort -u); do block dbs.h $k | head -60; done; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
+          methods dbs.h > all.h
+          SIZES='.' dump "appearance code" '[A-Za-z]*(AppearanceOption|AppearanceSelector|Checkmark|AppearanceOptions)[A-Za-z]*' 220 >> "$GITHUB_STEP_SUMMARY"
+          { echo "### brightness code"; echo '~~~'; grep -iE 'bright' all.h | head -30
+            grep -iE 'bright.*specifier|specifiers\]|BrightnessCell|BrightnessSlider' all.h | head -8 | while IFS= read -r s; do echo "=== $s"; dis13 "$s" < /dev/null | grep -iE -B4 -A4 'image|sun|bright' | head -150; done
+            echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 13 album cells and category labels
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          methods pui.h puic.h > all.h
+          SIZES='layoutSubviews|[Ff]ont|[Bb]aseline|[Oo]ffset|[Mm]argin|[Pp]adding|[Hh]eight|TextStyle|_layout' dump "album cells" 'PUAlbumListCellContentView|PUAlbumListTableViewCell|PUAlbumListViewControllerSpec|PUAlbumListViewControllerPhoneSpec' 260 >> "$GITHUB_STEP_SUMMARY"
+          methods ws.h > all.h
+          SIZES='.' dump "category labels" 'WSBundleCollectionOptionView|WSBundleCollectionsTableViewCell' 260 >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 13 music player
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          { echo "### classes"; echo '~~~'; grep -E '^@interface' mc.h | awk '{print $2, $4}' | head -150; grep -E '^@interface CS[A-Za-z]*(Media|NowPlaying|Adjunct)' cs.h; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
+          methods mc.h cs.h > all.h
+          SIZES='layoutSubviews|preferredContentSize|sizeThatFits' dump "platter and header" 'MRPlatterViewController|MediaControlsHeaderView|MediaControlsParentContainerView|MediaControlsContainerView|CSMediaControlsViewController|CSAdjunctItemView' 330 >> "$GITHUB_STEP_SUMMARY"
+          SIZES='layoutSubviews|sizeThatFits|initWithFrame|_createButton|_updateButton|[Ss]tyle|[Ii]mage' dump "transport time volume" 'MediaControlsTransportStackView|MediaControlsTimeControl|MediaControlsVolumeContainerView|MediaControlsVolumeSlider|MediaControlsTransportButton|MPButton|MediaControlsRoutingButtonView' 200 >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 17 now playing classes
+        if: matrix.ios == '17.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          {
+            echo "### names"; echo '~~~'
+            grep -hE '^@interface [A-Za-z]*(NowPlaying|Adjunct|Activity(Item|List)|MediaControls)[A-Za-z]*' mc.h cs.h | awk '{print $2, $4}' | head -150
+            echo '~~~'
+            echo "### blocks"; echo '~~~'
+            for k in CSAdjunctListViewController CSAdjunctListView CSAdjunctItemView CSActivityItemViewController CSNowPlayingController CSMediaControlsViewController MRUNowPlayingViewController MRUNowPlayingView MRULockscreenViewController MRULockscreenView CSActivityListViewController; do block cs.h $k | head -90; block mc.h $k | head -120; done
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+          methods mc.h cs.h > all.h
+          SIZES='viewDidLoad|preferredContentSize|sizeThatFits|_updateContent|setNowPlaying|NowPlayingViewController|_addItem|_insertItem|registerHandlers' dump "hosting code" 'CSAdjunctListViewController|CSNowPlayingController|CSActivityItemViewController|MRULockscreenViewController' 120 >> "$GITHUB_STEP_SUMMARY"
