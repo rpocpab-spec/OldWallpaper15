@@ -264,14 +264,11 @@ static UIImage *OWBokehThumb(NSDictionary *preset) {
     return [UIImage imageNamed:name inBundle:OWProcBundle() compatibleWithTraitCollection:nil];
 }
 
-// запасная картинка плитки «Dynamic», если своей из прошивки в пакете нет
-static NSDictionary *OWCategoryPreset(void) {
-    NSArray *presets = OWBokehPresets();
-    for (NSDictionary *preset in presets) {
-        NSString *name = preset[@"thumbnailImageName"] ?: preset[@"kSBUIMagicWallpaperThumbnailNameKey"];
-        if ([name isKindOfClass:NSString.class] && [name containsString:@"Light-Default_thumb"]) return preset;
-    }
-    return presets.firstObject;
+// плитка «Dynamic»: iOS 13.4.1 берёт для неё первые динамические обои своего списка
+// (разноцветные пузыри на тёмном фоне); картинка вынута из прошивки при сборке
+static UIImage *OWDynamicTile(void) {
+    return [UIImage imageWithContentsOfFile:@"/var/jb/Library/OldWallpaper15/Dynamic/tile.png"]
+        ?: OWBokehThumb(OWBokehPresets().firstObject);
 }
 
 // ---------- Предпросмотр: перемещение, масштаб, «Установить» ----------
@@ -1034,7 +1031,7 @@ static UIImage *OWStack(NSArray *shots, CGSize size) {
     CGSize size = OWCanonicalSize(UIScreen.mainScreen.bounds.size.width);
     for (NSInteger i = 0; i < 3; i++) {
         CGFloat x = 15 + i * (size.width + OWGap());
-        UIImage *tile = i == 0 ? OWBokehThumb(OWCategoryPreset()) : nil;
+        UIImage *tile = i == 0 ? OWDynamicTile() : nil;
         UIImageView *v = [[UIImageView alloc] initWithFrame:CGRectMake(x, 15, size.width, size.height)];
         NSString *first = i ? OWFiles(i == 1 ? kStillsDir : kLiveDir).firstObject : nil;
         if (first) tile = [UIImage imageWithContentsOfFile:OWSibling(first, @"thumb") ?: first];
