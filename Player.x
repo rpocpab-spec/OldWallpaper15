@@ -75,9 +75,7 @@ static NSString *OWClockText(double seconds) {
 @interface OW13Button : UIButton
 @property (nonatomic, assign) BOOL presses;     // кнопка управления: значок поддаётся под пальцем
 @end
-@implementation OW13Button {
-    CFTimeInterval _pressedAt;
-}
+@implementation OW13Button
 - (BOOL)acuis_wantsPriorityOverTargetOfGestureRecognizer:(id)recognizer { return YES; }
 // как MediaControlsTransportButton в iOS 13.4.1: значок сжимается до 0,8 за 0,2 с
 // и возвращается за 0,47 с
@@ -85,14 +83,23 @@ static NSString *OWClockText(double seconds) {
     BOOL was = self.highlighted;
     [super setHighlighted:highlighted];
     if (!self.presses || was == highlighted) return;
-    // короткое касание приходит и уходит в одном кадре: иначе сжатия не видно
-    NSTimeInterval wait = 0;
-    if (highlighted) _pressedAt = CACurrentMediaTime();
-    else wait = MAX(0.15 - (CACurrentMediaTime() - _pressedAt), 0);
-    [UIView animateWithDuration:highlighted ? 0.2 : 0.47 delay:wait options:UIViewAnimationOptionAllowUserInteraction
+    [UIView animateWithDuration:highlighted ? 0.2 : 0.47 delay:0 options:UIViewAnimationOptionAllowUserInteraction
                      animations:^{
         self.imageView.transform = highlighted ? CGAffineTransformMakeScale(0.8, 0.8) : CGAffineTransformIdentity;
     } completion:nil];
+}
+// UIButton расставляет значок через frame: у сжатого значка это раздуло бы его в 1,25 раза,
+// поэтому на время расстановки сжатие снимается
+- (void)layoutSubviews {
+    UIImageView *glyph = self.imageView;
+    CGAffineTransform kept = glyph.transform;
+    if (CGAffineTransformIsIdentity(kept)) {
+        [super layoutSubviews];
+        return;
+    }
+    [UIView performWithoutAnimation:^{ glyph.transform = CGAffineTransformIdentity; }];
+    [super layoutSubviews];
+    [UIView performWithoutAnimation:^{ glyph.transform = kept; }];
 }
 // область нажатия, как у MPButton: на 20 pt шире кнопки
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
@@ -202,9 +209,10 @@ static UIImage *OWFindArtwork(UIView *view) {
 }
 
 // ---------- бегущая строка, как MPUMarqueeView из прошивки iOS 13.4.1 ----------
-// Задержка 3 с, 30 pt в секунду, между копиями 32 pt, края растворяются на 8 pt. Копию рисует
+// Задержка 3 с, 30 pt в секунду, между копиями 32 pt, края растворяются на 6 pt, как задаёт
+// -[MediaControlsHeaderView layoutTextInAvailableBounds:setFrames:]. Копию рисует
 // CAReplicatorLayer; название и исполнитель прокручиваются с общим периодом.
-static const CGFloat kOWMarqueeGap = 32, kOWMarqueeFade = 8, kOWMarqueeDelay = 3, kOWMarqueeRate = 30;
+static const CGFloat kOWMarqueeGap = 32, kOWMarqueeFade = 6, kOWMarqueeDelay = 3, kOWMarqueeRate = 30;
 
 @interface OW13MarqueeContent : UIView
 @end
@@ -248,14 +256,17 @@ static const CGFloat kOWMarqueeGap = 32, kOWMarqueeFade = 8, kOWMarqueeDelay = 3
 // путь одной прокрутки; 0 — строка помещается и стоит на месте
 - (CGFloat)distance {
     CGFloat content = ceil(_label.intrinsicContentSize.width);
-    return content > round(self.bounds.size.width - 2 * kOWMarqueeFade) ? content + kOWMarqueeGap : 0;
+    // строка помещается, пока она не длиннее самой полосы; прокручиваемая видна на 12 pt короче
+    return content > round(self.bounds.size.width) ? content + kOWMarqueeGap : 0;
 }
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat width = self.bounds.size.width, height = self.bounds.size.height, distance = [self distance];
     _content.bounds = self.bounds;
     _content.center = CGPointMake(width / 2, height / 2);
-    _label.frame = CGRectMake(kOWMarqueeFade, 0, distance > 0 ? distance - kOWMarqueeGap : width - 2 * kOWMarqueeFade, height);
+    _label.frame = CGRectMake(kOWMarqueeFade, 0, distance > 0 ? distance - kOWMarqueeGap : width, height);
+    // стоящая строка не обрезается краем полосы
+    self.clipsToBounds = distance > 0;
     CAReplicatorLayer *copies = (CAReplicatorLayer *)_content.layer;
     copies.instanceCount = distance > 0 ? 2 : 1;
     copies.instanceTransform = CATransform3DMakeTranslation(distance, 0, 0);
@@ -605,9 +616,10 @@ static UIImage *OWRouteIcon(id route) {
     _artwork.frame = CGRectMake(24, 24 * k, 60 * k, 60 * k);
     CGFloat textX = 24 + 60 * k + 12, textWidth = width - textX - 62;
     _device.frame = CGRectMake(textX, 35 * k - 8, textWidth, 16);
-    // строка заходит на 8 pt в каждую сторону: там растворяются края
-    _title.frame = CGRectMake(textX - kOWMarqueeFade, 55.5 * k - 10.5, textWidth + 2 * kOWMarqueeFade, 21);
-    _artist.frame = CGRectMake(textX - kOWMarqueeFade, 75.5 * k - 10.5, textWidth + 2 * kOWMarqueeFade, 21);
+    // как в прошивке 13.4.1: перед кнопкой AirPlay отведено 38 pt, прокручиваемая строка
+    // кончается в 68 pt от края карточки и целиком видна до 74 pt
+    _title.frame = CGRectMake(textX - kOWMarqueeFade, 55.5 * k - 10.5, textWidth, 21);
+    _artist.frame = CGRectMake(textX - kOWMarqueeFade, 75.5 * k - 10.5, textWidth, 21);
     // список устройств занимает место полосы времени и кнопок управления
     _lineAbove.frame = CGRectMake(0, 100 * k, width, 0.5);
     _routes.frame = CGRectMake(0, 100 * k + 0.5, width, 108 * k);
