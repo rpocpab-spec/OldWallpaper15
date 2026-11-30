@@ -655,6 +655,10 @@ static UIImage *OWDynamicTile(void) {
         NSString *video = [kSharedDir stringByAppendingPathComponent:loc == 1 ? @"Lock.live" : @"Home.live"];
         if (self.videoPath && !self.still) [self.videoPath writeToFile:video atomically:YES encoding:NSUTF8StringEncoding error:nil];
         else [NSFileManager.defaultManager removeItemAtPath:video error:nil];
+        // ролик запоминается и при выключенном Live: в предпросмотре его можно включить снова
+        NSString *source = [kSharedDir stringByAppendingPathComponent:loc == 1 ? @"Lock.livesource" : @"Home.livesource"];
+        if (self.videoPath) [self.videoPath writeToFile:source atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        else [NSFileManager.defaultManager removeItemAtPath:source error:nil];
         NSString *mark = [kSharedDir stringByAppendingPathComponent:loc == 1 ? @"Lock.bokeh" : @"Home.bokeh"];
         if (self.bokeh) [self.bokeh writeToFile:mark atomically:YES];
         else [NSFileManager.defaultManager removeItemAtPath:mark error:nil];
@@ -1194,6 +1198,14 @@ static UIImage *OWStack(NSArray *shots, CGSize size) {
     p.videoPath = [NSString stringWithContentsOfFile:[base stringByAppendingPathExtension:@"live"]
                                             encoding:NSUTF8StringEncoding error:nil];
     p.perspective = [NSFileManager.defaultManager fileExistsAtPath:[base stringByAppendingPathExtension:@"perspective"]];
+    if (!p.videoPath) {
+        NSString *source = [NSString stringWithContentsOfFile:[base stringByAppendingPathExtension:@"livesource"]
+                                                     encoding:NSUTF8StringEncoding error:nil];
+        if (source && [NSFileManager.defaultManager fileExistsAtPath:source]) {
+            p.videoPath = source;
+            p.still = YES;
+        }
+    }
     UIImage *full = [UIImage imageWithContentsOfFile:[base stringByAppendingString:@".full.jpg"]];
     if (full) {
         p.image = full;
@@ -1223,7 +1235,7 @@ static UIImage *OWStack(NSArray *shots, CGSize size) {
 
 - (void)tools:(UILongPressGestureRecognizer *)press {
     if (press.state != UIGestureRecognizerStateBegan || self.presentedViewController) return;
-    UIAlertController *s = [UIAlertController alertControllerWithTitle:@"OldWallpaper15" message:nil
+    UIAlertController *s = [UIAlertController alertControllerWithTitle:@"OldWallpaper13" message:nil
                                                         preferredStyle:UIAlertControllerStyleActionSheet];
     [s addAction:[UIAlertAction actionWithTitle:L(@"Use System Wallpaper", @"Вернуть системные обои")
         style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [self reset]; }]];
@@ -1236,7 +1248,7 @@ static UIImage *OWStack(NSArray *shots, CGSize size) {
 
 - (void)reset {
     for (NSString *name in @[@"Lock.jpg", @"Home.jpg", @"LockDark.jpg", @"HomeDark.jpg", @"Lock.bokeh", @"Home.bokeh", @"Lock.live", @"Home.live", @"Lock.perspective", @"Home.perspective",
-                             @"Lock.full.jpg", @"Home.full.jpg", @"LockDark.full.jpg", @"HomeDark.full.jpg", @"Lock.fixed", @"Home.fixed"])
+                             @"Lock.livesource", @"Home.livesource", @"Lock.full.jpg", @"Home.full.jpg", @"LockDark.full.jpg", @"HomeDark.full.jpg", @"Lock.fixed", @"Home.fixed"])
         [NSFileManager.defaultManager removeItemAtPath:[kSharedDir stringByAppendingPathComponent:name] error:nil];
     OWNotify(CFSTR("com.local.oldwallpaper15/wallpaper"));
     [self.tableView reloadData];
