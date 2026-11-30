@@ -5,6 +5,7 @@
 #import <MediaPlayer/MediaPlayer.h>
 #import <AVFoundation/AVFoundation.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 #import <dlfcn.h>
 #import <notify.h>
 
@@ -74,14 +75,21 @@ static NSString *OWClockText(double seconds) {
 @interface OW13Button : UIButton
 @property (nonatomic, assign) BOOL presses;     // кнопка управления: значок поддаётся под пальцем
 @end
-@implementation OW13Button
+@implementation OW13Button {
+    CFTimeInterval _pressedAt;
+}
 - (BOOL)acuis_wantsPriorityOverTargetOfGestureRecognizer:(id)recognizer { return YES; }
 // как MediaControlsTransportButton в iOS 13.4.1: значок сжимается до 0,8 за 0,2 с
 // и возвращается за 0,47 с
 - (void)setHighlighted:(BOOL)highlighted {
+    BOOL was = self.highlighted;
     [super setHighlighted:highlighted];
-    if (!self.presses) return;
-    [UIView animateWithDuration:highlighted ? 0.2 : 0.47 delay:0 options:UIViewAnimationOptionAllowUserInteraction
+    if (!self.presses || was == highlighted) return;
+    // короткое касание приходит и уходит в одном кадре: иначе сжатия не видно
+    NSTimeInterval wait = 0;
+    if (highlighted) _pressedAt = CACurrentMediaTime();
+    else wait = MAX(0.15 - (CACurrentMediaTime() - _pressedAt), 0);
+    [UIView animateWithDuration:highlighted ? 0.2 : 0.47 delay:wait options:UIViewAnimationOptionAllowUserInteraction
                      animations:^{
         self.imageView.transform = highlighted ? CGAffineTransformMakeScale(0.8, 0.8) : CGAffineTransformIdentity;
     } completion:nil];
@@ -193,13 +201,270 @@ static UIImage *OWFindArtwork(UIView *view) {
     return nil;
 }
 
+// ---------- бегущая строка, как MPUMarqueeView из прошивки iOS 13.4.1 ----------
+// Задержка 3 с, 30 pt в секунду, между копиями 32 pt, края растворяются на 8 pt. Копию рисует
+// CAReplicatorLayer; название и исполнитель прокручиваются с общим периодом.
+static const CGFloat kOWMarqueeGap = 32, kOWMarqueeFade = 8, kOWMarqueeDelay = 3, kOWMarqueeRate = 30;
+
+@interface OW13MarqueeContent : UIView
+@end
+@implementation OW13MarqueeContent
++ (Class)layerClass { return CAReplicatorLayer.class; }
+@end
+
+@interface OW13Marquee : UIView
+@property (nonatomic, readonly) UILabel *label;
+@property (nonatomic, copy) NSString *text;
+- (CGFloat)distance;
+- (void)run:(CFTimeInterval)duration from:(CFTimeInterval)begin;
+- (BOOL)runs;
+@end
+
+@implementation OW13Marquee {
+    OW13MarqueeContent *_content;
+    CAGradientLayer *_fade;
+}
+- (instancetype)initWithFrame:(CGRect)frame {
+    if (!(self = [super initWithFrame:frame])) return nil;
+    self.clipsToBounds = YES;
+    self.userInteractionEnabled = NO;
+    _content = [OW13MarqueeContent new];
+    _label = [UILabel new];
+    [_content addSubview:_label];
+    [self addSubview:_content];
+    _fade = [CAGradientLayer layer];
+    _fade.colors = @[(id)UIColor.clearColor.CGColor, (id)UIColor.whiteColor.CGColor,
+                     (id)UIColor.whiteColor.CGColor, (id)UIColor.clearColor.CGColor];
+    _fade.startPoint = CGPointMake(0, 0.5);
+    _fade.endPoint = CGPointMake(1, 0.5);
+    return self;
+}
+- (NSString *)text { return _label.text; }
+- (void)setText:(NSString *)text {
+    if (_label.text == text || [_label.text isEqualToString:text]) return;
+    _label.text = text;
+    [self setNeedsLayout];
+}
+// путь одной прокрутки; 0 — строка помещается и стоит на месте
+- (CGFloat)distance {
+    CGFloat content = ceil(_label.intrinsicContentSize.width);
+    return content > round(self.bounds.size.width - 2 * kOWMarqueeFade) ? content + kOWMarqueeGap : 0;
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat width = self.bounds.size.width, height = self.bounds.size.height, distance = [self distance];
+    _content.bounds = self.bounds;
+    _content.center = CGPointMake(width / 2, height / 2);
+    _label.frame = CGRectMake(kOWMarqueeFade, 0, distance > 0 ? distance - kOWMarqueeGap : width - 2 * kOWMarqueeFade, height);
+    CAReplicatorLayer *copies = (CAReplicatorLayer *)_content.layer;
+    copies.instanceCount = distance > 0 ? 2 : 1;
+    copies.instanceTransform = CATransform3DMakeTranslation(distance, 0, 0);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _fade.frame = self.bounds;
+    _fade.locations = @[@0, @(kOWMarqueeFade / MAX(width, 1)), @(1 - kOWMarqueeFade / MAX(width, 1)), @1];
+    self.layer.mask = distance > 0 ? _fade : nil;
+    [CATransaction commit];
+}
+- (void)run:(CFTimeInterval)duration from:(CFTimeInterval)begin {
+    [_content.layer removeAnimationForKey:@"marquee"];
+    CGFloat distance = [self distance];
+    if (distance <= 0) return;
+    CAKeyframeAnimation *move = [CAKeyframeAnimation animationWithKeyPath:@"transform.translation.x"];
+    move.values = @[@0, @0, @(-distance), @(-distance)];
+    move.keyTimes = @[@0, @(kOWMarqueeDelay / duration), @((kOWMarqueeDelay + distance / kOWMarqueeRate) / duration), @1];
+    move.duration = duration;
+    move.beginTime = begin;
+    move.repeatCount = HUGE_VALF;
+    move.removedOnCompletion = NO;
+    [_content.layer addAnimation:move forKey:@"marquee"];
+}
+- (BOOL)runs { return [_content.layer animationForKey:@"marquee"] != nil; }
+@end
+
+// ---------- список устройств вывода, как в плеере iOS 13.4.1 ----------
+// MPAVRoutingViewController: строки 52 pt, значок 28 pt в 24 pt от края, текст через 16 pt,
+// разделители с 69 pt, выделение чёрным на 50 %, у выбранного устройства галочка.
+// Системное окно iOS 17 не открывается: у неё берётся только контроллер маршрутов.
+static NSString *OWRouteText(id route, NSString *name) {
+    SEL get = NSSelectorFromString(name);
+    if (![route respondsToSelector:get]) return nil;
+    id value = ((id (*)(id, SEL))objc_msgSend)(route, get);
+    return [value isKindOfClass:[NSString class]] ? value : nil;
+}
+
+static BOOL OWRouteFlag(id route, NSString *name) {
+    SEL get = NSSelectorFromString(name);
+    return [route respondsToSelector:get] && ((BOOL (*)(id, SEL))objc_msgSend)(route, get);
+}
+
+static UIImage *OWRouteIcon(id route) {
+    NSString *name = [OWRouteText(route, @"routeName") lowercaseString] ?: @"";
+    NSString *asset = @"speaker", *symbol = @"hifispeaker.fill";
+    if (OWRouteFlag(route, @"isDeviceRoute") || OWRouteFlag(route, @"isDeviceSpeakerRoute")) {
+        asset = @"iphone"; symbol = @"iphone";
+    } else if ([name containsString:@"airpods"]) {
+        asset = @"airpods"; symbol = @"airpods";
+    } else if ([name containsString:@"homepod"]) {
+        asset = @"homePod"; symbol = @"homepod.fill";
+    } else if ([name containsString:@"apple tv"] || [name containsString:@"appletv"]) {
+        asset = @"appleTV"; symbol = @"appletv.fill";
+    } else if (!OWRouteFlag(route, @"isAirPlayRoute")) {
+        asset = @"genericBluetooth"; symbol = @"headphones";
+    }
+    UIImage *image = [UIImage imageWithContentsOfFile:
+        [NSString stringWithFormat:@"/var/jb/Library/OldWallpaper15/Routes/%@@2x.png", asset]];
+    if (!image) image = [UIImage systemImageNamed:symbol];
+    return [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+}
+
+@interface OW13RouteCell : UITableViewCell
+@end
+
+@implementation OW13RouteCell
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat h = self.contentView.bounds.size.height, w = self.contentView.bounds.size.width;
+    self.imageView.frame = CGRectMake(24, (h - 28) / 2, 28, 28);
+    CGFloat x = 68, width = w - x - 8;
+    if (self.detailTextLabel.text.length) {
+        CGFloat top = ceil(self.textLabel.font.lineHeight), bottom = ceil(self.detailTextLabel.font.lineHeight);
+        CGFloat y = (h - top - bottom) / 2;
+        self.textLabel.frame = CGRectMake(x, y, width, top);
+        self.detailTextLabel.frame = CGRectMake(x, y + top, width, bottom);
+    } else {
+        self.textLabel.frame = CGRectMake(x, 0, width, h);
+    }
+}
+@end
+
+@interface OW13Routes : UITableView <UITableViewDataSource, UITableViewDelegate>
+@property (nonatomic, strong) UIColor *ink;
+- (void)start;
+- (void)stop;
+@end
+
+@implementation OW13Routes {
+    id _controller;
+    NSArray *_routes;
+    NSTimer *_poll;
+    NSString *_chosen;
+    CFTimeInterval _chosenAt;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if (!(self = [super initWithFrame:frame style:UITableViewStylePlain])) return nil;
+    self.dataSource = self;
+    self.delegate = self;
+    self.backgroundColor = [UIColor clearColor];
+    self.rowHeight = 52;
+    self.separatorInset = UIEdgeInsetsMake(0, 69, 0, 0);
+    self.tableFooterView = [UIView new];
+    return self;
+}
+
+- (void)start {
+    if (!_controller) {
+        Class cls = NSClassFromString(@"MPAVRoutingController");
+        SEL make = NSSelectorFromString(@"initWithName:");
+        if (![cls instancesRespondToSelector:make]) return;
+        _controller = ((id (*)(id, SEL, NSString *))objc_msgSend)([cls alloc], make, @"OldWallpaper15");
+    }
+    SEL mode = NSSelectorFromString(@"setDiscoveryMode:");
+    if ([_controller respondsToSelector:mode]) ((void (*)(id, SEL, NSInteger))objc_msgSend)(_controller, mode, 3);
+    [_poll invalidate];
+    __weak OW13Routes *weakSelf = self;
+    _poll = [NSTimer timerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *timer) {
+        OW13Routes *list = weakSelf;
+        if (!list) [timer invalidate];
+        else if (!list.window) [list stop];
+        else [list fetch];
+    }];
+    [[NSRunLoop mainRunLoop] addTimer:_poll forMode:NSRunLoopCommonModes];
+    [self fetch];
+}
+
+- (void)stop {
+    [_poll invalidate];
+    _poll = nil;
+    SEL mode = NSSelectorFromString(@"setDiscoveryMode:");
+    if ([_controller respondsToSelector:mode]) ((void (*)(id, SEL, NSInteger))objc_msgSend)(_controller, mode, 0);
+}
+
+- (void)fetch {
+    SEL ask = NSSelectorFromString(@"fetchAvailableRoutesWithCompletionQueue:completionHandler:");
+    if (![_controller respondsToSelector:ask]) return;
+    __weak OW13Routes *weakSelf = self;
+    void (^done)(NSArray *) = ^(NSArray *routes) {
+        OW13Routes *list = weakSelf;
+        if (list && [routes isKindOfClass:[NSArray class]]) [list show:routes];
+    };
+    ((void (*)(id, SEL, dispatch_queue_t, id))objc_msgSend)(_controller, ask, dispatch_get_main_queue(), done);
+}
+
+- (void)show:(NSArray *)routes {
+    if (self.tracking || self.decelerating) return;
+    _routes = routes;
+    [self reloadData];
+}
+
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
+    return _routes.count;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
+    UITableViewCell *cell = [table dequeueReusableCellWithIdentifier:@"route"];
+    if (!cell) {
+        cell = [[OW13RouteCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"route"];
+        cell.backgroundColor = [UIColor clearColor];
+        cell.textLabel.font = [UIFont systemFontOfSize:17];
+        cell.detailTextLabel.font = [UIFont systemFontOfSize:12];
+        cell.imageView.contentMode = UIViewContentModeCenter;
+        UIView *selected = [UIView new];
+        selected.backgroundColor = [UIColor colorWithWhite:0 alpha:0.5];
+        cell.selectedBackgroundView = selected;
+    }
+    cell.textLabel.textColor = cell.imageView.tintColor = cell.tintColor = self.ink;
+    cell.detailTextLabel.textColor = [self.ink colorWithAlphaComponent:0.5];
+    self.separatorColor = [self.ink colorWithAlphaComponent:0.18];
+    id route = _routes[path.row];
+    cell.textLabel.text = OWRouteText(route, @"routeName");
+    cell.imageView.image = OWRouteIcon(route);
+    // The tapped row is marked at once; the controller confirms it a little later.
+    BOOL picked = OWRouteFlag(route, @"isPicked");
+    if (_chosen && CACurrentMediaTime() - _chosenAt < 4)
+        picked = [_chosen isEqualToString:OWRouteText(route, @"routeUID") ?: @""];
+    cell.accessoryType = picked ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    return cell;
+}
+
+- (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
+    [table deselectRowAtIndexPath:path animated:YES];
+    if (path.row >= (NSInteger)_routes.count) return;
+    id route = _routes[path.row];
+    SEL pick = NSSelectorFromString(@"pickRoute:withPassword:completion:");
+    if (![_controller respondsToSelector:pick]) return;
+    _chosen = OWRouteText(route, @"routeUID");
+    _chosenAt = CACurrentMediaTime();
+    void (^done)(void) = ^{};
+    ((void (*)(id, SEL, id, id, id))objc_msgSend)(_controller, pick, route, nil, done);
+    [self reloadData];
+}
+
+@end
+
 @interface OW13Player : UIView
 @property (nonatomic, weak) UIView *system;
 @end
 
 @implementation OW13Player {
     UIImageView *_artwork, *_quiet, *_loud;
-    UILabel *_device, *_title, *_artist, *_elapsed, *_remaining;
+    UILabel *_device, *_elapsed, *_remaining;
+    OW13Marquee *_title, *_artist;
+    NSString *_scrolled;
+    OW13Routes *_routes;
+    UIView *_lineAbove, *_lineBelow;
+    BOOL _picking;
     OW13Button *_route, *_back, *_play, *_next;
     OW13Slider *_time, *_volume;
     MPVolumeView *_spare;       // запасной способ менять громкость
@@ -247,8 +512,12 @@ static UIImage *OWFindArtwork(UIView *view) {
     _artwork.layer.cornerCurve = kCACornerCurveContinuous;
     [self addSubview:_artwork];
     _device = [self labelWithFont:[UIFont systemFontOfSize:13]];
-    _title = [self labelWithFont:[UIFont systemFontOfSize:17 weight:UIFontWeightSemibold]];
-    _artist = [self labelWithFont:[UIFont systemFontOfSize:17]];
+    _title = [OW13Marquee new];
+    _title.label.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    _artist = [OW13Marquee new];
+    _artist.label.font = [UIFont systemFontOfSize:17];
+    [self addSubview:_title];
+    [self addSubview:_artist];
     UIFont *digits = [UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightRegular];
     _elapsed = [self labelWithFont:digits];
     _remaining = [self labelWithFont:digits];
@@ -268,6 +537,7 @@ static UIImage *OWFindArtwork(UIView *view) {
     _play = [self buttonWithImage:OWGlyph(@"play.fill", 0, 34, @"play.fill") action:@selector(play)];
     _next = [self buttonWithImage:OWGlyph(@"forward.fill", 34, 0, @"forward.fill") action:@selector(next)];
     _back.presses = _play.presses = _next.presses = YES;
+    _back.adjustsImageWhenHighlighted = _play.adjustsImageWhenHighlighted = _next.adjustsImageWhenHighlighted = NO;
     _quiet = [self iconWithImage:OWGlyph(@"speaker.1.fill", 0, 16, @"speaker.wave.1.fill")];
     _loud = [self iconWithImage:OWGlyph(@"speaker.2.fill", 0, 18, @"speaker.wave.2.fill")];
     _spare = [[MPVolumeView alloc] initWithFrame:CGRectMake(-1000, -1000, 200, 30)];
@@ -306,8 +576,11 @@ static UIImage *OWFindArtwork(UIView *view) {
     if (style == _style) return;
     _style = style;
     UIColor *ink = style == 2 ? UIColor.whiteColor : UIColor.blackColor;
-    _title.textColor = ink;
-    _artist.textColor = [ink colorWithAlphaComponent:0.85];
+    _title.label.textColor = ink;
+    _artist.label.textColor = [ink colorWithAlphaComponent:0.85];
+    _routes.ink = ink;
+    [_routes reloadData];
+    _lineAbove.backgroundColor = _lineBelow.backgroundColor = [ink colorWithAlphaComponent:0.18];
     _device.textColor = _elapsed.textColor = _remaining.textColor = [ink colorWithAlphaComponent:0.5];
     _artwork.backgroundColor = [ink colorWithAlphaComponent:0.12];
     _artwork.tintColor = [ink colorWithAlphaComponent:0.45];
@@ -332,8 +605,14 @@ static UIImage *OWFindArtwork(UIView *view) {
     _artwork.frame = CGRectMake(24, 24 * k, 60 * k, 60 * k);
     CGFloat textX = 24 + 60 * k + 12, textWidth = width - textX - 62;
     _device.frame = CGRectMake(textX, 35 * k - 8, textWidth, 16);
-    _title.frame = CGRectMake(textX, 55.5 * k - 10.5, textWidth, 21);
-    _artist.frame = CGRectMake(textX, 75.5 * k - 10.5, textWidth, 21);
+    // строка заходит на 8 pt в каждую сторону: там растворяются края
+    _title.frame = CGRectMake(textX - kOWMarqueeFade, 55.5 * k - 10.5, textWidth + 2 * kOWMarqueeFade, 21);
+    _artist.frame = CGRectMake(textX - kOWMarqueeFade, 75.5 * k - 10.5, textWidth + 2 * kOWMarqueeFade, 21);
+    // список устройств занимает место полосы времени и кнопок управления
+    _lineAbove.frame = CGRectMake(0, 100 * k, width, 0.5);
+    _routes.frame = CGRectMake(0, 100 * k + 0.5, width, 108 * k);
+    _lineBelow.frame = CGRectMake(0, 208 * k + 0.5, width, 0.5);
+    [self scroll];
     _route.frame = CGRectMake(width - 54, 54 * k - 18, 36, 36);
     _time.frame = CGRectMake(24, 113.5 * k - 14, width - 48, 28);
     _elapsed.frame = CGRectMake(24, 130 * k - 8, 70, 16);
@@ -346,11 +625,57 @@ static UIImage *OWFindArtwork(UIView *view) {
     _volume.frame = CGRectMake(70, 231 * k - 18, width - 134, 36);
 }
 
+// обе строки начинают одновременно и ждут более длинную
+- (void)scroll {
+    [_title layoutIfNeeded];
+    [_artist layoutIfNeeded];
+    CGFloat longest = MAX([_title distance], [_artist distance]);
+    NSString *now = [NSString stringWithFormat:@"%@|%@|%g|%g", _title.text, _artist.text,
+                     [_title distance], [_artist distance]];
+    BOOL stopped = ([_title distance] > 0 && ![_title runs]) || ([_artist distance] > 0 && ![_artist runs]);
+    if ([now isEqualToString:_scrolled] && !stopped) return;
+    _scrolled = now;
+    CFTimeInterval duration = kOWMarqueeDelay + longest / kOWMarqueeRate;
+    CFTimeInterval begin = [self.layer convertTime:CACurrentMediaTime() fromLayer:nil];
+    [_title run:duration from:begin];
+    [_artist run:duration from:begin];
+}
+
+// как -[MediaControlsParentContainerView _setRoutingPickerVisible:animated:]: растворение за 0,25 с
+- (void)setPicking:(BOOL)picking animated:(BOOL)animated {
+    if (_picking == picking) return;
+    _picking = picking;
+    if (picking && !_routes) {
+        _routes = [[OW13Routes alloc] initWithFrame:CGRectZero];
+        _lineAbove = [UIView new];
+        _lineBelow = [UIView new];
+        for (UIView *part in @[_routes, _lineAbove, _lineBelow]) {
+            part.alpha = 0;
+            [self addSubview:part];
+        }
+        _style = 0;
+        [self paint];
+        [self setNeedsLayout];
+        [self layoutIfNeeded];
+    }
+    if (picking) [_routes start];
+    else [_routes stop];
+    [UIView animateWithDuration:animated ? 0.25 : 0 delay:0 options:UIViewAnimationOptionAllowUserInteraction animations:^{
+        for (UIView *part in @[self->_routes, self->_lineAbove, self->_lineBelow]) part.alpha = picking ? 1 : 0;
+        for (UIView *part in @[self->_time, self->_elapsed, self->_remaining, self->_back, self->_play, self->_next])
+            part.alpha = picking ? 0 : 1;
+    } completion:nil];
+}
+
 - (void)didMoveToWindow {
     [super didMoveToWindow];
     [_timer invalidate];
     _timer = nil;
-    if (!self.window) return;
+    if (!self.window) {
+        [self setPicking:NO animated:NO];
+        return;
+    }
+    _scrolled = nil;
     __weak OW13Player *weakSelf = self;
     _timer = [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *timer) {
         [weakSelf refresh];
@@ -408,6 +733,7 @@ static UIImage *OWFindArtwork(UIView *view) {
     NSString *album = info[@"kMRMediaRemoteNowPlayingInfoAlbum"];
     _artist.text = artist.length && album.length ? [NSString stringWithFormat:@"%@ — %@", artist, album]
         : (artist.length ? artist : album);
+    [self scroll];
     NSData *picture = info[@"kMRMediaRemoteNowPlayingInfoArtworkData"];
     if (picture != _picture && ![picture isEqual:_picture]) {
         _picture = picture;
@@ -481,15 +807,7 @@ static UIImage *OWFindArtwork(UIView *view) {
     OWCommand(2);
 }
 
-// выбор устройства открывает системная кнопка, спрятанная под плеером
-- (void)route {
-    for (NSString *part in @[@"transportControlsView", @"headerView"]) {
-        id control = OWGetObject(OWGetObject(self.system, part), @"routingButton");
-        if (![control isKindOfClass:UIControl.class]) continue;
-        [(UIControl *)control sendActionsForControlEvents:UIControlEventTouchUpInside];
-        return;
-    }
-}
+- (void)route { [self setPicking:!_picking animated:YES]; }
 @end
 
 static char kOWPlayerKey;
