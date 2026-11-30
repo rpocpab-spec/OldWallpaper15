@@ -284,7 +284,81 @@ static void OWRootRename(id specifier) {
     if (old) [specifier setValue:old forKey:@"name"];
 }
 
+// Значки разделов из iOS 13: набор iconCache@2x.artwork из Preferences.framework той прошивки.
+// Читается той же системной функцией, что и в самой iOS (AppSupport).
+static UIImage *OWOldIcon(NSString *key) {
+    static NSMutableDictionary *icons;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        icons = [NSMutableDictionary dictionary];
+        void *support = dlopen("/System/Library/PrivateFrameworks/AppSupport.framework/AppSupport", RTLD_NOW);
+        CFTypeRef (*read)(CFStringRef, CFTypeRef *, int, void *) = support
+            ? (CFTypeRef (*)(CFStringRef, CFTypeRef *, int, void *))dlsym(support, "CPBitmapCreateImagesFromPath")
+            : NULL;
+        if (!read) { NSLog(@"[OW13] icons: no CPBitmapCreateImagesFromPath"); return; }
+        CFTypeRef other = NULL;
+        CFTypeRef result = read(CFSTR("/var/jb/Library/OldWallpaper15/Settings/iconCache@2x.artwork"),
+            &other, 0, NULL);
+        id first = result ? CFBridgingRelease(result) : nil;
+        id second = (__bridge id)other;
+        if (![first isKindOfClass:NSArray.class] || ![second isKindOfClass:NSArray.class]) {
+            NSLog(@"[OW13] icons: unexpected content");
+            return;
+        }
+        NSArray *one = first, *two = second;
+        for (NSUInteger i = 0; i < MIN(one.count, two.count); i++) {
+            // какой из двух списков с именами, а какой с картинками, видно по типу
+            id name = one[i], image = two[i];
+            if (![name isKindOfClass:NSString.class]) { name = two[i]; image = one[i]; }
+            if (![name isKindOfClass:NSString.class] || CFGetTypeID((__bridge CFTypeRef)image) != CGImageGetTypeID())
+                continue;
+            icons[name] = [UIImage imageWithCGImage:(__bridge CGImageRef)image scale:2
+                orientation:UIImageOrientationUp];
+        }
+        NSLog(@"[OW13] icons: %lu", (unsigned long)icons.count);
+    });
+    return key ? icons[key] : nil;
+}
+
+// строка главного списка по названию (после переименования в iOS 13) -> имя значка в наборе
+static NSString *OWIconKey(NSString *name) {
+    static NSDictionary *keys;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        keys = @{@"Airplane Mode": @"AirplaneMode", @"Wi-Fi": @"WiFi", @"Bluetooth": @"Bluetooth",
+            @"Cellular": @"CellularData", @"Mobile Data": @"CellularData", @"Personal Hotspot": @"PersonalHotspot",
+            @"VPN": @"VPN", @"Notifications": @"NotificationCenter", @"Sounds & Haptics": @"Sounds",
+            @"Do Not Disturb": @"DND", @"Screen Time": @"ScreenTime", @"General": @"General",
+            @"Control Center": @"ControlCenter", @"Display & Brightness": @"Display", @"Home Screen": @"HomeScreen",
+            @"Accessibility": @"Accessibility", @"Wallpaper": @"Wallpaper", @"Siri & Search": @"Siri",
+            @"Touch ID & Passcode": @"Passcode", @"Emergency SOS": @"SOS", @"Battery": @"BatteryUsage",
+            @"Privacy": @"Privacy", @"iTunes & App Store": @"AppStore",
+            @"Passwords & Accounts": @"KeychainSync", @"Mail": @"Mail", @"Contacts": @"Contacts",
+            @"Calendar": @"Calendar", @"Notes": @"Notes", @"Reminders": @"Reminders",
+            @"Voice Memos": @"VoiceMemos", @"Phone": @"Phone", @"Messages": @"Messages", @"FaceTime": @"FaceTime",
+            @"Maps": @"Maps", @"Compass": @"Compass", @"Measure": @"Measure", @"Safari": @"Safari",
+            @"News": @"News", @"Stocks": @"Stocks", @"Health": @"Health", @"Shortcuts": @"Shortcuts",
+            @"Photos": @"Photos", @"Camera": @"Camera", @"Books": @"iBooks", @"Game Center": @"GameCenter",
+            @"Авиарежим": @"AirplaneMode", @"Сотовая связь": @"CellularData", @"Режим модема": @"PersonalHotspot",
+            @"Уведомления": @"NotificationCenter", @"Звуки, тактильные сигналы": @"Sounds",
+            @"Не беспокоить": @"DND", @"Экранное время": @"ScreenTime", @"Основные": @"General",
+            @"Пункт управления": @"ControlCenter", @"Экран и яркость": @"Display",
+            @"Универсальный доступ": @"Accessibility", @"Обои": @"Wallpaper", @"Siri и Поиск": @"Siri",
+            @"Touch ID и код-пароль": @"Passcode", @"Экстренный вызов — SOS": @"SOS", @"Аккумулятор": @"BatteryUsage",
+            @"Конфиденциальность": @"Privacy"};
+    });
+    return name ? keys[name] : nil;
+}
+
 %group OWRoot
+
+%hook PKIconImageCache
+- (id)imageForKey:(NSString *)key {
+    UIImage *old = [key isKindOfClass:NSString.class] ? OWOldIcon(key) : nil;
+    return old ?: %orig;
+}
+%end
+
 
 %hook PSUIPrefsListController
 - (double)tableView:(UITableView *)table heightForRowAtIndexPath:(NSIndexPath *)path {
@@ -294,7 +368,13 @@ static void OWRootRename(id specifier) {
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
     id specifier = [self specifierAtIndexPath:path];
     OWRootRename(specifier);
+    UIImage *icon = OWOldIcon(OWIconKey(OWRootName(specifier)));
+    SEL put = NSSelectorFromString(@"setProperty:forKey:");
+    if (icon && [specifier respondsToSelector:put])
+        ((void (*)(id, SEL, id, id))[specifier methodForSelector:put])(specifier, put, icon, @"iconImage");
     UITableViewCell *cell = %orig;
+    // значок мог подставиться уже при настройке ячейки
+    if (icon && cell.imageView.image) cell.imageView.image = icon;
     // ячейки переиспользуются, поэтому видимость задаётся каждый раз
     cell.hidden = OWRootAbsent(specifier);
     return cell;
