@@ -3,6 +3,7 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <notify.h>
+#include <dlfcn.h>
 
 BOOL OWUILocked(void);
 NSString *OWShadeReport(void);
@@ -10,6 +11,7 @@ BOOL OWIsQuiet(id request);
 extern NSString *const OWQuietText;
 BOOL OWOwnOlder(void);
 BOOL OWReallyLocked(void);
+void OWOlderHold(NSTimeInterval seconds);
 
 @interface NCNotificationShortLookView : UIView
 - (NSString *)primaryText;
@@ -34,6 +36,10 @@ BOOL OWReallyLocked(void);
 @interface NCNotificationListCell : UIView
 @end
 @interface NCNotificationGroupList : NSObject
+@end
+@interface NCNotificationViewController : UIViewController
+@end
+@interface PLExpandedPlatterPresentationController : UIPresentationController
 @end
 @interface NCNotificationStructuredListViewController : UIViewController
 @end
@@ -245,11 +251,18 @@ static NSHashTable *sCards;
     // у карточек, лежащих под верхней в стопке, текста не видно
     _blur.contentView.alpha = look.isNotificationContentViewHidden ? 0 : 1;
     BOOL quiet = [self isQuiet];
+    // Тёмная карточка рисуется той же подложкой, что и кнопки при смахивании (системной,
+    // в тёмном стиле), поэтому прозрачность у них одинаковая
+    UIView *platter = OWGet(look, @"backgroundMaterialView");
+    BOOL own = !quiet || !platter;
     if (quiet != _dark) {
         _dark = quiet;
-        _blur.effect = [UIBlurEffect effectWithStyle:
-            quiet ? UIBlurEffectStyleSystemThinMaterialDark : UIBlurEffectStyleSystemThinMaterial];
+        platter.overrideUserInterfaceStyle = quiet ? UIUserInterfaceStyleDark : UIUserInterfaceStyleUnspecified;
     }
+    platter.alpha = own ? 0 : 1;
+    UIVisualEffect *wanted = own ? [UIBlurEffect effectWithStyle:
+        quiet ? UIBlurEffectStyleSystemThinMaterialDark : UIBlurEffectStyleSystemThinMaterial] : nil;
+    if ((_blur.effect == nil) != (wanted == nil)) _blur.effect = wanted;
     _moon.hidden = !quiet;
     _icon.hidden = quiet;
     _when.hidden = quiet;
@@ -340,11 +353,13 @@ static void OWDress(NCNotificationShortLookView *look) {
     // родные фон и содержимое прячем, жесты и нажатия остаются системными.
     // Прозрачность содержимого не трогаем: по ней iOS 17 отвечает в isNotificationContentViewHidden,
     // и карточка прятала бы свой текст вместе с ним.
-    ((UIView *)OWGet(look, @"backgroundMaterialView")).alpha = 0;
+    // подложку показывает или прячет -refresh
     ((UIView *)OWGet(look, @"notificationContentView")).hidden = YES;
     if (look.subviews.lastObject != card) [look bringSubviewToFront:card];
     [card refresh];
 }
+
+static void OWCellGone(UIView *cell);
 
 %group OWNotifications
 
@@ -394,6 +409,7 @@ static void OWCellStyle(UIView *cell) {
 - (void)layoutSubviews {
     %orig;
     OWCellStyle(self);
+    OWCellGone(self);
 }
 %end
 
@@ -466,6 +482,113 @@ static void OWCellStyle(UIView *cell) {
 %hook NCNotificationListHeaderTitleView
 - (UIFont *)_labelFont {
     return [UIFont systemFontOfSize:22];
+}
+%end
+
+%end
+
+// ---------- Удаление из «View», как в iOS 13 ----------
+// Развёрнутая карточка целиком уезжает вниз за экран, размытие под ней гаснет, а удаляемой
+// строки в списке под ним не видно (снято по кадрам записи с iPhone 5s).
+static CFTimeInterval sGoneAt, sHideUntil;
+static NSString *sGoneID;
+static NSHashTable *sCells;
+static char kGoneKey;
+
+static void OWCellGone(UIView *cell) {
+    [sCells addObject:cell];
+    id request = OWGet(OWGet(cell, @"contentViewController"), @"notificationRequest");
+    id identifier = OWGet(request, @"notificationIdentifier");
+    BOOL gone = sGoneID && CACurrentMediaTime() < sHideUntil && [identifier isEqual:sGoneID];
+    BOOL was = objc_getAssociatedObject(cell, &kGoneKey) != nil;
+    if (gone == was) return;
+    cell.layer.mask = gone ? [CALayer layer] : nil;
+    objc_setAssociatedObject(cell, &kGoneKey, gone ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static void OWRemoving(id controller) {
+    id identifier = OWGet(OWGet(controller, @"notificationRequest"), @"notificationIdentifier");
+    if (![identifier isKindOfClass:NSString.class]) return;
+    sGoneID = identifier;
+    sGoneAt = CACurrentMediaTime();
+}
+
+// части развёрнутой карточки: всё, что не занимает экран целиком (фон остаётся за бортом)
+static void OWParts(UIView *view, CGSize full, NSMutableArray *parts) {
+    for (UIView *sub in view.subviews) {
+        if (sub.hidden || sub.alpha < 0.01) continue;
+        CGSize size = sub.bounds.size;
+        if (size.width >= full.width - 1 && size.height >= full.height - 1) OWParts(sub, full, parts);
+        else if (size.width > 1 && size.height > 1) [parts addObject:sub];
+    }
+}
+
+static void OWSlideAway(UIPresentationController *presentation) {
+    UIView *container = presentation.containerView;
+    UIWindow *window = container.window;
+    if (!window) return;
+    NSMutableArray *parts = [NSMutableArray array];
+    OWParts(container, container.bounds.size, parts);
+    UIView *stage = [[UIView alloc] initWithFrame:window.bounds];
+    stage.userInteractionEnabled = NO;
+    UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:
+        [UIBlurEffect effectWithStyle:UIBlurEffectStyleRegular]];
+    blur.frame = stage.bounds;
+    [stage addSubview:blur];
+    UIView *moving = [[UIView alloc] initWithFrame:stage.bounds];
+    [stage addSubview:moving];
+    CGFloat top = window.bounds.size.height;
+    for (UIView *part in parts) {
+        UIView *copy = [part snapshotViewAfterScreenUpdates:NO];
+        if (!copy) continue;
+        copy.frame = [part convertRect:part.bounds toView:window];
+        top = MIN(top, MAX(copy.frame.origin.y, 0));
+        [moving addSubview:copy];
+    }
+    if (!moving.subviews.count) return;
+    [window addSubview:stage];
+    container.hidden = YES;
+    sHideUntil = CACurrentMediaTime() + 2.5;
+    for (UIView *cell in sCells.allObjects) OWCellGone(cell);
+    OWOlderHold(0.85);
+    [UIView animateWithDuration:0.45 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+        moving.transform = CGAffineTransformMakeTranslation(0, window.bounds.size.height - top + 40);
+        blur.effect = nil;
+    } completion:^(BOOL finished) {
+        [stage removeFromSuperview];
+    }];
+    // если уведомление всё же осталось, строка возвращается
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        for (UIView *cell in sCells.allObjects) OWCellGone(cell);
+    });
+}
+
+%group OWRemoval
+
+// типы аргументов и результата не используются, поэтому передаются как есть
+%hook NCNotificationViewController
+- (uintptr_t)_executeClearAction:(void *)argument {
+    OWRemoving(self);
+    return %orig;
+}
+- (uintptr_t)_askDelegateToExecuteAction:(id)action withParameters:(void *)parameters animated:(uintptr_t)animated {
+    SEL destructive = NSSelectorFromString(@"isDestructiveAction");
+    NSString *title = OWGet(action, @"title");
+    BOOL removes = [title isEqual:@"Turn Off"] || [title isEqual:@"Delete"] || [title isEqual:@"Clear"];
+    if (!removes && [action respondsToSelector:destructive])
+        removes = ((BOOL (*)(id, SEL))[action methodForSelector:destructive])(action, destructive);
+    if (removes) OWRemoving(self);
+    return %orig;
+}
+%end
+
+%hook PLExpandedPlatterPresentationController
+- (void)dismissalTransitionWillBegin {
+    if (sGoneAt && CACurrentMediaTime() - sGoneAt < 1.5) {
+        sGoneAt = 0;
+        OWSlideAway((UIPresentationController *)self);
+    }
+    %orig;
 }
 %end
 
@@ -615,7 +738,10 @@ NSString *OWNotificationsReport(void) {
     if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) return;
     sCards = [NSHashTable weakObjectsHashTable];
     sHints = [NSHashTable weakObjectsHashTable];
+    sCells = [NSHashTable weakObjectsHashTable];
+    dlopen("/System/Library/PrivateFrameworks/PlatterKit.framework/PlatterKit", RTLD_NOW);
     %init(OWNotifications);
+    %init(OWRemoval);
     %init(OWHintGroup);
     // после блокировки и разблокировки заново решаем, показывать ли надпись
     notify_register_dispatch("com.apple.springboard.lockstate", &sLockToken, dispatch_get_main_queue(), ^(int t) {
