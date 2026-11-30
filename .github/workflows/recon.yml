@@ -7,7 +7,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ios: ['13.4.1', '17.4.1']
+        ios: ['13.4.1']
     steps:
       - name: Restore firmware cache
         id: dsc
@@ -26,8 +26,21 @@ jobs:
           mkdir -p w && cd w
           URL=$(ipsw download ipsw --device iPhone12,8 --version ${{ matrix.ios }} --urls | grep -Eo 'https?://[^ "]+\.ipsw' | head -1)
           case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*|http://updates-http.cdn-apple.com/*|http://*.apple.com/*) ;; *) echo "not an Apple URL: $URL"; exit 1;; esac
-          ipsw extract --dyld --dyld-arch arm64e --remote "$URL" -o out
+          if [ "${{ matrix.ios }}" = "13.4.1" ]; then
+            # у прошивок до iOS 16 кэш лежит внутри основного образа
+            curl -fsSL --retry 3 -o fw.ipsw "$URL"
+            DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1, $4}' | sort -n | tail -1 | awk '{print $2}')
+            unzip -q fw.ipsw "$DMG" -d fs && rm fw.ipsw
+            mkdir -p mnt out
+            hdiutil attach "fs/$DMG" -mountpoint "$PWD/mnt" -nobrowse -readonly
+            cp mnt/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e out/
+            hdiutil detach "$PWD/mnt" || true
+            rm -rf fs
+          else
+            ipsw extract --dyld --dyld-arch arm64e --remote "$URL" -o out
+          fi
           find out -type f | head -80
+          test -n "$(find out -name dyld_shared_cache_arm64e)"
 
       - name: Helpers and class dumps
         run: |
