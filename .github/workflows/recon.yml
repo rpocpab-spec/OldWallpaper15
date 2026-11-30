@@ -607,6 +607,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: who places the charging bolt
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -624,5 +625,20 @@ jobs:
             code '-[_UIStatusBarBatteryItem _create_staticBatteryView]' 50
             code '-[_UIStatusBarBatteryItem viewForIdentifier:]' 60
             code '_reorderedPlacementsFromGroupForLegacyLayout' 80
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: static battery view
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          ipsw class-dump "$D" /System/Library/PrivateFrameworks/UIKitCore.framework/UIKitCore > ui.h 2>ui.err; methods ui.h > ui.all
+          code() { echo "=== $1"; dis13 "$1" < /dev/null | grep -E ' ; |^bl|^mov[[:space:]]|^f(mov|add|sub|mul)|^(cmp|cbz|cbnz|tbz|tbnz|ret)' | grep -vE 'claimAutoreleased|_objc_(store|copy)|loc_[0-9a-f]+ ;' | head -$2; }
+          {
+            echo "### static battery view"; echo '~~~'
+            block ui.h _UIStaticBatteryView | head -40
+            grep -E '^@interface (_UIStaticBatteryView|_UIStatusBarStaticBatteryView|_UIBatteryView)' ui.h
+            grep -E '^[-+]\[(_UIStaticBatteryView|_UIStatusBarStaticBatteryView) ' ui.all > m.txt; cat m.txt
+            while IFS= read -r s; do code "$s" 90; done < m.txt | head -c 40000
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
