@@ -7,7 +7,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ios: ['13.4.1', '17.4.1']
+        ios: ['13.4.1']
     steps:
       - name: Restore firmware cache
         id: dsc
@@ -284,5 +284,29 @@ jobs:
           {
             echo "### tile image"; echo '~~~'
             one '-[WSBundleCollectionOptionView _imageForButtonForCurrentInterfaceStyle]'
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 13 control center glyphs
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w/mnt/System/Library
+          cat > "$RUNNER_TEMP/assets.py" <<'PY'
+          import json, sys
+          for a in json.load(sys.stdin)[1:]:
+              print(a.get('Name'), a.get('AssetType'), a.get('Scale'), a.get('PixelWidth'), a.get('PixelHeight'))
+          PY
+          {
+            echo "### cc bundles"; echo '~~~'
+            ls ControlCenter/Bundles
+            for b in ControlCenter/Bundles/*{Camera,Flashlight,Connectivity}*.bundle; do
+              echo "=== $b"
+              find "$b" -type f ! -path '*.lproj/*' | head -50
+              find "$b" -name Assets.car | while read -r car; do xcrun assetutil --info "$car" | python3 "$RUNNER_TEMP/assets.py" | head -60; done
+              find "$b" -name main.caml | while read -r f; do echo "--- $f"; grep -oE '(CAShapeLayer|src="[^"]*"|name="[^"]*"|bounds="[^"]*")' "$f" | sort | uniq -c | head -30; done
+              exe="$b/$(basename "$b" .bundle)"
+              [ -f "$exe" ] && strings - "$exe" | grep -iE 'glyph|airplane|systemImage|flashlight|camera\.|\.fill|ca(ml|package)' | head -60
+            done
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
