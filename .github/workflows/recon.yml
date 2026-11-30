@@ -3,51 +3,162 @@ on: workflow_dispatch
 jobs:
   recon:
     runs-on: macos-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        ios: ['17.4.1']
+        ios: ['13.4.1', '17.4.1']
     steps:
+      - name: Restore firmware cache
+        id: dsc
+        uses: actions/cache@v4
+        with:
+          path: w/out
+          key: dsc-iPhone12,8-${{ matrix.ios }}-v1
+
       - name: Install ipsw
         run: brew install blacktop/tap/ipsw && ipsw version
 
-      - name: iOS 17 notification insert, history hint and long look
+      - name: Download dyld cache from Apple
+        if: steps.dsc.outputs.cache-hit != 'true'
         run: |
           set -u
           mkdir -p w && cd w
-          URL=$(ipsw download ipsw --device iPhone12,8 --version 17.4.1 --urls | grep -Eo 'https://[^ "]+\.ipsw' | head -1)
-          case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*) ;; *) echo "not an Apple URL"; exit 1;; esac
+          URL=$(ipsw download ipsw --device iPhone12,8 --version ${{ matrix.ios }} --urls | grep -Eo 'https?://[^ "]+\.ipsw' | head -1)
+          case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*|http://updates-http.cdn-apple.com/*|http://*.apple.com/*) ;; *) echo "not an Apple URL: $URL"; exit 1;; esac
           ipsw extract --dyld --dyld-arch arm64e --remote "$URL" -o out
+          find out -type f | head -80
+
+      - name: Helpers and class dumps
+        run: |
+          set -u
+          mkdir -p w && cd w
           D=$(find out -name dyld_shared_cache_arm64e | head -1)
+          test -n "$D"
+          echo "D=$PWD/$D" >> "$GITHUB_ENV"
           P=/System/Library/PrivateFrameworks
-          for f in UserNotificationsKit UserNotificationsUIKit CoverSheet; do ipsw class-dump "$D" "$P/$f.framework/$f" > "$f.h" 2>"$f.err" || true; done
-          cat UserNotificationsKit.h UserNotificationsUIKit.h CoverSheet.h > nc.h
-          full() { grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev '^(stp|ldp|pacibsp|retab|autibsp|nop|brk|eor|tbz)|objc_(retain|release|autorelease|unsafeClaim)|stack_chk' | cut -c1-150; }
+          for f in UserNotificationsKit UserNotificationsUIKit CoverSheet PlatterKit SpringBoard DoNotDisturb MaterialKit; do ipsw class-dump "$D" "$P/$f.framework/$f" > "$f.h" 2>"$f.err" || true; wc -l "$f.h"; done
+          # дописывает к инструкциям значения констант, загружаемых из кэша
+          cat > annotate.py <<'PY'
+          import re, struct, sys
+          f = open(sys.argv[1], 'rb')
+          head = f.read(32)
+          off, count = struct.unpack_from('<II', head, 16)
+          f.seek(off)
+          maps = [struct.unpack_from('<QQQ', f.read(32)) for _ in range(count)]
+          def read(addr, n):
+              for a, size, fo in maps:
+                  if a <= addr and addr + n <= a + size:
+                      f.seek(fo + addr - a)
+                      return f.read(n)
+          def sext(v, bits):
+              return v - (1 << bits) if v >> (bits - 1) else v
+          regs = {}
+          for line in sys.stdin:
+              line = line.rstrip('\n')
+              m = re.match(r'(0x[0-9a-fA-F]+):', line)
+              note = ''
+              if m:
+                  pc = int(m.group(1), 16)
+                  raw = read(pc, 4)
+                  if raw:
+                      w = struct.unpack('<I', raw)[0]
+                      rd, rn = w & 31, (w >> 5) & 31
+                      top = w & 0xFFC00000
+                      if w & 0x9F000000 == 0x90000000:
+                          imm = sext((((w >> 5) & 0x7FFFF) << 2) | ((w >> 29) & 3), 21) << 12
+                          regs[rd] = (pc & ~0xFFF) + imm
+                      elif top == 0x91000000 and rn in regs:
+                          regs[rd] = regs[rn] + ((w >> 10) & 0xFFF)
+                      else:
+                          kind = {0xFD400000: (8, 'd'), 0xBD400000: (4, 'f'), 0x3DC00000: (16, 'dd')}.get(top)
+                          if kind and rn in regs:
+                              raw = read(regs[rn] + ((w >> 10) & 0xFFF) * kind[0], kind[0])
+                              if raw:
+                                  note = '  ;= ' + ', '.join('%g' % v for v in struct.unpack('<' + kind[1], raw))
+                          elif w & 0xFF000000 in (0x5C000000, 0x9C000000):
+                              n, fmt = (8, 'd') if w >> 24 == 0x5C else (16, 'dd')
+                              raw = read(pc + sext((w >> 5) & 0x7FFFF, 19) * 4, n)
+                              if raw:
+                                  note = '  ;= ' + ', '.join('%g' % v for v in struct.unpack('<' + fmt, raw))
+                          elif w & 0x7FC00000 == 0x29400000:
+                              regs.pop(rd, None)
+                          elif top == 0xF9400000:
+                              regs.pop(rd, None)
+              print(line + note)
+          PY
+          cat > lib.sh <<'SH'
+          full() { grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev '^(stp|ldp +x|pacibsp|retab|autibsp|nop|brk|eor|tbz)|objc_(retain|release|autorelease|unsafeClaim)|stack_chk' | cut -c1-150; }
+          dis13() { ipsw dyld disass "$D" --symbol "$1" 2>/dev/null | python3 annotate.py "$D" | full; }
           dis() { ipsw dyld disass "$D" --symbol "$1" 2>/dev/null | full; }
           block() { awk -v k="$2" '($1=="@interface"||$1=="@protocol") && $2==k && $0 !~ /;$/ {p=1} p {print} p && /^@end/ {exit}' "$1" | grep -vE 'cxx_|debugDescription|superclass|^ */\*' | cut -c1-150; }
-          methods() { grep -hE '^[-+]\[' "$1" | sed 's/;$//' | awk '!seen[$0]++'; }
-          {
-            echo "### classes"
-            echo '~~~'
-            grep -hE '^@(interface|protocol)' nc.h | grep -Ei 'actionrunner|mutablenotification|customcontent|extension|longlook|sectionlist|masterlist|structuredlist' | awk '{print $1" "$2" : "$4}' | sort -u
-            echo '~~~'
-            echo "### interfaces"
-            echo '~~~'
-            for c in NCMutableNotificationRequest NCNotificationRequest NCMutableNotificationContent NCMutableNotificationAction NCNotificationAction NCNotificationActionRunner NCMutableNotificationOptions NCNotificationStructuredListViewController NCNotificationMasterList NCNotificationStructuredSectionList; do echo "== $c"; block nc.h $c; done | head -c 130000
-            echo '~~~'
-            echo "### methods"
-            echo '~~~'
-            methods nc.h | grep -Ei 'historyreveal|revealhint|emptysection|hintforhistory|insertNotificationRequest|removeNotificationRequest|customcontent|contentextension|hasextension|presentlonglook|shouldpresentlonglook|canpresentlonglook|executeaction' | head -200
-            echo '~~~'
-            echo "### disassembly"
-            echo '~~~'
-            methods nc.h | grep -E '(NCNotificationStructuredListViewController|NCNotificationMasterList|NCNotificationStructuredSectionList|CSCombinedListViewController|NCNotificationRootList)[ (]' | grep -Ei 'insertNotificationRequest|removeNotificationRequest|forceNotificationHistoryRevealed|setNotificationHistoryRevealed|historyreveal|revealhint|emptysection|headerViewForNotificationList|_sectionListFor|sectionForNotificationRequest|HistorySection|isHistory' > a.txt
-            methods nc.h | grep -Ei 'NCNotification(ViewController|ShortLookViewController|ListCell|GroupList|SummaryList)[A-Za-z]*[ (].*(presentlonglook|shouldpresentlonglook|canpresentlonglook|customcontent|contentextension)' >> a.txt
-            methods nc.h | grep -Ei 'NCNotification(Request|ActionRunner|Action)[ (].*(extension|customcontent|executeaction)' >> a.txt
-            methods nc.h | grep -Ei 'RunnerForAction|\[NCBulletinActionRunner|_openActionForRequest|_performAction' >> a.txt
-            awk '!seen[$0]++' a.txt | head -90 > u.txt
+          methods() { grep -hE '^[-+]\[' "$@" | sed 's/;$//' | awk '!seen[$0]++'; }
+          SIZES='layoutSubviews|_layout|sizeThatFits|[Ii]nset|[Mm]argin|[Pp]adding|[Ss]pacing|[Hh]eight|[Ww]idth|[Ff]rame|[Ff]ont|[Rr]adius|[Oo]ffset|[Bb]aseline|TextStyle|initWithFrame|_configure.*(Label|View)|[Aa]lpha'
+          dump() { # $1 заголовок, $2 регулярное выражение классов, $3 предел символов
+            echo "### $1"; echo '~~~'
+            methods all.h | grep -E "^[-+]\[($2)[ (]" | grep -E "$SIZES" > "u.txt"
             echo "$(wc -l < u.txt) symbols"
-            while IFS= read -r s; do echo "=== $s"; dis "$s" | head -110; done < u.txt | head -c 420000
+            while IFS= read -r s; do echo "=== $s"; dis13 "$s" | head -${3:-170}; done < u.txt | head -c 330000
+            echo '~~~'
+          }
+          SH
+
+      - name: iOS 13 No Older Notifications and list
+        if: matrix.ios == '13.4.1'
+        run: |
+          cd w; . ./lib.sh; cat *.h > all.h
+          {
+            echo "### classes"; echo '~~~'
+            grep -hE '^@interface' all.h | grep -Ei 'NCNotification.*(list|hint|view)|^@interface PL|DND|DoNotDisturb|Quiet' | awk '{print $2" : "$4}' | sort -u | head -150
+            echo '~~~'
+            echo "### dnd methods"; echo '~~~'
+            methods all.h | grep -E 'DoNotDisturb|DND[A-Z]|[Qq]uiet|[Bb]edtime' | grep -Ei 'notification|request|bulletin|insert|post|banner|content|view' | head -120
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+          dump "reveal hint" 'NCNotificationListSectionRevealHintView' 220 >> "$GITHUB_STEP_SUMMARY"
+          dump "list views" 'NCNotificationListView|NCNotificationListCell|NCNotificationListSectionHeaderView|NCNotificationListHeaderTitleView|NCNotificationStructuredSectionList|NCNotificationMasterList|NCNotificationRootList|NCNotificationStructuredListViewController' 130 >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 13 card content
+        if: matrix.ios == '13.4.1'
+        run: |
+          cd w; . ./lib.sh; cat *.h > all.h
+          dump "content view" 'NCNotificationContentView|NCNotificationShortLookView|BSUIEmojiLabelView|NCNotificationViewControllerView' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 13 platter
+        if: matrix.ios == '13.4.1'
+        run: |
+          cd w; . ./lib.sh; cat *.h > all.h
+          dump "platter" 'PLPlatterHeaderContentView|PLTitledPlatterView|PLPlatterView' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 13 swipe buttons, cover sheet list and Do Not Disturb
+        if: matrix.ios == '13.4.1'
+        run: |
+          cd w; . ./lib.sh; cat *.h > all.h
+          dump "swipe buttons" 'PLPlatterActionButtonsView|PLPlatterActionButton|NCToggleControl' 150 >> "$GITHUB_STEP_SUMMARY"
+          dump "cover sheet list" 'CSCombinedListViewController|SBDashBoardCombinedListViewController' >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### do not disturb"; echo '~~~'
+            methods all.h | grep -E 'DoNotDisturb|DND[A-Z]|[Qq]uiet' | grep -Ei '^-\[(CS|NC|SBDashBoard|SBNC|SBNotification|PL|DNDNotification)' | head -60 > u.txt
+            cat u.txt
+            while IFS= read -r s; do echo "=== $s"; dis13 "$s" | head -150; done < u.txt | head -c 200000
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 17 Do Not Disturb state and clearing
+        if: matrix.ios == '17.4.1'
+        run: |
+          cd w; . ./lib.sh; cat *.h > all.h
+          {
+            echo "### interfaces"; echo '~~~'
+            for c in DNDStateService DNDState DNDStateUpdate DNDStateUpdateListener CSDNDBedtimeController; do echo "== $c"; block all.h $c; done | head -c 20000
+            echo '~~~'
+            echo "### dnd methods"; echo '~~~'
+            methods all.h | grep -E 'didReceiveDoNotDisturbStateUpdate|_updateActiveDNDState|ActiveDNDState|addStateUpdateListener|[Dd]oNotDisturbState' | head -80
+            echo '~~~'
+            echo "### disassembly"; echo '~~~'
+            methods all.h | grep -E 'didReceiveDoNotDisturbStateUpdate|_updateActiveDNDState|ActiveDNDState' | grep -Ev '^-\[(SBFocus|WG)' | head -30 > u.txt
+            methods all.h | grep -E '^-\[(NCNotificationStructuredListViewController|NCNotificationMasterList|NCNotificationStructuredSectionList|NCNotificationGroupList|CSCombinedListViewController)[ (]' | grep -Ei 'clear.*request|removeNotificationRequest|dismiss|_performClear|clearAction' | head -30 >> u.txt
+            cat u.txt
+            while IFS= read -r s; do echo "=== $s"; dis "$s" | head -110; done < u.txt | head -c 350000
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
