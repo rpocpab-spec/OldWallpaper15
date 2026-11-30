@@ -17,7 +17,10 @@ jobs:
           key: dsc-se2020-${{ matrix.ios }}-v1
 
       - name: Install ipsw
-        run: brew install blacktop/tap/ipsw && ipsw version
+        run: |
+          brew tap blacktop/tap
+          brew trust --formula blacktop/tap/ipsw blacktop/tap/ipsw-frida || true
+          brew install blacktop/tap/ipsw && ipsw version
 
       - name: Download dyld cache from Apple
         if: steps.dsc.outputs.cache-hit != 'true'
