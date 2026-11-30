@@ -47,12 +47,19 @@ static UIImage *OWSymbol(NSString *name, CGFloat size) {
 
 // значок из прошивки iOS 13, растянутый до размера с её плеера; без файла — похожий из системы
 static UIImage *OWGlyph(NSString *name, CGFloat width, CGFloat height, NSString *spare) {
+    static NSCache *ready;
+    if (!ready) ready = [NSCache new];
+    NSString *key = [NSString stringWithFormat:@"%@ %g %g", name, width, height];
+    UIImage *cached = [ready objectForKey:key];
+    if (cached) return cached;
     NSString *path = [NSString stringWithFormat:@"/var/jb/Library/OldWallpaper15/Player/%@.png", name];
     UIImage *image = [UIImage imageWithContentsOfFile:path];
     if (!image) return OWSymbol(spare, height > 0 ? height : width);
     CGFloat pixels = width > 0 ? CGImageGetWidth(image.CGImage) / width : CGImageGetHeight(image.CGImage) / height;
-    return [[UIImage imageWithCGImage:image.CGImage scale:pixels orientation:UIImageOrientationUp]
+    UIImage *made = [[UIImage imageWithCGImage:image.CGImage scale:pixels orientation:UIImageOrientationUp]
         imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    [ready setObject:made forKey:key];
+    return made;
 }
 
 static NSString *OWClockText(double seconds) {
@@ -65,9 +72,25 @@ static NSString *OWClockText(double seconds) {
 // iOS 17 отдаёт жест экрану блокировки (камера, разблокировка), если элемент плеера не заявит,
 // что у него приоритет: так делают системные ползунки и кнопки (проверено по прошивке 17.4.1)
 @interface OW13Button : UIButton
+@property (nonatomic, assign) BOOL presses;     // кнопка управления: значок поддаётся под пальцем
 @end
 @implementation OW13Button
 - (BOOL)acuis_wantsPriorityOverTargetOfGestureRecognizer:(id)recognizer { return YES; }
+// как MediaControlsTransportButton в iOS 13.4.1: значок сжимается до 0,8 за 0,2 с
+// и возвращается за 0,47 с
+- (void)setHighlighted:(BOOL)highlighted {
+    [super setHighlighted:highlighted];
+    if (!self.presses) return;
+    [UIView animateWithDuration:highlighted ? 0.2 : 0.47 delay:0 options:UIViewAnimationOptionAllowUserInteraction
+                     animations:^{
+        self.imageView.transform = highlighted ? CGAffineTransformMakeScale(0.8, 0.8) : CGAffineTransformIdentity;
+    } completion:nil];
+}
+// область нажатия, как у MPButton: на 20 pt шире кнопки
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    CGFloat spare = self.presses ? -10 : 0;
+    return CGRectContainsPoint(CGRectInset(self.bounds, spare, spare), point);
+}
 @end
 
 // ползунок iOS 13: полоска 3 pt и маленький кружок; тянуть можно с любого места строки
@@ -182,8 +205,16 @@ static UIImage *OWFindArtwork(UIView *view) {
     MPVolumeView *_spare;       // запасной способ менять громкость
     NSTimer *_timer;
     NSData *_picture;
-    double _duration;
+    UIImage *_cover;
+    double _duration, _position;
     NSInteger _style;
+    BOOL _playing;
+    // команды плеер выполняет не сразу и ещё около секунды отдаёт старое состояние:
+    // пока новое не пришло, показывается то, что только что выбрали
+    BOOL _wanted;
+    CFTimeInterval _wantedUntil, _seekedAt, _routeAsked;
+    double _seeked;
+    NSString *_seekedTitle;
 }
 
 - (UILabel *)labelWithFont:(UIFont *)font {
@@ -236,13 +267,37 @@ static UIImage *OWFindArtwork(UIView *view) {
     _back = [self buttonWithImage:OWGlyph(@"backward.fill", 34, 0, @"backward.fill") action:@selector(back)];
     _play = [self buttonWithImage:OWGlyph(@"play.fill", 0, 34, @"play.fill") action:@selector(play)];
     _next = [self buttonWithImage:OWGlyph(@"forward.fill", 34, 0, @"forward.fill") action:@selector(next)];
+    _back.presses = _play.presses = _next.presses = YES;
     _quiet = [self iconWithImage:OWGlyph(@"speaker.1.fill", 0, 16, @"speaker.wave.1.fill")];
     _loud = [self iconWithImage:OWGlyph(@"speaker.2.fill", 0, 18, @"speaker.wave.2.fill")];
     _spare = [[MPVolumeView alloc] initWithFrame:CGRectMake(-1000, -1000, 200, 30)];
     _spare.showsRouteButton = NO;
     [self addSubview:_spare];
     [self paint];
+    void (*listen)(dispatch_queue_t) = (void (*)(dispatch_queue_t))OWRemote("MRMediaRemoteRegisterForNowPlayingNotifications");
+    if (listen) listen(dispatch_get_main_queue());
+    for (NSString *name in @[@"kMRMediaRemoteNowPlayingInfoDidChangeNotification",
+                             @"kMRMediaRemoteNowPlayingApplicationIsPlayingDidChangeNotification",
+                             @"kMRMediaRemoteNowPlayingApplicationDidChangeNotification"])
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(changed) name:name object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(rerouted)
+                                               name:AVAudioSessionRouteChangeNotification object:nil];
     return self;
+}
+
+- (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
+- (void)changed {
+    if (self.window) [self refresh];
+}
+
+- (void)rerouted {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self->_routeAsked = 0;
+        [self changed];
+    });
 }
 
 // цвета идут за подложкой: на светлой теме всё тёмное, на тёмной — белое
@@ -330,9 +385,13 @@ static UIImage *OWFindArtwork(UIView *view) {
     UISlider *slider = [self systemVolume];
     CGFloat range = slider.maximumValue - slider.minimumValue;
     if (!_volume.tracking && range > 0) _volume.value = (slider.value - slider.minimumValue) / range;
-    AVAudioSessionPortDescription *output = AVAudioSession.sharedInstance.currentRoute.outputs.firstObject;
-    BOOL own = !output || [output.portType hasPrefix:@"BuiltIn"] || [output.portType isEqualToString:AVAudioSessionPortBuiltInSpeaker];
-    _device.text = own ? UIDevice.currentDevice.model : output.portName;
+    // вопрос об устройстве вывода идёт в другой процесс и задерживает кадр, поэтому он редкий
+    if (CACurrentMediaTime() - _routeAsked > 2) {
+        _routeAsked = CACurrentMediaTime();
+        AVAudioSessionPortDescription *output = AVAudioSession.sharedInstance.currentRoute.outputs.firstObject;
+        BOOL own = !output || [output.portType hasPrefix:@"BuiltIn"] || [output.portType isEqualToString:AVAudioSessionPortBuiltInSpeaker];
+        _device.text = own ? UIDevice.currentDevice.model : output.portName;
+    }
     void (*ask)(dispatch_queue_t, void (^)(CFDictionaryRef)) =
         (void (*)(dispatch_queue_t, void (^)(CFDictionaryRef)))OWRemote("MRMediaRemoteGetNowPlayingInfo");
     if (!ask) return;
@@ -350,9 +409,13 @@ static UIImage *OWFindArtwork(UIView *view) {
     _artist.text = artist.length && album.length ? [NSString stringWithFormat:@"%@ — %@", artist, album]
         : (artist.length ? artist : album);
     NSData *picture = info[@"kMRMediaRemoteNowPlayingInfoArtworkData"];
-    if (picture != _picture && ![picture isEqual:_picture]) _picture = picture;
-    UIImage *image = _picture ? [UIImage imageWithData:_picture] : OWFindArtwork(OWGetObject(self.system, @"artworkView"));
-    _artwork.image = image ?: OWSymbol(@"music.note", 24);
+    if (picture != _picture && ![picture isEqual:_picture]) {
+        _picture = picture;
+        _cover = picture ? [UIImage imageWithData:picture] : nil;
+    }
+    UIImage *image = _cover ?: OWFindArtwork(OWGetObject(self.system, @"artworkView"));
+    UIImage *shown = image ?: OWSymbol(@"music.note", 24);
+    if (_artwork.image != shown) _artwork.image = shown;
     _artwork.contentMode = image ? UIViewContentModeScaleAspectFill : UIViewContentModeCenter;
     _duration = [info[@"kMRMediaRemoteNowPlayingInfoDuration"] doubleValue];
     double elapsed = [info[@"kMRMediaRemoteNowPlayingInfoElapsedTime"] doubleValue];
@@ -360,12 +423,35 @@ static UIImage *OWFindArtwork(UIView *view) {
     NSDate *stamp = info[@"kMRMediaRemoteNowPlayingInfoTimestamp"];
     if (rate > 0 && [stamp isKindOfClass:NSDate.class]) elapsed += -stamp.timeIntervalSinceNow * rate;
     if (_duration > 0) elapsed = MIN(elapsed, _duration);
-    NSString *state = rate > 0 ? @"pause.fill" : @"play.fill";
-    [_play setImage:OWGlyph(state, 0, rate > 0 ? 33 : 34, state) forState:UIControlStateNormal];
+
+    CFTimeInterval now = CACurrentMediaTime();
+    BOOL playing = rate > 0, waiting = NO;
+    if (now < _wantedUntil) {
+        if (playing == _wanted) _wantedUntil = 0;
+        else { playing = _wanted; waiting = YES; }
+    }
+    [self showPlaying:playing];
     _time.enabled = _duration > 0;
     if (_time.tracking) return;
+
+    if (_seekedAt > 0) {
+        double expected = MIN(_seeked + (playing ? now - _seekedAt : 0), _duration);
+        BOOL same = _seekedTitle == title || [_seekedTitle isEqualToString:title];
+        if (!same || now - _seekedAt > 4 || (fabs(elapsed - expected) < 1.5 && now - _seekedAt > 0.6)) _seekedAt = 0;
+        else elapsed = expected;
+    } else if (waiting) {
+        elapsed = _position;
+    }
+    _position = elapsed;
     _time.value = _duration > 0 ? elapsed / _duration : 0;
     [self times:elapsed];
+}
+
+- (void)showPlaying:(BOOL)playing {
+    _playing = playing;
+    NSString *state = playing ? @"pause.fill" : @"play.fill";
+    UIImage *image = OWGlyph(state, 0, playing ? 33 : 34, state);
+    if ([_play imageForState:UIControlStateNormal] != image) [_play setImage:image forState:UIControlStateNormal];
 }
 
 - (void)times:(double)elapsed {
@@ -377,12 +463,23 @@ static UIImage *OWFindArtwork(UIView *view) {
 
 - (void)seek {
     void (*move)(double) = (void (*)(double))OWRemote("MRMediaRemoteSetElapsedTime");
-    if (move && _duration > 0) move(_time.value * _duration);
+    if (!move || _duration <= 0) return;
+    _seeked = _position = _time.value * _duration;
+    _seekedAt = CACurrentMediaTime();
+    _seekedTitle = [_title.text copy];
+    move(_seeked);
 }
 
-- (void)back { OWCommand(5); }
-- (void)play { OWCommand(2); }
-- (void)next { OWCommand(4); }
+- (void)back { _seekedAt = 0; OWCommand(5); }
+- (void)next { _seekedAt = 0; OWCommand(4); }
+
+// значок меняется в момент нажатия, не дожидаясь ответа плеера
+- (void)play {
+    _wanted = !_playing;
+    _wantedUntil = CACurrentMediaTime() + 2;
+    [self showPlaying:_wanted];
+    OWCommand(2);
+}
 
 // выбор устройства открывает системная кнопка, спрятанная под плеером
 - (void)route {
