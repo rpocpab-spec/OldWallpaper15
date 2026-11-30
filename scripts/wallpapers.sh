@@ -83,13 +83,21 @@ BUNDLES="$WORK/mnt/System/Library/ControlCenter/Bundles"
 # значок камеры лежит в наборе модуля под именем AppIcon
 "$WORK/carpng" "$BUNDLES/CameraModule.bundle/Assets.car" "$OUT/Control" named AppIcon
 mv "$OUT/Control/AppIcon@2x.png" "$OUT/Control/CameraGlyph@2x.png"
+# значок AirPlay в углу маленького плеера пункта управления: Core Animation-пакет из MediaControls (для CC12)
+cp -R "$WORK/mnt/System/Library/PrivateFrameworks/MediaControls.framework/AudioRoutingCorner.ca" "$OUT/Control/"
+test -f "$OUT/Control/AudioRoutingCorner.ca/main.caml"
+# молния справа от батареи при зарядке на iPhone с кнопкой «Домой» (для CC12)
+"$WORK/carpng" "$WORK/mnt/System/Library/PrivateFrameworks/UIKitCore.framework/Artwork.bundle/Assets.car" "$OUT/Control" named Black_lightning
+# плитка «Dynamic» в выборе обоев, вариант для экрана 4,7 дюйма
+mkdir -p "$OUT/Dynamic"
+cp "$WORK/mnt/System/Library/ProceduralWallpaper/ProceduralWallpapers.bundle/NewBokeh-Dark-Mixed_thumb-667h.png" "$OUT/Dynamic/tile.png"
 # в сводку сборки: чтобы посмотреть картинки, не скачивая пакет
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-    for f in "$OUT"/Control/*.png; do
+    for f in "$OUT"/Control/*.png "$OUT"/Dynamic/*.png; do
         { echo "### tile $(basename "$f")"; echo '~~~'; sips -Z 200 "$f" --out "$WORK/small.png" >/dev/null; base64 -i "$WORK/small.png"; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
     done
 fi
 
 hdiutil detach "$WORK/mnt" || true
 rm -rf "$WORK" || true
-ls -l "$OUT/Stills" "$OUT/Live" "$OUT/Appearance" "$OUT/Player" "$OUT/Control"
+ls -l "$OUT/Stills" "$OUT/Live" "$OUT/Appearance" "$OUT/Player" "$OUT/Control" "$OUT/Dynamic"
