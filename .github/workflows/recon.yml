@@ -876,7 +876,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: iOS 13 Do Not Disturb menu of Control Center
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -901,7 +901,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Focus module on iOS 17
-        if: matrix.ios == '17.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -916,5 +916,46 @@ jobs:
             echo '~~~'
             echo "### dnd api"; echo '~~~'
             for k in DNDModeAssertionService DNDModeAssertionDetails DNDModeAssertionLifetime DNDModeAssertionDateIntervalLifetime DNDModeAssertionScheduleLifetime DNDStateService; do echo "--- $k"; block dn.h $k | grep -E '^@interface|^[-+]\[' | head -30; done
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 13 settings root
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e
+          cd w
+          F=mnt/System/Library/PrivateFrameworks/PreferencesUI.framework
+          {
+            echo "### settings plist"; echo '~~~'
+            ls $F | grep -vE 'lproj$' | head -50
+            plutil -convert json -o - $F/Settings.plist | head -c 30000; echo
+            echo '~~~'
+            echo "### settings strings"; echo '~~~'
+            plutil -convert json -o - $F/en.lproj/Settings.strings | head -c 9000; echo
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 13 long look dismissal, targeted
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          for f in UserNotificationsUIKit PlatterKit; do ipsw class-dump "$D" $P/$f.framework/$f > $f.h 2>$f.err; done
+          methods UserNotificationsUIKit.h PlatterKit.h > n.all
+          slim() { dis13 "$1" < /dev/null > one.txt; test -s one.txt || return 0; echo "=== $1"; grep -E ' ;|^f[a-z]+|^mov.*#|^mov[a-z]* +v|^cb|^cmp|^b[.]' one.txt | grep -vE '__stack|claimAutoreleased|OBJC_IVAR|; objc|__NSConcrete|block_descriptor' | sed -E 's/^(add|ldr)[^;]*; /; /' | cut -c1-130 | head -$2; }
+          withblocks() { slim "$1" $2; for b in $(grep -oE '_{2,3}[0-9]+[-+]\[[^]]+\]_block_invoke[_.0-9]*' one.txt | sed 's/ /@/g' | sort -u | head -4); do slim "${b//@/ }" 70; done; }
+          grep -E '^-\[(PLViewControllerAnimator|PLExpandedPlatterTransitioningDelegate|PLExpandedPlatterPresentationController|NCLongLookDefaultPresentationController|NCLongLookTransitioningDelegate) [^]]*(animateTransition|transitionDuration|DismissalAnimation|dismissalTransition|_performAnimations|_animat|[Ss]pring|DismissedFrame|dismissedFrame|[Dd]uration)' n.all > tr.txt
+          grep -E '^-\[(NCNotificationLongLookViewController|PLViewControllerEdgeAnimator) [^]]*(dismissViewController|finalDismissed|animateTransition|_dismiss)' n.all >> tr.txt
+          grep -E '^-\[NCNotification(ListView|StructuredSectionList|GroupList|MasterList|RootList) [^]]*(removeNotificationRequest|performRemov|_removeContentView|[Aa]nimationSettings|_animat|RevealHint|performContentViewRemoval|_performAnimation)' n.all > li.txt
+          grep -E '^[-+]\[NC(Animator|ListAnimationSettings|SpringAnimationSettings|NotificationListAnimat)[A-Za-z]* [^]]*(setDefaultValues|init|[Dd]uration|animateWith)' n.all >> li.txt
+          {
+            echo "### long look 13"; echo '~~~'
+            cat tr.txt
+            head -30 tr.txt | while IFS= read -r s; do withblocks "$s" 160; done | head -c 130000
+            echo '~~~'
+            echo "### list 13 code"; echo '~~~'
+            cat li.txt
+            head -30 li.txt | while IFS= read -r s; do withblocks "$s" 120; done | head -c 130000
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
