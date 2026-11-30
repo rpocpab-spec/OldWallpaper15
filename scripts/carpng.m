@@ -56,13 +56,21 @@ static int OWGlyphs(NSObject *catalog, NSString *folder) {
                              @"airplayaudio", @"speaker.1.fill", @"speaker.2.fill"]) {
         CGImageRef image = NULL;
         NSObject *glyph = nil;
-        for (long long idiom = 0; idiom < 2 && !image; idiom++) {
-            glyph = [catalog namedVectorGlyphWithName:name scaleFactor:2 deviceIdiom:idiom layoutDirection:0
-                glyphSize:2 glyphWeight:4 glyphPointSize:60 appearanceName:nil];
-            if ([glyph respondsToSelector:@selector(image)]) image = [glyph image];
+        // динамики в разных наборах называются «speaker.1» или «speaker.wave.1»
+        NSString *other = [name stringByReplacingOccurrencesOfString:@"speaker." withString:@"speaker.wave."];
+        for (NSString *spelling in @[name, other]) {
+            for (long long idiom = 0; idiom < 2 && !image; idiom++) {
+                glyph = [catalog namedVectorGlyphWithName:spelling scaleFactor:2 deviceIdiom:idiom layoutDirection:0
+                    glyphSize:2 glyphWeight:4 glyphPointSize:60 appearanceName:nil];
+                if ([glyph respondsToSelector:@selector(image)]) image = [glyph image];
+            }
         }
         CGImageRef tight = image ? OWTrim(image) : NULL;
-        if (!tight) { NSLog(@"missing glyph %@ (%@)", name, [glyph class]); return 1; }
+        if (!tight) {
+            NSLog(@"missing glyph %@; have %@", name, [[catalog allImageNames]
+                filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF CONTAINS 'speaker'"]]);
+            return 1;
+        }
         int failed = OWSave(tight, [folder stringByAppendingFormat:@"/%@.png", name]);
         CGImageRelease(tight);
         if (failed) return 1;
