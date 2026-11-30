@@ -1098,7 +1098,8 @@ static UIImage *OWStack(NSArray *shots, CGSize size) {
         c.accessoryView = toggle;
         return c;
     }
-    c.separatorInset = UIEdgeInsetsMake(0, 59, 0, 0);
+    // полоска под миниатюрами начинается там же, где и над ними
+    c.separatorInset = UIEdgeInsetsMake(0, 16, 0, 0);
     CGSize screen = UIScreen.mainScreen.bounds.size;
     CGSize size = CGSizeMake(floor(260 * screen.width / screen.height), 260);
     CGFloat x = floor((screen.width - size.width * 2 - 20) / 2);
