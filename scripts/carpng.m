@@ -67,10 +67,25 @@ static size_t OWInk(CGImageRef image, int half) {
     return count;
 }
 
+// значки модулей Пункта управления iOS 13: берутся как есть, вместе с полями
+static int OWNamed(NSObject *catalog, NSString *folder, int count, char **names) {
+    for (int i = 0; i < count; i++) {
+        NSString *name = @(names[i]);
+        NSObject *named = [catalog imageWithName:name scaleFactor:2];
+        CGImageRef image = [named image];
+        if (!image) {
+            NSLog(@"missing %@ in %@", name, [catalog allImageNames]);
+            return 1;
+        }
+        if (OWSave(image, [folder stringByAppendingFormat:@"/%@@2x.png", name])) return 1;
+    }
+    return 0;
+}
+
 // значки плеера из набора SF Symbols самой iOS 13: в iOS 17 они нарисованы иначе
 static int OWGlyphs(NSObject *catalog, NSString *folder) {
     for (NSString *name in @[@"backward.fill", @"forward.fill", @"play.fill", @"pause.fill",
-                             @"airplayaudio", @"speaker.1.fill", @"speaker.2.fill"]) {
+                             @"airplayaudio", @"speaker.1.fill", @"speaker.2.fill", @"camera.fill"]) {
         CGImageRef tight = NULL;
         // у динамиков есть зеркальные варианты, и без указания направления письма они не находятся
         for (long long direction = 0; direction <= 6 && !tight; direction++)
@@ -101,12 +116,13 @@ static int OWGlyphs(NSObject *catalog, NSString *folder) {
 
 int main(int argc, char **argv) {
     @autoreleasepool {
-        if (argc != 3 && argc != 4) return 2;
+        if (argc < 3) return 2;
         dlopen("/System/Library/PrivateFrameworks/CoreUI.framework/CoreUI", RTLD_NOW);
         NSError *error = nil;
         NSObject *blank = [NSClassFromString(@"CUICatalog") alloc];
         NSObject *catalog = [blank initWithURL:[NSURL fileURLWithPath:@(argv[1])] error:&error];
         if (!catalog) { NSLog(@"catalog: %@", error); return 1; }
+        if (argc > 4 && !strcmp(argv[3], "named")) return OWNamed(catalog, @(argv[2]), argc - 4, argv + 4);
         if (argc == 4 && !strcmp(argv[3], "glyphs")) return OWGlyphs(catalog, @(argv[2]));
         // с третьим аргументом берётся плитка «Dynamic» из настроек обоев
         NSDictionary *names = argc == 4 ? @{@"WP_Motion": @"Motion", @"WP_Motion-argon": @"MotionArgon"}
