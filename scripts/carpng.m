@@ -1,4 +1,4 @@
-// Достаёт картинки светлой и тёмной темы из Assets.car настроек iOS 13 (запускается на macOS при сборке)
+// Достаёт картинки темы и значки яркости из Assets.car настроек iOS 13 (запускается на macOS при сборке)
 #import <AppKit/AppKit.h>
 #include <dlfcn.h>
 
@@ -20,7 +20,8 @@ int main(int argc, char **argv) {
         NSObject *blank = [NSClassFromString(@"CUICatalog") alloc];
         NSObject *catalog = [blank initWithURL:[NSURL fileURLWithPath:@(argv[1])] error:&error];
         if (!catalog) { NSLog(@"catalog: %@", error); return 1; }
-        NSDictionary *names = @{@"AppearanceLight": @"Light", @"AppearanceDark": @"Dark"};
+        NSDictionary *names = @{@"AppearanceLight": @"Light", @"AppearanceDark": @"Dark",
+                                @"LessBright": @"LessBright", @"MoreBright": @"MoreBright"};
         for (NSString *name in names) {
             // сначала обычный поиск (общий и телефонный наборы), затем перебор всех вариантов картинки
             NSObject *named = [catalog imageWithName:name scaleFactor:2 deviceIdiom:1];
