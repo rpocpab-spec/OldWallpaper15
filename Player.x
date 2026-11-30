@@ -3,11 +3,13 @@
 // поверх системного вида рисуется свой, а данные и команды идут через MediaRemote.
 #import <UIKit/UIKit.h>
 #import <MediaPlayer/MediaPlayer.h>
+#import <AVFoundation/AVFoundation.h>
 #import <objc/runtime.h>
 #import <dlfcn.h>
 #import <notify.h>
 
-static const CGFloat kOWPlayerHeight = 220;
+// высота и все положения сняты со снимков плеера iOS 13 на экране 375 pt
+static const CGFloat kOWPlayerHeight = 262;
 static int sPlayerToken = NOTIFY_TOKEN_INVALID;
 
 // для отчёта: 1 — класс найден, 2 — плеер нарисован; младшие 16 бит — высота
@@ -43,6 +45,16 @@ static UIImage *OWSymbol(NSString *name, CGFloat size) {
         withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:size weight:UIImageSymbolWeightRegular]];
 }
 
+// значок из прошивки iOS 13, растянутый до размера с её плеера; без файла — похожий из системы
+static UIImage *OWGlyph(NSString *name, CGFloat width, CGFloat height, NSString *spare) {
+    NSString *path = [NSString stringWithFormat:@"/var/jb/Library/OldWallpaper15/Player/%@.png", name];
+    UIImage *image = [UIImage imageWithContentsOfFile:path];
+    if (!image) return OWSymbol(spare, height > 0 ? height : width);
+    CGFloat pixels = width > 0 ? CGImageGetWidth(image.CGImage) / width : CGImageGetHeight(image.CGImage) / height;
+    return [[UIImage imageWithCGImage:image.CGImage scale:pixels orientation:UIImageOrientationUp]
+        imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+}
+
 static NSString *OWClockText(double seconds) {
     NSInteger value = (NSInteger)MAX(seconds, 0);
     if (value >= 3600)
@@ -50,14 +62,113 @@ static NSString *OWClockText(double seconds) {
     return [NSString stringWithFormat:@"%ld:%02ld", (long)(value / 60), (long)(value % 60)];
 }
 
-// тонкая полоска перемотки, как на iOS 13
-@interface OW13TimeSlider : UISlider
+// iOS 17 отдаёт жест экрану блокировки (камера, разблокировка), если элемент плеера не заявит,
+// что у него приоритет: так делают системные ползунки и кнопки (проверено по прошивке 17.4.1)
+@interface OW13Button : UIButton
 @end
-@implementation OW13TimeSlider
-- (CGRect)trackRectForBounds:(CGRect)bounds {
-    return CGRectMake(0, CGRectGetMidY(bounds) - 1.5, bounds.size.width, 3);
+@implementation OW13Button
+- (BOOL)acuis_wantsPriorityOverTargetOfGestureRecognizer:(id)recognizer { return YES; }
+@end
+
+// ползунок iOS 13: полоска 3 pt и маленький кружок; тянуть можно с любого места строки
+@interface OW13Slider : UIControl
+@property (nonatomic, assign) CGFloat value;     // 0...1
+- (instancetype)initWithKnob:(CGFloat)size grows:(BOOL)grows;
+- (void)paint:(UIColor *)filled rest:(UIColor *)rest knob:(UIColor *)knob shadow:(BOOL)shadow;
+@end
+
+@implementation OW13Slider {
+    UIView *_rest, *_filled, *_knob;
+    CGFloat _size, _startValue, _startX;
+    BOOL _grows;
+}
+- (instancetype)initWithKnob:(CGFloat)size grows:(BOOL)grows {
+    if (!(self = [super initWithFrame:CGRectZero])) return nil;
+    _size = size;
+    _grows = grows;
+    _rest = [UIView new];
+    _filled = [UIView new];
+    _knob = [[UIView alloc] initWithFrame:CGRectMake(0, 0, size, size)];
+    _knob.layer.cornerRadius = size / 2;
+    for (UIView *part in @[_rest, _filled, _knob]) {
+        part.userInteractionEnabled = NO;
+        if (part != _knob) part.layer.cornerRadius = 1.5;
+        [self addSubview:part];
+    }
+    return self;
+}
+- (void)paint:(UIColor *)filled rest:(UIColor *)rest knob:(UIColor *)knob shadow:(BOOL)shadow {
+    _filled.backgroundColor = filled;
+    _rest.backgroundColor = rest;
+    _knob.backgroundColor = knob;
+    _knob.layer.shadowColor = UIColor.blackColor.CGColor;
+    _knob.layer.shadowOpacity = shadow ? 0.25 : 0;
+    _knob.layer.shadowRadius = 3;
+    _knob.layer.shadowOffset = CGSizeMake(0, 2);
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat width = self.bounds.size.width, middle = CGRectGetMidY(self.bounds);
+    CGFloat x = _size / 2 + (width - _size) * _value;
+    _rest.frame = CGRectMake(0, middle - 1.5, width, 3);
+    _filled.frame = CGRectMake(0, middle - 1.5, x, 3);
+    _knob.center = CGPointMake(x, middle);
+}
+- (void)setValue:(CGFloat)value {
+    _value = isnan(value) ? 0 : MIN(MAX(value, 0), 1);
+    [self setNeedsLayout];
+}
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    return CGRectContainsPoint(CGRectInset(self.bounds, -14, -6), point);
+}
+- (BOOL)acuis_wantsPriorityOverTargetOfGestureRecognizer:(id)recognizer { return YES; }
+- (void)grow:(BOOL)big {
+    if (!_grows) return;
+    [UIView animateWithDuration:0.2 animations:^{
+        self->_knob.transform = big ? CGAffineTransformMakeScale(2.6, 2.6) : CGAffineTransformIdentity;
+    }];
+}
+- (BOOL)beginTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
+    _startX = [touch locationInView:self].x;
+    _startValue = _value;
+    [self grow:YES];
+    return YES;
+}
+- (BOOL)continueTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
+    CGFloat width = MAX(self.bounds.size.width - _size, 1);
+    self.value = _startValue + ([touch locationInView:self].x - _startX) / width;
+    [self layoutIfNeeded];
+    [self sendActionsForControlEvents:UIControlEventValueChanged];
+    return YES;
+}
+- (void)endTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
+    [self grow:NO];
+    [self sendActionsForControlEvents:UIControlEventEditingDidEnd];
+}
+- (void)cancelTrackingWithEvent:(UIEvent *)event {
+    [self grow:NO];
+    [self sendActionsForControlEvents:UIControlEventEditingDidEnd];
 }
 @end
+
+static id OWGetObject(id target, NSString *name) {
+    SEL selector = NSSelectorFromString(name);
+    if (![target respondsToSelector:selector]) return nil;
+    return ((id (*)(id, SEL))[target methodForSelector:selector])(target, selector);
+}
+
+// обложка, уже загруженная системным плеером
+static UIImage *OWFindArtwork(UIView *view) {
+    if ([view isKindOfClass:UIImageView.class]) {
+        UIImage *image = ((UIImageView *)view).image;
+        if (image && !image.isSymbolImage && image.size.width >= 40) return image;
+    }
+    for (UIView *sub in view.subviews) {
+        UIImage *image = OWFindArtwork(sub);
+        if (image) return image;
+    }
+    return nil;
+}
 
 @interface OW13Player : UIView
 @property (nonatomic, weak) UIView *system;
@@ -65,34 +176,33 @@ static NSString *OWClockText(double seconds) {
 
 @implementation OW13Player {
     UIImageView *_artwork, *_quiet, *_loud;
-    UILabel *_title, *_artist, *_elapsed, *_remaining;
-    UIButton *_route, *_back, *_play, *_next;
-    OW13TimeSlider *_time;
-    MPVolumeView *_volume;
+    UILabel *_device, *_title, *_artist, *_elapsed, *_remaining;
+    OW13Button *_route, *_back, *_play, *_next;
+    OW13Slider *_time, *_volume;
+    MPVolumeView *_spare;       // запасной способ менять громкость
     NSTimer *_timer;
     NSData *_picture;
+    double _duration;
+    NSInteger _style;
 }
 
-- (UILabel *)labelWithFont:(UIFont *)font alpha:(CGFloat)alpha {
+- (UILabel *)labelWithFont:(UIFont *)font {
     UILabel *label = [UILabel new];
     label.font = font;
-    label.textColor = [UIColor colorWithWhite:1 alpha:alpha];
     [self addSubview:label];
     return label;
 }
 
-- (UIButton *)buttonWithSymbol:(NSString *)name size:(CGFloat)size action:(SEL)action {
-    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-    button.tintColor = UIColor.whiteColor;
-    [button setImage:OWSymbol(name, size) forState:UIControlStateNormal];
+- (OW13Button *)buttonWithImage:(UIImage *)image action:(SEL)action {
+    OW13Button *button = [[OW13Button alloc] initWithFrame:CGRectZero];
+    [button setImage:image forState:UIControlStateNormal];
     [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     [self addSubview:button];
     return button;
 }
 
-- (UIImageView *)iconWithSymbol:(NSString *)name {
-    UIImageView *view = [[UIImageView alloc] initWithImage:OWSymbol(name, 13)];
-    view.tintColor = [UIColor colorWithWhite:1 alpha:0.6];
+- (UIImageView *)iconWithImage:(UIImage *)image {
+    UIImageView *view = [[UIImageView alloc] initWithImage:image];
     view.contentMode = UIViewContentModeCenter;
     [self addSubview:view];
     return view;
@@ -104,66 +214,81 @@ static NSString *OWClockText(double seconds) {
     _artwork.clipsToBounds = YES;
     _artwork.layer.cornerRadius = 4;
     _artwork.layer.cornerCurve = kCACornerCurveContinuous;
-    _artwork.backgroundColor = [UIColor colorWithWhite:1 alpha:0.15];
-    _artwork.tintColor = [UIColor colorWithWhite:1 alpha:0.5];
     [self addSubview:_artwork];
-    _title = [self labelWithFont:[UIFont systemFontOfSize:17 weight:UIFontWeightSemibold] alpha:1];
-    _artist = [self labelWithFont:[UIFont systemFontOfSize:17] alpha:0.6];
-    UIFont *digits = [UIFont monospacedDigitSystemFontOfSize:11 weight:UIFontWeightRegular];
-    _elapsed = [self labelWithFont:digits alpha:0.6];
-    _remaining = [self labelWithFont:digits alpha:0.6];
+    _device = [self labelWithFont:[UIFont systemFontOfSize:13]];
+    _title = [self labelWithFont:[UIFont systemFontOfSize:17 weight:UIFontWeightSemibold]];
+    _artist = [self labelWithFont:[UIFont systemFontOfSize:17]];
+    UIFont *digits = [UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightRegular];
+    _elapsed = [self labelWithFont:digits];
+    _remaining = [self labelWithFont:digits];
     _remaining.textAlignment = NSTextAlignmentRight;
 
-    _time = [OW13TimeSlider new];
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(7, 7)];
-    UIImage *knob = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
-        [[UIColor whiteColor] setFill];
-        [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(0, 0, 7, 7)] fill];
-    }];
-    [_time setThumbImage:knob forState:UIControlStateNormal];
-    _time.minimumTrackTintColor = [UIColor colorWithWhite:1 alpha:0.7];
-    _time.maximumTrackTintColor = [UIColor colorWithWhite:1 alpha:0.2];
-    [_time addTarget:self action:@selector(seek) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
+    _time = [[OW13Slider alloc] initWithKnob:7 grows:YES];
+    [_time addTarget:self action:@selector(scrub) forControlEvents:UIControlEventValueChanged];
+    [_time addTarget:self action:@selector(seek) forControlEvents:UIControlEventEditingDidEnd];
     [self addSubview:_time];
-
-    _route = [self buttonWithSymbol:@"airplayaudio" size:18 action:@selector(route)];
-    _back = [self buttonWithSymbol:@"backward.fill" size:22 action:@selector(back)];
-    _play = [self buttonWithSymbol:@"play.fill" size:32 action:@selector(play)];
-    _next = [self buttonWithSymbol:@"forward.fill" size:22 action:@selector(next)];
-    _quiet = [self iconWithSymbol:@"speaker.fill"];
-    _loud = [self iconWithSymbol:@"speaker.wave.3.fill"];
-    _volume = [MPVolumeView new];
-    _volume.showsRouteButton = NO;
-    _volume.tintColor = [UIColor colorWithWhite:1 alpha:0.7];
+    _volume = [[OW13Slider alloc] initWithKnob:16 grows:NO];
+    [_volume addTarget:self action:@selector(loudness) forControlEvents:UIControlEventValueChanged];
     [self addSubview:_volume];
+
+    _route = [self buttonWithImage:OWGlyph(@"airplayaudio", 23, 0, @"airplayaudio") action:@selector(route)];
+    _route.layer.cornerRadius = 18;
+    _back = [self buttonWithImage:OWGlyph(@"backward.fill", 34, 0, @"backward.fill") action:@selector(back)];
+    _play = [self buttonWithImage:OWGlyph(@"play.fill", 0, 34, @"play.fill") action:@selector(play)];
+    _next = [self buttonWithImage:OWGlyph(@"forward.fill", 34, 0, @"forward.fill") action:@selector(next)];
+    _quiet = [self iconWithImage:OWGlyph(@"speaker.1.fill", 0, 16, @"speaker.wave.1.fill")];
+    _loud = [self iconWithImage:OWGlyph(@"speaker.2.fill", 0, 18, @"speaker.wave.2.fill")];
+    _spare = [[MPVolumeView alloc] initWithFrame:CGRectMake(-1000, -1000, 200, 30)];
+    _spare.showsRouteButton = NO;
+    [self addSubview:_spare];
+    [self paint];
     return self;
+}
+
+// цвета идут за подложкой: на светлой теме всё тёмное, на тёмной — белое
+- (void)paint {
+    NSInteger style = UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark ? 2 : 1;
+    if (style == _style) return;
+    _style = style;
+    UIColor *ink = style == 2 ? UIColor.whiteColor : UIColor.blackColor;
+    _title.textColor = ink;
+    _artist.textColor = [ink colorWithAlphaComponent:0.85];
+    _device.textColor = _elapsed.textColor = _remaining.textColor = [ink colorWithAlphaComponent:0.5];
+    _artwork.backgroundColor = [ink colorWithAlphaComponent:0.12];
+    _artwork.tintColor = [ink colorWithAlphaComponent:0.45];
+    _route.backgroundColor = [ink colorWithAlphaComponent:0.14];
+    for (OW13Button *button in @[_route, _back, _play, _next]) button.tintColor = ink;
+    _quiet.tintColor = _loud.tintColor = [ink colorWithAlphaComponent:0.6];
+    [_time paint:[ink colorWithAlphaComponent:0.85] rest:[ink colorWithAlphaComponent:0.3] knob:ink shadow:NO];
+    [_volume paint:[ink colorWithAlphaComponent:0.9] rest:[ink colorWithAlphaComponent:0.3]
+              knob:UIColor.whiteColor shadow:YES];
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    [self paint];
 }
 
 - (void)layoutSubviews {
     [super layoutSubviews];
-    CGFloat width = self.bounds.size.width, height = self.bounds.size.height, side = 16;
-    BOOL tall = height >= 190;
-    CGFloat art = tall ? 60 : 48, top = tall ? 16 : 8;
-    _artwork.frame = CGRectMake(side, top, art, art);
-    _route.frame = CGRectMake(width - side - 28, top + art / 2 - 14, 28, 28);
-    CGFloat textX = side + art + 12, textWidth = width - side - 36 - textX;
-    _title.frame = CGRectMake(textX, top + art / 2 - 21, textWidth, 21);
-    _artist.frame = CGRectMake(textX, top + art / 2 + 1, textWidth, 21);
-
-    // три ряда под обложкой делят оставшуюся высоту поровну
-    CGFloat gap = MAX((height - top - art - 108 - 10) / 3, 0);
-    CGFloat y = top + art + gap;
-    _time.frame = CGRectMake(side, y, width - side * 2, 20);
-    _elapsed.frame = CGRectMake(side, y + 19, 60, 14);
-    _remaining.frame = CGRectMake(width - side - 60, y + 19, 60, 14);
-    y += 34 + gap;
-    _back.frame = CGRectMake(width / 2 - 106, y, 60, 44);
-    _play.frame = CGRectMake(width / 2 - 30, y, 60, 44);
-    _next.frame = CGRectMake(width / 2 + 46, y, 60, 44);
-    y += 44 + gap;
-    _quiet.frame = CGRectMake(side, y + 1, 28, 28);
-    _loud.frame = CGRectMake(width - side - 28, y + 1, 28, 28);
-    _volume.frame = CGRectMake(side + 36, y + 5, width - side * 2 - 72, 22);
+    CGFloat width = self.bounds.size.width;
+    // если система выделила меньше места, всё сближается по вертикали
+    CGFloat k = MIN(self.bounds.size.height / kOWPlayerHeight, 1);
+    _artwork.frame = CGRectMake(24, 24 * k, 60 * k, 60 * k);
+    CGFloat textX = 24 + 60 * k + 12, textWidth = width - textX - 62;
+    _device.frame = CGRectMake(textX, 35 * k - 8, textWidth, 16);
+    _title.frame = CGRectMake(textX, 55.5 * k - 10.5, textWidth, 21);
+    _artist.frame = CGRectMake(textX, 75.5 * k - 10.5, textWidth, 21);
+    _route.frame = CGRectMake(width - 54, 54 * k - 18, 36, 36);
+    _time.frame = CGRectMake(24, 113.5 * k - 14, width - 48, 28);
+    _elapsed.frame = CGRectMake(24, 130 * k - 8, 70, 16);
+    _remaining.frame = CGRectMake(width - 94, 130 * k - 8, 70, 16);
+    _back.frame = CGRectMake(width / 2 - 139, 170 * k - 26, 70, 52);
+    _play.frame = CGRectMake(width / 2 - 35, 170 * k - 26, 70, 52);
+    _next.frame = CGRectMake(width / 2 + 69, 170 * k - 26, 70, 52);
+    _quiet.frame = CGRectMake(25, 231 * k - 14, 28, 28);
+    _loud.frame = CGRectMake(width - 46, 231 * k - 14, 28, 28);
+    _volume.frame = CGRectMake(70, 231 * k - 18, width - 134, 36);
 }
 
 - (void)didMoveToWindow {
@@ -172,15 +297,42 @@ static NSString *OWClockText(double seconds) {
     _timer = nil;
     if (!self.window) return;
     __weak OW13Player *weakSelf = self;
-    _timer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *timer) {
+    _timer = [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *timer) {
         [weakSelf refresh];
     }];
     [self refresh];
 }
 
+// системный ползунок громкости: он знает настоящее значение и умеет его менять
+- (UISlider *)systemVolume {
+    id slider = OWGetObject(OWGetObject(self.system, @"volumeControlsView"), @"slider");
+    if ([slider isKindOfClass:UISlider.class]) return slider;
+    for (UIView *part in _spare.subviews) if ([part isKindOfClass:UISlider.class]) return (UISlider *)part;
+    return nil;
+}
+
+- (void)loudness {
+    UISlider *slider = [self systemVolume];
+    if (!slider) return;
+    slider.value = slider.minimumValue + _volume.value * (slider.maximumValue - slider.minimumValue);
+    id controls = OWGetObject(self.system, @"volumeControlsView");
+    SEL changed = NSSelectorFromString(@"sliderValueChanged:");
+    if ([controls respondsToSelector:changed])
+        ((void (*)(id, SEL, id))[controls methodForSelector:changed])(controls, changed, slider);
+    else
+        [slider sendActionsForControlEvents:UIControlEventValueChanged];
+}
+
 - (void)refresh {
     // система время от времени снова показывает свои части
     for (UIView *other in self.system.subviews) if (other != self && !other.hidden) other.hidden = YES;
+    [self paint];
+    UISlider *slider = [self systemVolume];
+    CGFloat range = slider.maximumValue - slider.minimumValue;
+    if (!_volume.tracking && range > 0) _volume.value = (slider.value - slider.minimumValue) / range;
+    AVAudioSessionPortDescription *output = AVAudioSession.sharedInstance.currentRoute.outputs.firstObject;
+    BOOL own = !output || [output.portType hasPrefix:@"BuiltIn"] || [output.portType isEqualToString:AVAudioSessionPortBuiltInSpeaker];
+    _device.text = own ? UIDevice.currentDevice.model : output.portName;
     void (*ask)(dispatch_queue_t, void (^)(CFDictionaryRef)) =
         (void (*)(dispatch_queue_t, void (^)(CFDictionaryRef)))OWRemote("MRMediaRemoteGetNowPlayingInfo");
     if (!ask) return;
@@ -193,35 +345,39 @@ static NSString *OWClockText(double seconds) {
 - (void)show:(NSDictionary *)info {
     NSString *title = info[@"kMRMediaRemoteNowPlayingInfoTitle"];
     _title.text = title.length ? title : @"Not Playing";
-    _artist.text = info[@"kMRMediaRemoteNowPlayingInfoArtist"] ?: info[@"kMRMediaRemoteNowPlayingInfoAlbum"];
+    NSString *artist = info[@"kMRMediaRemoteNowPlayingInfoArtist"];
+    NSString *album = info[@"kMRMediaRemoteNowPlayingInfoAlbum"];
+    _artist.text = artist.length && album.length ? [NSString stringWithFormat:@"%@ — %@", artist, album]
+        : (artist.length ? artist : album);
     NSData *picture = info[@"kMRMediaRemoteNowPlayingInfoArtworkData"];
-    if (picture != _picture && ![picture isEqual:_picture]) {
-        _picture = picture;
-        UIImage *image = picture ? [UIImage imageWithData:picture] : nil;
-        _artwork.image = image ?: OWSymbol(@"music.note", 24);
-        _artwork.contentMode = image ? UIViewContentModeScaleAspectFill : UIViewContentModeCenter;
-    } else if (!_artwork.image) {
-        _artwork.image = OWSymbol(@"music.note", 24);
-        _artwork.contentMode = UIViewContentModeCenter;
-    }
-    double duration = [info[@"kMRMediaRemoteNowPlayingInfoDuration"] doubleValue];
+    if (picture != _picture && ![picture isEqual:_picture]) _picture = picture;
+    UIImage *image = _picture ? [UIImage imageWithData:_picture] : OWFindArtwork(OWGetObject(self.system, @"artworkView"));
+    _artwork.image = image ?: OWSymbol(@"music.note", 24);
+    _artwork.contentMode = image ? UIViewContentModeScaleAspectFill : UIViewContentModeCenter;
+    _duration = [info[@"kMRMediaRemoteNowPlayingInfoDuration"] doubleValue];
     double elapsed = [info[@"kMRMediaRemoteNowPlayingInfoElapsedTime"] doubleValue];
     double rate = [info[@"kMRMediaRemoteNowPlayingInfoPlaybackRate"] doubleValue];
     NSDate *stamp = info[@"kMRMediaRemoteNowPlayingInfoTimestamp"];
     if (rate > 0 && [stamp isKindOfClass:NSDate.class]) elapsed += -stamp.timeIntervalSinceNow * rate;
-    if (duration > 0) elapsed = MIN(elapsed, duration);
-    [_play setImage:OWSymbol(rate > 0 ? @"pause.fill" : @"play.fill", 32) forState:UIControlStateNormal];
-    _time.enabled = duration > 0;
+    if (_duration > 0) elapsed = MIN(elapsed, _duration);
+    NSString *state = rate > 0 ? @"pause.fill" : @"play.fill";
+    [_play setImage:OWGlyph(state, 0, rate > 0 ? 33 : 34, state) forState:UIControlStateNormal];
+    _time.enabled = _duration > 0;
     if (_time.tracking) return;
-    _time.maximumValue = duration > 0 ? duration : 1;
-    _time.value = duration > 0 ? elapsed : 0;
-    _elapsed.text = duration > 0 ? OWClockText(elapsed) : @"--:--";
-    _remaining.text = duration > 0 ? [@"-" stringByAppendingString:OWClockText(duration - elapsed)] : @"--:--";
+    _time.value = _duration > 0 ? elapsed / _duration : 0;
+    [self times:elapsed];
 }
+
+- (void)times:(double)elapsed {
+    _elapsed.text = _duration > 0 ? OWClockText(elapsed) : @"--:--";
+    _remaining.text = _duration > 0 ? [@"−" stringByAppendingString:OWClockText(_duration - elapsed)] : @"--:--";
+}
+
+- (void)scrub { [self times:_time.value * _duration]; }
 
 - (void)seek {
     void (*move)(double) = (void (*)(double))OWRemote("MRMediaRemoteSetElapsedTime");
-    if (move) move(_time.value);
+    if (move && _duration > 0) move(_time.value * _duration);
 }
 
 - (void)back { OWCommand(5); }
@@ -231,11 +387,7 @@ static NSString *OWClockText(double seconds) {
 // выбор устройства открывает системная кнопка, спрятанная под плеером
 - (void)route {
     for (NSString *part in @[@"transportControlsView", @"headerView"]) {
-        SEL get = NSSelectorFromString(part), button = NSSelectorFromString(@"routingButton");
-        if (![self.system respondsToSelector:get]) continue;
-        id holder = ((id (*)(id, SEL))[self.system methodForSelector:get])(self.system, get);
-        if (![holder respondsToSelector:button]) continue;
-        id control = ((id (*)(id, SEL))[holder methodForSelector:button])(holder, button);
+        id control = OWGetObject(OWGetObject(self.system, part), @"routingButton");
         if (![control isKindOfClass:UIControl.class]) continue;
         [(UIControl *)control sendActionsForControlEvents:UIControlEventTouchUpInside];
         return;
@@ -301,8 +453,26 @@ static void OWDressPlayer(UIViewController *controller) {
 
 %end
 
+// подложку плеера рисует SpringBoard: у iOS 13 углы скруглены на 13 pt
+static void OWRound(UIView *view) {
+    if (view.layer.cornerRadius > 13.5 && view.bounds.size.width > 250) view.layer.cornerRadius = 13;
+    for (UIView *sub in view.subviews) OWRound(sub);
+}
+
+%group OWPlatter
+
+%hook CSAdjunctItemView
+- (void)layoutSubviews {
+    %orig;
+    OWRound((UIView *)self);
+}
+%end
+
+%end
+
 %ctor {
     notify_register_check("com.local.oldwallpaper15.player", &sPlayerToken);
+    if (NSClassFromString(@"CSAdjunctItemView")) %init(OWPlatter);
     if (!NSClassFromString(@"MRULockscreenViewController")) return;
     %init(OWPlayer);
     if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) OWPlayerMark(1, 0);
