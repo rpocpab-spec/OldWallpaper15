@@ -993,7 +993,7 @@ jobs:
           echo done
 
       - name: iOS 17 module expansion
-        if: matrix.ios == '17.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -1005,5 +1005,30 @@ jobs:
             echo "### expansion methods"; echo '~~~'; cat ex.txt; echo '~~~'
             echo "### expansion code"; echo '~~~'
             grep -E '^-\[CCUIContentModuleContainerViewController (expandModule|clickPresentation[^]]*(ShouldBegin|shouldBegin|previewForHighlighting|shouldPresent)|viewDidLoad|_handle[^]]*(Press|Tap|Click)|_?canExpand)' cc.all | while IFS= read -r s; do echo "=== $s"; dis "$s" < /dev/null | grep -E ' ;|^cb|^cmp|^b[.]|^tb' | grep -vE 'claimAutoreleased|__stack' | cut -c1-140 | head -120; done | head -c 60000
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 13 View removal, background and list
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          for f in UserNotificationsUIKit PlatterKit; do ipsw class-dump "$D" $P/$f.framework/$f > $f.h 2>$f.err; done
+          methods UserNotificationsUIKit.h PlatterKit.h > n.all
+          one() { echo "=== $1"; dis13 "$1" < /dev/null | grep -vE '__stack|claimAutoreleased|__NSConcrete|block_descriptor|objc_(storeStrong|copyWeak|destroyWeak|initWeak|release|retain)|^(str|stur|ldur) ' | sed -E 's/; objc selector ref: /; /' | cut -c1-220 | head -${2:-200}; }
+          {
+            echo "### names"; echo '~~~'
+            grep -E '^-\[NCNotificationListView ' n.all
+            grep -E '^-\[NCNotification(StructuredListViewController|MasterList|StructuredSectionList) [^]]*(LongLook|RemovedWhilePresenting|ListView)' n.all
+            echo '~~~'
+            echo "### background"; echo '~~~'
+            for s in "___115-[NCLongLookDefaultPresentationController viewControllerAnimator:willBeginDismissalAnimationWithTransitionContext:]_block_invoke" "___114-[PLExpandedPlatterTransitioningDelegate viewControllerAnimator:willBeginDismissalAnimationWithTransitionContext:]_block_invoke" "-[PLExpandedPlatterPresentationController dismissalTransitionWillBegin]" "-[NCLongLookDefaultPresentationController presentationTransitionWillBegin]"; do one "$s"; done
+            echo '~~~'
+            echo "### deferred"; echo '~~~'
+            grep -E '^-\[NCNotification(StructuredListViewController|MasterList) [^]]*(LongLook|RemovedWhilePresenting)' n.all | grep -vE 'setNotificationViewController|^$' | while IFS= read -r s; do one "$s" 90 < /dev/null; done | head -c 40000
+            echo '~~~'
+            echo "### list layout"; echo '~~~'
+            grep -E '^-\[NCNotificationListView (layoutSubviews|_layout[^]]*|layout[A-Z][^]]*|_updateStoredVisibleViewsForViewRemovedAtIndex:|_adjustedTensionForRevealAnimation|isPerformingRevealAnimation)\]' n.all | while IFS= read -r s; do one "$s" 420 < /dev/null; grep -oE '___[0-9]+-\[NCNotificationListView [^]]+\]_block_invoke[_.0-9]*' <(dis13 "$s") | sort -u | head -8 | while IFS= read -r b; do one "$b" 100 < /dev/null; done; done | head -c 90000
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
