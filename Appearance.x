@@ -2,6 +2,7 @@
 #import <UIKit/UIKit.h>
 #import <dlfcn.h>
 #import <objc/runtime.h>
+#import <CoreText/CoreText.h>
 
 static NSString *const kOWAppearance = @"/var/jb/Library/OldWallpaper15/Appearance";
 
@@ -107,14 +108,14 @@ static char kOWCheckKey;
 @end
 
 @implementation OW13Check
-// круг 21,5 pt, форма галочки снята со скриншота iOS 13
+// круг 21,5 pt; как на iOS 13, кольцо тонкое и цвета tertiaryLabel, форма галочки снята со скриншота
 - (void)drawRect:(CGRect)rect {
     CGPoint c = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
     CGRect circle = CGRectMake(c.x - 10.75, c.y - 10.75, 21.5, 21.5);
     if (!self.on) {
-        UIBezierPath *ring = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(circle, 0.75, 0.75)];
-        ring.lineWidth = 1.5;
-        [UIColor.systemGray3Color setStroke];
+        UIBezierPath *ring = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(circle, 0.5, 0.5)];
+        ring.lineWidth = 1;
+        [UIColor.tertiaryLabelColor setStroke];
         [ring stroke];
         return;
     }
@@ -124,21 +125,35 @@ static char kOWCheckKey;
     [mark moveToPoint:CGPointMake(c.x - 6, c.y + 0.75)];
     [mark addLineToPoint:CGPointMake(c.x - 2.75, c.y + 3.75)];
     [mark addLineToPoint:CGPointMake(c.x + 5, c.y - 3.75)];
-    mark.lineWidth = 1.4;
+    mark.lineWidth = 1.15;
     // галочка того же цвета, что и фон строки
     [UIColor.secondarySystemGroupedBackgroundColor setStroke];
     [mark stroke];
 }
 @end
 
+// часы на миниатюре, как в iOS 13.4.1: 13 pt, начертание Light с системной «градацией» 4
+static UIFont *OWTimeFont(void) {
+    static UIFont *font;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        UIFont *light = [UIFont systemFontOfSize:13 weight:UIFontWeightLight];
+        CTFontRef (*grade)(CTFontRef, int) =
+            (CTFontRef (*)(CTFontRef, int))dlsym(RTLD_DEFAULT, "CTFontCreateCopyOfSystemUIFontWithGrade");
+        CTFontRef graded = grade ? grade((__bridge CTFontRef)light, 4) : NULL;
+        font = graded ? (UIFont *)CFBridgingRelease(graded) : light;
+    });
+    return font;
+}
+
 static void OWStyleOption(DBSDeviceAppearanceOptionView *view) {
     if ([view respondsToSelector:@selector(_timeLabel)]) {
         UILabel *time = [view _timeLabel];
-        UIFont *font = [UIFont systemFontOfSize:13];
+        UIFont *font = OWTimeFont();
         if (![time.font isEqual:font]) time.font = font;
         // на iOS 13 время пишется с нулём впереди и стоит на этой высоте
         if (![time.text isEqualToString:@"09:41"]) time.text = @"09:41";
-        time.transform = CGAffineTransformMakeTranslation(0, -0.5);
+        time.transform = CGAffineTransformMakeTranslation(0, -1);
     }
     if (![view respondsToSelector:@selector(_checkmarkView)] || ![view respondsToSelector:@selector(appearanceOption)]) return;
     UIView *original = [view _checkmarkView];
@@ -173,6 +188,30 @@ static void OWStyleOption(DBSDeviceAppearanceOptionView *view) {
     %orig;
     OWDressOptions(self);
     OWStyleOption(self);
+}
+%end
+
+// значок яркости из iOS 13 вместо нового символа
+static UIImage *OWSunImage(UIImage *current) {
+    if (!current.isSymbolImage) return nil;
+    NSString *text = current.description;
+    NSString *name = [text containsString:@"sun.min"] ? @"LessBright" : [text containsString:@"sun.max"] ? @"MoreBright" : nil;
+    if (!name) return nil;
+    return [UIImage imageWithContentsOfFile:[kOWAppearance stringByAppendingPathComponent:
+        [name stringByAppendingString:@"@2x.png"]]];
+}
+
+// на iOS 13 полоска ползунка вдвое уже, чем на iOS 17
+%hook UISlider
+- (void)layoutSubviews {
+    UIImage *less = OWSunImage(self.minimumValueImage), *more = OWSunImage(self.maximumValueImage);
+    if (less) self.minimumValueImage = less;
+    if (more) self.maximumValueImage = more;
+    %orig;
+}
+- (CGRect)trackRectForBounds:(CGRect)bounds {
+    CGRect track = %orig;
+    return CGRectMake(track.origin.x, CGRectGetMidY(track) - 1, track.size.width, 2);
 }
 %end
 
