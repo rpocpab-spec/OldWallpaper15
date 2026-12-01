@@ -2,6 +2,7 @@
 // включается для телефонов с QuickTake), отличаются её состав и порядок.
 #import <UIKit/UIKit.h>
 #import <dlfcn.h>
+#import <objc/message.h>
 #import <notify.h>
 
 static const char *kOWCameraState = "com.local.oldwallpaper15.camera";
@@ -44,8 +45,13 @@ NSString *OWCameraReport(void) {
     return old;
 }
 
-// кнопки распознавания текста в видоискателе в 13.4.1 не было
+// кнопки распознавания текста в видоискателе в 13.4.1 не было; для QR-кода она остаётся,
+// чтобы не потерять переход по нему
 - (BOOL)_shouldShowImageAnalysisButtonForGraphConfiguration:(id)configuration {
+    SEL ask = NSSelectorFromString(@"_prominentObjectManager");
+    SEL code = NSSelectorFromString(@"currentMachineReadableCodeAction");
+    id manager = [(id)self respondsToSelector:ask] ? ((id (*)(id, SEL))objc_msgSend)(self, ask) : nil;
+    if ([manager respondsToSelector:code] && ((id (*)(id, SEL))objc_msgSend)(manager, code)) return %orig;
     return NO;
 }
 
