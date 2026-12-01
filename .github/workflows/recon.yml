@@ -3932,7 +3932,7 @@ jobs:
           } | head -c 900000 >> "$GITHUB_STEP_SUMMARY"
           true
       - name: camera capability and drawer
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -4011,4 +4011,49 @@ jobs:
             while IFS= read -r m; do one "$m" 160; done < d.m
             echo '~~~'
           } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
+          true
+      - name: capability getter and in call screen
+        if: always()
+        run: |
+          set +e; set -u
+          cd w
+          C=https://updates.cdn-apple.com
+          if [ "${{ matrix.ios }}" = "13.4.1" ]; then
+            {
+              echo "### getter"; echo '~~~'
+              ipsw dyld a2s "$D" 0x181499c34 2>&1 | tail -3
+              ipsw dyld disass "$D" --vaddr 0x181499c34 < /dev/null 2>&1 | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | head -80 | cut -c1-160
+              echo '~~~'
+            } >> "$GITHUB_STEP_SUMMARY"
+            URL=$C/2020SpringFCS/fullrestores/061-95978/54ED926A-AF63-4377-BEC4-F371ADA9D816/iPhone12,8_13.4.1_17E8258_Restore.ipsw
+          else
+            URL=$C/2024WinterFCS/fullrestores/052-72983/8A3E5298-1C90-4505-87A1-2538F017B424/iPhone12,8_17.4.1_21E236_Restore.ipsw
+          fi
+          curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/.github/workflows/recon.yml" | awk "/cat > macho.py <<'PY'\$/{f=1;next} f && /^          PY\$/{exit} f" | sed 's/^          //' > macho.py
+          python3 -m venv cap && cap/bin/pip install -q capstone
+          curl -fsSL --retry 3 -o fw.ipsw "$URL"
+          DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1, $4}' | sort -n | tail -1 | awk '{print $2}')
+          rm -rf fs; unzip -q fw.ipsw "$DMG" -d fs && rm fw.ipsw
+          mkdir -p mnt
+          hdiutil attach "fs/$DMG" -mountpoint "$PWD/mnt" -nobrowse -readonly || exit 1
+          K='PHAudioCallControlsView|PHAudioCallControlArrangement|PHAudioCallControlsViewController|PHAudioCallViewController|PHCallViewController|PHBottomBarButton|PHCallParticipantsView|PHCallParticipantsViewController|PHSingleCallParticipantLabelView|PHInCallKeypadViewController|PHInCallRootView'
+          if [ "${{ matrix.ios }}" = "13.4.1" ]; then
+            cap/bin/python macho.py mnt/Applications/InCallService.app/InCallService > call.s 2>&1
+            {
+              echo "### call screen 13"; echo '~~~'
+              awk -v k="^=== [-+][[]($K)[ (]" '/^===/{f=($0 ~ k) && ($0 !~ /dealloc|cxx_|[Dd]elegate|[Nn]otification|accessibility/)} f' call.s | grep -E '^===|mov [wx][0-9]|fmov|fadd|fsub|fmul|fdiv|ldr [dqs][0-9]|cmp |; ' | grep -Ev '^mov x[0-9]+, x[0-9]+' | head -c 800000
+              echo '~~~'
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo "### call classes 17"; echo '~~~'
+              for a in InCallService MobilePhone; do echo "######## $a"; ipsw class-dump mnt/Applications/$a.app/$a > $a.h 2>$a.err; wc -l $a.h; head -c 600 $a.err
+                awk '/^@interface /{p=($2 ~ /Call|BottomBar|Keypad|Dialer|Recent|TabBar|Participant|Control/)} p && /^(@interface|[-+]|    [^ ]|@end)/{print} /^@end/{p=0}' $a.h | grep -Ev 'cxx_|debugDescription|superclass|hash;|^ */' | cut -c1-150 | head -c 350000
+              done
+              otool -L mnt/Applications/InCallService.app/InCallService | cut -c1-140
+              echo '~~~'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          hdiutil detach "$PWD/mnt" || true
+          rm -rf fs
           true
