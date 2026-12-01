@@ -129,5 +129,34 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
 fi
 
 hdiutil detach "$WORK/mnt" || true
+rm -f "$WORK/$DMG"
+
+# значок камеры экрана блокировки и значок «Карт» берутся из самой iOS 13.4.1
+URL=$(ipsw download ipsw --device iPhone12,8 --version 13.4.1 --urls | grep -Eo 'https?://[^ "]+\.ipsw' | head -1)
+echo "$URL"
+case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*|http://updates-http.cdn-apple.com/*|http://*.apple.com/*) ;; *) echo "not an Apple URL"; exit 1;; esac
+curl -sSfL --retry 3 -o fw.ipsw "$URL"
+DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1" "$4}' | sort -rn | head -1 | cut -d' ' -f2)
+unzip -q fw.ipsw "$DMG" && rm fw.ipsw
+hdiutil attach -readonly -nobrowse -mountpoint "$WORK/mnt" "$DMG"
+mkdir -p "$OUT/Home"
+"$WORK/carpng" "$WORK/mnt/System/Library/PrivateFrameworks/CoverSheet.framework/Assets.car" "$OUT/Home" named SBCameraPageIndicator
+# «Карты» — удаляемое приложение, поэтому может лежать не в /Applications
+MAPS=$(find "$WORK/mnt/Applications" "$WORK/mnt/private/var" -type d -name Maps.app 2>/dev/null | head -1)
+[ -n "$MAPS" ] || { echo "missing Maps.app" >&2; exit 1; }
+echo "$MAPS"; ls "$MAPS" | grep -iE 'icon|Assets' || true
+if [ -f "$MAPS/AppIcon60x60@2x.png" ]; then
+    cp "$MAPS/AppIcon60x60@2x.png" "$OUT/Home/Maps@2x.png"
+else
+    "$WORK/carpng" "$MAPS/Assets.car" "$OUT/Home" named AppIcon
+    mv "$OUT/Home/AppIcon@2x.png" "$OUT/Home/Maps@2x.png"
+fi
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    for f in "$OUT"/Home/*.png; do
+        { echo "### home $(basename "$f")"; echo '~~~'; sips -g pixelWidth -g pixelHeight "$f"; sips -s format png "$f" --out "$WORK/small.png" >/dev/null; base64 -i "$WORK/small.png"; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY" || true
+    done
+fi
+
+hdiutil detach "$WORK/mnt" || true
 rm -rf "$WORK" || true
-ls -l "$OUT/Stills" "$OUT/Live" "$OUT/Appearance" "$OUT/Player" "$OUT/Control" "$OUT/Dynamic"
+ls -l "$OUT/Stills" "$OUT/Live" "$OUT/Appearance" "$OUT/Player" "$OUT/Control" "$OUT/Dynamic" "$OUT/Home"
