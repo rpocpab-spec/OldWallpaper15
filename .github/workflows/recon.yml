@@ -1810,6 +1810,7 @@ jobs:
           } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
 
       - name: dock metrics
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -1853,6 +1854,60 @@ jobs:
               grep -E '^[-+]\[(SBDockView|SBDockIconListView|SBRootFolderDockIconListView) ' sbh.all | grep -E ' (getDockViewMetrics:|init[A-Za-z]*:.*|defaultIconListViewMetrics|_updateLayoutInsets|updateLayoutInsets|setLayoutInsets:|setDockListOffset:)\]' | tee d.txt
               for m in '-[SBDockView getDockViewMetrics:]'; do one "$m" 900; done
               grep -v getDockViewMetrics d.txt > e.txt; each 350 < e.txt
+              echo '~~~'
+            fi
+          } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
+
+      - name: hidden icons, page management, dock layout
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          python3 - <<'PY'
+          s = open('annotate.py').read()
+          a = s.index("f = open(sys.argv[1], 'rb')")
+          b = s.index("def sext")
+          new = """import glob
+          maps = []
+          for path in sorted(glob.glob(sys.argv[1] + '*')):
+              if path.endswith(('.map', '.symbols', '.atlas')):
+                  continue
+              h = open(path, 'rb')
+              head = h.read(32)
+              if not head.startswith(b'dyld_v1'):
+                  continue
+              off, count = struct.unpack_from('<II', head, 16)
+              h.seek(off)
+              for _ in range(count):
+                  a, size, fo = struct.unpack('<QQQ', h.read(24))
+                  h.read(8)
+                  maps.append((a, size, fo, h))
+          def read(addr, n):
+              for a, size, fo, h in maps:
+                  if a <= addr and addr + n <= a + size:
+                      h.seek(fo + addr - a)
+                      return h.read(n)
+          """
+          open('annotate.py', 'w').write(s[:a] + new + s[b:])
+          PY
+          ipsw class-dump "$D" /System/Library/PrivateFrameworks/SpringBoardHome.framework/SpringBoardHome > h_sbh.h 2>/dev/null
+          methods h_sbh.h > sbh.all
+          one() { echo "=== $1"; dis13 "$1" < /dev/null | grep -vE '^(mov +x0, x|mov +fp, fp|ldp +fp)|adrp +x[0-9]+, 0x1[bcdef]|objc_(retain|release)' | sed -E 's/ [⤴⤵].*//' | head -${2:-300}; }
+          each() { while IFS= read -r s; do one "$s" $1; done; }
+          raw() { echo "=== $1"; ipsw dyld disass "$D" --symbol "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^(0x[0-9a-f]+): +([0-9a-f]{2} ){4} */\1 /' | grep -Ev ' (stp|ldp +x|pacibsp|retab)|objc_(retain|release)' | cut -c1-140 | head -${2:-250}; }
+          V=${{ matrix.ios }}; K=-; [ "$V" = "13.4.1" ] && K=+
+          G='-|\+'
+          {
+            if [ "${{ matrix.ios }}" = "13.4.1" ]; then
+              echo "### dock13"; echo '~~~'
+              grep -E '^[-+]\[(SBHDefaultIconListLayoutProvider|SBDockIconListView|SBDockView|SBIconListView) ' sbh.all | grep -iE 'dock|layoutInsets|originForIcon|centerForIcon|makeLayout|configure|IconPadding|IconInset' | tee a.txt
+              one '-[SBHDefaultIconListLayoutProvider makeLayoutForIconLocation:]' 1600 | grep -n -i -B30 -A50 'dock' | head -450
+              grep -E '(SBIconListView|SBDockIconListView) (layoutInsets|originForIconAtCoordinate:metrics:|originForIconAtCoordinate:|centerForIconCoordinate:metrics:|topIconInset|bottomIconInset|verticalIconPadding)\]|configure[A-Za-z]*Dock' a.txt > e.txt; each 220 < e.txt
+              echo '~~~'
+            else
+              echo "### names17"; echo '~~~'
+              grep -E '^@interface [A-Za-z_]*(PageControl|PageManagement|PageHiding|Uninstall|RemoveIcon|IconRemoval|DockView|DockIconListView|IconModel)[A-Za-z_]*' h_sbh.h | cut -c1-120
+              grep -E '^[-+]\[SB[A-Za-z]*(PageControl|PageManagement[A-Za-z]*|DockView|DockIconListView|RootFolderView|RootFolderController|IconModel|IconManager) ' sbh.all | grep -iE 'visib|PageManagement|PageHiding|background|platter|[a-z]tap|touch|dockHeight|dockViewMetrics|getMetrics|pageControl|removeFromHomeScreen|uninstall|removeIcon|layoutInsets'
+              grep -iE '^[-+]\[[A-Za-z_]+ [A-Za-z_:]*(removeFromHomeScreen|RemoveFromHomeScreen|allowsRemoving|UninstallAlert|uninstallAlert)' sbh.all
               echo '~~~'
             fi
           } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
