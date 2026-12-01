@@ -331,6 +331,7 @@ static UIImage *OWDynamicTile(void) {
 
     if (self.bokeh) {
         self.liveView = [[OWBubblesView alloc] initWithFrame:UIScreen.mainScreen.bounds spec:self.bokeh];
+        ((OWBubblesView *)self.liveView).home = self.location == 2;
         if (self.liveView) {
             self.scroll.hidden = YES;
             [self.view addSubview:self.liveView];
@@ -784,7 +785,7 @@ static void OWPresentPreview(UIViewController *host, UIImage *image) {
     OWPreviewController *p = [OWPreviewController new];
     p.image = image;
     id item = self.items[ip.item];
-    if ([item isKindOfClass:NSDictionary.class]) p.bokeh = OWBubbleSpec(image);
+    if ([item isKindOfClass:NSDictionary.class]) p.bokeh = OWBubbleSpec(image, item[@"bokehVariant"]);
     if ([item isKindOfClass:NSString.class]) {
         p.fixed = YES;
         NSString *dark = OWSibling(item, @"dark");
@@ -1163,6 +1164,7 @@ static UIImage *OWStack(NSArray *shots, CGSize size) {
         if (spec) {
             OWBubblesView *bubbles = [[OWBubblesView alloc] initWithFrame:UIScreen.mainScreen.bounds spec:spec];
             bubbles.settled = YES;
+            bubbles.home = loc == 2;
             CGFloat k = size.width / screen.width;
             bubbles.transform = CGAffineTransformMakeScale(k, k);
             bubbles.center = CGPointMake(size.width / 2, size.height / 2);
