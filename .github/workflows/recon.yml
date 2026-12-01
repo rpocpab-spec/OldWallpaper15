@@ -1239,7 +1239,7 @@ jobs:
           for p in parts: print(len(p), p[0], ','.join(sorted(set(m for l in p for m in want.findall(l))))[:150])
           print('~~~'); print('### variant code'); print('~~~')
           for p in parts:
-              if any(want.search(l) for l in p): print('\n'.join(p))
+              if re.search(r'applyVariant|_optionVariant|colorChanges', p[0]): print('\n'.join(p))
           print('~~~')
           PY
           python3 pick.py | head -c 990000 >> "$GITHUB_STEP_SUMMARY"
