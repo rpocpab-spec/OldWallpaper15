@@ -940,6 +940,12 @@ static UIImage *OWMapsIcon(UIImage *mask) {
     press.enabled = NO;
     [press.view removeGestureRecognizer:press];
 }
+// касание пустого места из редактирования не выводит: в 13.4.1 такого обработчика нет (выход —
+// кнопка «Домой»), он появился позже
+- (void)_handleEditingGesture:(UIGestureRecognizer *)gesture {
+    if ([gesture isKindOfClass:UITapGestureRecognizer.class]) return;
+    %orig;
+}
 %end
 
 // сама картинка крестика — из SpringBoardHome iOS 13.4.1
