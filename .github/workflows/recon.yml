@@ -5122,7 +5122,7 @@ jobs:
           rm -rf fs
           true
       - name: banner grabber
-        if: always()
+        if: false
         run: |
           set +e; set -u
           [ "${{ matrix.ios }}" = "13.4.1" ] || exit 0
@@ -5165,4 +5165,55 @@ jobs:
             while IFS= read -r s; do echo "=== $s"; dis13 "$s" < /dev/null | head -260; done < u.txt | head -c 200000
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
+          true
+      - name: wallpaper close and tab icons
+        if: always()
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          python3 - <<'PY'
+          s = open('annotate.py').read()
+          a = s.index("f = open(sys.argv[1], 'rb')")
+          b = s.index("def sext")
+          new = """import glob
+          maps = []
+          for path in sorted(glob.glob(sys.argv[1] + '*')):
+              if path.endswith(('.map', '.symbols', '.atlas')):
+                  continue
+              h = open(path, 'rb')
+              head = h.read(32)
+              if not head.startswith(b'dyld_v1'):
+                  continue
+              off, count = struct.unpack_from('<II', head, 16)
+              h.seek(off)
+              for _ in range(count):
+                  a, size, fo = struct.unpack('<QQQ', h.read(24))
+                  h.read(8)
+                  maps.append((a, size, fo, h))
+          def read(addr, n):
+              for a, size, fo, h in maps:
+                  if a <= addr and addr + n <= a + size:
+                      h.seek(fo + addr - a)
+                      return h.read(n)
+          """
+          open('annotate.py', 'w').write(s[:a] + new + s[b:])
+          PY
+          P=/System/Library/PrivateFrameworks
+          clean() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -Ev '^ *$|^(stp|ldp|pacibsp|retab|autibsp|nop|brk|eor|tbz +x16)|objc_(retain|release|autorelease|claim|unsafe)|stack_chk' | cut -c1-170; }
+          pick() { awk -v k="$1" '/^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$/ {f=($0 ~ k)} f' img.s; }
+          one() { : > img.s; ipsw dyld disass "$D" --image "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s; wc -l img.s; pick "$2" | clean | head -c "$3"; }
+          {
+            echo "### close and tabs ${{ matrix.ios }}"; echo '~~~'
+            if [ "${{ matrix.ios }}" = "13.4.1" ]; then
+              W='(userDidTapOnSetButton|_userDidTapOnSetButton|wallpaperPreviewViewControllerSetButtonPressed|_cropWallpaperFinished|wallpaperImageViewControllerDidFinishSaving|cropOverlayWasOKed)'
+              one $P/SpringBoardUIServices.framework/SpringBoardUIServices "$W" 60000
+              one $P/Settings/WallpaperSettings.framework/WallpaperSettings "$W" 60000
+              one $P/PhotoLibrary.framework/PhotoLibrary "$W" 60000
+            fi
+            echo "=== tab items"
+            one /System/Library/PrivateFrameworks/UIKitCore.framework/UIKitCore '(UITabBarItem .*[Ss]ystemItem|TabBarSystemItem|_UITabBarSystemItem)' 60000
+            echo "=== voicemail"
+            one $P/VisualVoicemailUI.framework/VisualVoicemailUI '([Tt]abBar)' 30000
+            echo '~~~'
+          } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
           true
