@@ -1211,7 +1211,7 @@ jobs:
           {
             echo "### list motion code"; echo '~~~'
             for s in _performInsertionAnimationForView: _performRemovalAnimationForView:isHorizontallyDisplaced: _performViewAnimationBlock:completionBlock: _animationTension _animationFriction _adjustedTensionForRevealAnimation _adjustedFrictionForRevealAnimation _scaleTransformForGroupingAnimationForViewAtIndex:leadingViewHeight: _shouldRollUnderView:withHeight:layoutOffset: shouldBottomViewsRollUnder updateBottomViewsRollUnder removeViewAtIndex:animated:isHorizontallyDisplaced:; do one "-[$C $s]" 200; done
-            for n in "" _2 _3; do one "___60-[$C _performInsertionAnimationForView:]_block_invoke$n" 80; one "___84-[$C _performRemovalAnimationForView:isHorizontallyDisplaced:]_block_invoke$n" 100; done
+            for n in "" _2 _3; do one "___60-[$C _performInsertionAnimationForView:]_block_invoke$n" 80; one "___82-[$C _performRemovalAnimationForView:isHorizontallyDisplaced:]_block_invoke$n" 100; done
             echo '~~~'
           } | head -c 900000 >> "$GITHUB_STEP_SUMMARY"
 
