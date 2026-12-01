@@ -558,15 +558,14 @@ static void OWOlderUpdate(void) {
     sOlder.layer.zPosition = 100;
     if (sOlder.superview != host) [host addSubview:sOlder];
     if (sOlder.hidden) sOlder.hidden = NO;
-    CGFloat alpha = locked ? MIN(1, pull / 50) : 1;
-    if (fabs(sOlder.alpha - alpha) > 0.01) sOlder.alpha = alpha;
     // y — под последней карточкой, а в пустом списке сразу под датой; x — вместе со страницей шторки
-    static CGFloat y = 225, base = 0;
+    static CGFloat y = 225, base = 0, sBottom = 0;
     UIScrollView *pages = OWPages(host);
     CGFloat x;
     if (list.window == host.window) {
         CGFloat bottom = 0;
         for (UIView *sub in list.subviews) bottom = MAX(bottom, OWBottom(sub, list));
+        sBottom = bottom;
         CGPoint point = [list convertPoint:CGPointMake(list.bounds.origin.x, bottom + 20) toView:host];
         x = point.x;
         // под карточками надпись всегда там, где кончается список, пусть и за краем экрана:
@@ -576,7 +575,19 @@ static void OWOlderUpdate(void) {
     } else {
         x = pages ? base - pages.contentOffset.x : 0;
     }
-    CGRect frame = CGRectMake(x, y, host.bounds.size.width, 20.5), old = sOlder.frame;
+    // 13.4.1, NCNotificationListRevealCoordinator и NCNotificationListSectionRevealHintView:
+    // в шторке история раскрыта принудительно (надпись видна целиком); на экране блокировки доля
+    // раскрытия — это вытягивание / 75 пт, если список короче экрана, иначе показавшаяся ниже
+    // карточек часть / 200 пт. Прозрачность равна доле, а надпись при этом опускается на 20 пт × долю.
+    CGFloat reveal = 1;
+    if (locked) {
+        UIScrollView *rows = (UIScrollView *)list;
+        BOOL tall = sBottom > 0 && sBottom + rows.adjustedContentInset.top >= rows.bounds.size.height;
+        reveal = tall ? (rows.contentOffset.y + rows.bounds.size.height - sBottom) / 200 : pull / 75;
+        reveal = MAX(0, MIN(1, reveal));
+    }
+    if (fabs(sOlder.alpha - reveal) > 0.005) sOlder.alpha = reveal;
+    CGRect frame = CGRectMake(x, y + (locked ? 20 * reveal : 0), host.bounds.size.width, 20.5), old = sOlder.frame;
     if (CGRectEqualToRect(old, frame)) return;
     // смахнули карточку: надпись, как в iOS 13, плавно переезжает на новое место, а не прыгает
     UIScrollView *rows = [list isKindOfClass:UIScrollView.class] ? (UIScrollView *)list : nil;
