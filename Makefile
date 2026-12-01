@@ -8,6 +8,6 @@ include $(THEOS)/makefiles/common.mk
 TWEAK_NAME = OldWallpaper15
 OldWallpaper15_FILES = Tweak.x Diag.x SpringBoard.x Preview.x Effects.x Appearance.x Notifications.x Shade.x Player.x
 OldWallpaper15_CFLAGS = -fobjc-arc -Wno-deprecated-declarations
-OldWallpaper15_FRAMEWORKS = UIKit PhotosUI CoreGraphics Photos CoreText QuartzCore AVFoundation CoreMedia MediaPlayer
+OldWallpaper15_FRAMEWORKS = UIKit PhotosUI CoreGraphics Photos CoreText QuartzCore AVFoundation CoreMedia MediaPlayer SpriteKit CoreMotion
 
 include $(THEOS_MAKE_PATH)/tweak.mk
