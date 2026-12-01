@@ -5,12 +5,14 @@ UIView *OWStatusOverlay(CGSize size, BOOL home);
 void OWBarStyle(UIViewController *controller);
 NSString *OWIconSummary(void);
 
-// «Пузыри»: цвета берутся с миниатюры варианта
-NSDictionary *OWBubbleSpec(UIImage *thumb);
+// «Пузыри»: описание выбранного варианта динамических обоев
+NSDictionary *OWBubbleSpec(UIImage *thumb, NSString *variant);
 @interface OWBubblesView : UIView
 - (instancetype)initWithFrame:(CGRect)frame spec:(NSDictionary *)spec;
 // миниатюра в настройках: пузыри видны сразу, без плавного появления
 @property (nonatomic) BOOL settled;
+// экран «Домой»: пузыри медленнее и слабее отзываются на наклон
+@property (nonatomic) BOOL home;
 @end
 
 // Ролик Live-обоев
