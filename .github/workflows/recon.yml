@@ -3481,7 +3481,7 @@ jobs:
           true
 
       - name: MusicUIService code and picker sizes
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -3680,4 +3680,48 @@ jobs:
             while IFS= read -r m; do one "$m"; done < s.all
             echo '~~~'
           } | head -c 300000 >> "$GITHUB_STEP_SUMMARY"
+          true
+
+      - name: phone app code
+        run: |
+          set +e; set -u
+          cd w
+          curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/.github/workflows/recon.yml" | awk "/cat > macho.py <<'PY'\$/{f=1;next} f && /^          PY\$/{exit} f" | sed 's/^          //' > macho.py
+          wc -l macho.py
+          python3 -m venv cap && cap/bin/pip install -q capstone
+          C=https://updates.cdn-apple.com
+          if [ "${{ matrix.ios }}" = "13.4.1" ]; then
+            URL=$C/2020SpringFCS/fullrestores/061-95978/54ED926A-AF63-4377-BEC4-F371ADA9D816/iPhone12,8_13.4.1_17E8258_Restore.ipsw
+          else
+            URL=$C/2024WinterFCS/fullrestores/052-72983/8A3E5298-1C90-4505-87A1-2538F017B424/iPhone12,8_17.4.1_21E236_Restore.ipsw
+          fi
+          curl -fsSL --retry 3 -o fw.ipsw "$URL"
+          DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1, $4}' | sort -n | tail -1 | awk '{print $2}')
+          rm -rf fs; unzip -q fw.ipsw "$DMG" -d fs && rm fw.ipsw
+          mkdir -p mnt
+          hdiutil attach "fs/$DMG" -mountpoint "$PWD/mnt" -nobrowse -readonly || exit 1
+          if [ "${{ matrix.ios }}" != "13.4.1" ]; then
+            {
+              echo "### phone classes"; echo '~~~'
+              for a in MobilePhone InCallService; do echo "######## $a"; ipsw class-dump mnt/Applications/$a.app/$a 2>/dev/null | grep -E '^@interface ' | cut -c1-160 | sort -u | head -c 30000; done
+              echo '~~~'
+            } >> "$GITHUB_STEP_SUMMARY"
+            hdiutil detach "$PWD/mnt" || true; rm -rf fs; exit 0
+          fi
+          cap/bin/python macho.py mnt/Applications/MobilePhone.app/MobilePhone > phone.s 2>&1
+          cap/bin/python macho.py mnt/Applications/InCallService.app/InCallService > call.s 2>&1
+          pick() { awk '/^===/{f=($0 ~ /layoutSubviews|viewDidLayoutSubviews|viewDidLoad|setupViews|[Cc]onstraints|sizeThatFits|viewControllers\]/)} f' "$1" | grep -E '^===|fmov|fadd|fsub|fmul|; ' ; }
+          {
+            echo "### phone"; echo '~~~'
+            wc -l phone.s call.s
+            grep '^class ' phone.s | cut -c1-200
+            pick phone.s | head -c 170000
+            echo '~~~'
+            echo "### in call"; echo '~~~'
+            grep '^class ' call.s | cut -c1-200 | head -c 30000
+            pick call.s | head -c 150000
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+          hdiutil detach "$PWD/mnt" || true
+          rm -rf fs
           true
