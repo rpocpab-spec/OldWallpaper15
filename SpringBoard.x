@@ -888,47 +888,12 @@ static UIImage *OWMapsIcon(UIImage *mask) {
 }
 %end
 
-// ---------- Haptic Touch на экране «Домой» выключен ----------
-// Без контекстного меню у значка остаётся системное удержание из iOS 13.4.1:
-// 2 секунды на значке (допуск 20 пт) — и начинается редактирование.
+// ---------- Haptic Touch и редактирование экрана «Домой» ----------
+// Времена не меняются: в 13.4.1 и 17.4.1 они совпадают. Меню открывается через 0,4 с (в медленном
+// режиме 0,5 с, -[_UILongPressClickInteractionDriver clickDownDuration]); если держать дальше, через
+// 1,4 с значок поднимается (+[SBIconView _defaultDragInteractionLiftDelay]), меню закрывается и
+// начинается редактирование. Поэтому остаётся системное поведение.
 %hook SBIconView
-+ (BOOL)supportsPreviewInteraction {
-    return NO;
-}
-// Удержание значка в прошивке сначала закрывает меню Haptic Touch и начинает редактирование
-// из обработчика закрытия. Меню у нас нет, обработчик не вызывается — сообщаем делегату сами.
-- (void)editingModeGestureRecognizerDidFire:(UIGestureRecognizer *)press {
-    SEL active = NSSelectorFromString(@"isContextMenuInteractionActive");
-    SEL fire = NSSelectorFromString(@"iconView:editingModeGestureRecognizerDidFire:");
-    id delegate = OWSend(self, @"behaviorDelegate");
-    SEL editing = NSSelectorFromString(@"isEditing");
-    if ([(id)self respondsToSelector:editing] && ((BOOL (*)(id, SEL))objc_msgSend)(self, editing)) return;
-    if (press.state != UIGestureRecognizerStateBegan || ![delegate respondsToSelector:fire]
-        || ([(id)self respondsToSelector:active] && ((BOOL (*)(id, SEL))objc_msgSend)(self, active))) {
-        %orig;
-        return;
-    }
-    ((void (*)(id, SEL, id, id))objc_msgSend)(delegate, fire, self, press);
-}
-// Подъём значка — через 1,4 с, как +_defaultDragInteractionLiftDelay в 13.4.1. В тот же момент
-// начинается редактирование: отдельный таймер прошивки (2 с) оставлен запасным.
-- (double)dragInteractionLiftDelay {
-    SEL editing = NSSelectorFromString(@"isEditing");
-    if ([(id)self respondsToSelector:editing] && ((BOOL (*)(id, SEL))objc_msgSend)(self, editing)) return %orig;
-    return 1.4;
-}
-- (void)dragInteraction:(id)interaction willAnimateLiftWithAnimator:(id)animator session:(id)session {
-    %orig;
-    SEL editing = NSSelectorFromString(@"isEditing");
-    if (![(id)self respondsToSelector:editing] || ((BOOL (*)(id, SEL))objc_msgSend)(self, editing)) return;
-    id view = self;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        SEL fire = NSSelectorFromString(@"iconView:editingModeGestureRecognizerDidFire:");
-        id delegate = OWSend(view, @"behaviorDelegate");
-        if (((BOOL (*)(id, SEL))objc_msgSend)(view, editing) || ![delegate respondsToSelector:fire]) return;
-        ((void (*)(id, SEL, id, id))objc_msgSend)(delegate, fire, view, OWSend(view, @"editingModeGestureRecognizer"));
-    });
-}
 // Значок удаления в режиме редактирования: тип 0 — SBXCloseBoxView (крестик, как у приложений
 // iOS 13), тип 1 — SBMinusCloseBoxView («минус» iOS 17).
 - (long long)_closeBoxType {
