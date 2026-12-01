@@ -3773,7 +3773,7 @@ jobs:
           } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
           true
       - name: picker card background
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -3788,6 +3788,41 @@ jobs:
             echo "### background"; echo '~~~'
             grep -E '^[-+]\[(MediaControlsCollectionViewController|MediaControlsEndpointsViewController|MRPlatterViewController|MediaControlsRoutingViewController)[ (].*([bB]ackground|[mM]aterial|viewDidLoad|_commonInit|viewDidLayoutSubviews)' all.m > b.m; cat b.m
             while IFS= read -r m; do one "$m" 230; done < b.m
+            echo '~~~'
+          } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
+          true
+      - name: picker spring animator
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          : > all.m
+          dump() { ipsw class-dump "$D" "$1" > "$2.h" 2>/dev/null; methods "$2.h" >> all.m; }
+          one() { echo "=== $1"; ipsw dyld disass "$D" --symbol "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev 'objc_(retain|release|autorelease|claim)|stack_chk|adrp|^stp|^ldp' | sed -E 's/\t/ /g' | head -${2:-170} | cut -c1-130; }
+          dump /System/Library/Frameworks/MediaPlayer.framework/MediaPlayer MediaPlayer
+          {
+            echo "### spring"; echo '~~~'
+            grep -E '^[-+]\[MPCubicSpring[A-Za-z]*[ (]' all.m > s.m; cat s.m
+            while IFS= read -r m; do one "$m" 260; done < s.m
+            echo '~~~'
+          } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
+          true
+      - name: module background
+        if: matrix.ios == '17.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          : > all.m
+          dump() { ipsw class-dump "$D" "$1" > "$2.h" 2>/dev/null; methods "$2.h" >> all.m; }
+          one() { echo "=== $1"; ipsw dyld disass "$D" --symbol "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev 'objc_(retain|release|autorelease|claim)|stack_chk|adrp|^stp|^ldp' | sed -E 's/\t/ /g' | head -${2:-170} | cut -c1-130; }
+          for n in ControlCenterUIKit ControlCenterUI MediaControls; do dump $P/$n.framework/$n $n; done
+          {
+            echo "### module background"; echo '~~~'
+            grep -E '^[-+]\[(CCUI(ContentModule(Content)?Container(View|ViewController)|ModularControlCenter[A-Za-z]*Background[A-Za-z]*)|MRUControlCenterViewController|MRUControlCenterView|CCUIContentModuleBackgroundView)[ (].*([bB]ackground|[mM]aterial|[cC]ornerRadius|[bB]ackdrop)' all.m > b.m; cat b.m
+            while IFS= read -r m; do one "$m" 140; done < <(head -40 b.m)
+            echo "=== ivars"; for h in ControlCenterUIKit ControlCenterUI; do awk '/^@interface CCUIContentModule[A-Za-z]*Container/{p=1} p{print} /^@end/{p=0}' $h.h | grep -iE 'interface|material|background' ; done
             echo '~~~'
           } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
           true
