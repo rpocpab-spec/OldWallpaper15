@@ -3032,6 +3032,7 @@ jobs:
         run: 'true'
 
       - name: control center expansion and routing button
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -3056,6 +3057,35 @@ jobs:
           {
             echo "### animation code"; echo '~~~'
             grep -E 'CCUIContentModuleContainer|CCUIModuleCollection|CCUIMainViewController' a.all | head -30 | while IFS= read -r m; do one "$m" 100; done
+            echo '~~~'
+          } | head -c 150000 >> "$GITHUB_STEP_SUMMARY"
+          true
+
+      - name: editing exit and lock screen route picker
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          Q=/System/Library/PrivateFrameworks
+          for n in SpringBoardHome MediaControls CoverSheet; do
+            ipsw class-dump "$D" $Q/$n.framework/$n > $n.h 2>/dev/null
+            methods $n.h > $n.all; wc -l < $n.all
+          done
+          ipsw class-dump "$D" $Q/SpringBoard.framework/SpringBoard > sb.h 2>/dev/null; methods sb.h > sb.all
+          one() { echo "=== $1"; ipsw dyld disass "$D" --symbol "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev 'objc_(retain|release|autorelease|claim)|stack_chk|adrp|^stp|^ldp' | sed -E 's/\t/ /g' | head -${2:-90} | cut -c1-130; }
+          grep -E '^-\[(SBRootFolderController|SBRootFolderView|SBFolderController|SBFolderView|SBHIconManager|SBIconScrollView|SBHomeScreenViewController|SBIconController|SBIconListView)[ (]' SpringBoardHome.all sb.all -h | grep -E '[Tt]ap|[Ee]ndEditing|[Ee]ditingGesture|[Dd]oneButton|shouldEndEditing|canEndEditing' > e.all
+          cat MediaControls.all CoverSheet.all sb.all | grep -E '^-\[' | grep -E 'MediaControls|MRU|Routing|RoutePicker|routePicker|CSMedia|CSAdjunct|NowPlaying' | grep -iE 'routingButton|didTapRouting|presentRout|RoutePicker|routingCorner|didSelectRouting|presentation|longLook|setShowingRout|showsRout|routingViewVisible|dismissRout' | grep -vE 'Remote|Siri|Banner' > r.all
+          {
+            echo "### editing exit methods"; echo '~~~'; cat e.all; echo '~~~'
+            echo "### route methods"; echo '~~~'; head -90 r.all; echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### editing exit code"; echo '~~~'
+            grep -vE 'Spotlight|Debug|Stackshot' e.all | head -22 | while IFS= read -r m; do one "$m" 90; done
+            echo '~~~'
+          } | head -c 110000 >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### route code"; echo '~~~'
+            grep -iE 'routingButton|didTapRouting|presentRout|didSelectRouting|setShowingRout|dismissRout|RoutePicker' r.all | head -26 | while IFS= read -r m; do one "$m" 110; done
             echo '~~~'
           } | head -c 150000 >> "$GITHUB_STEP_SUMMARY"
           true
