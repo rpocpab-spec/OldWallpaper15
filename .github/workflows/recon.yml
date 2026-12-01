@@ -5167,7 +5167,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           true
       - name: wallpaper close and tab icons
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -5214,6 +5214,66 @@ jobs:
             one /System/Library/PrivateFrameworks/UIKitCore.framework/UIKitCore '(UITabBarItem .*[Ss]ystemItem|TabBarSystemItem|_UITabBarSystemItem)' 60000
             echo "=== voicemail"
             one $P/VisualVoicemailUI.framework/VisualVoicemailUI '([Tt]abBar)' 30000
+            echo '~~~'
+          } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
+          true
+      - name: grabber styling
+        if: always()
+        run: |
+          set +e; set -u
+          [ "${{ matrix.ios }}" = "13.4.1" ] || exit 0
+          cd w; . ./lib.sh
+          python3 - <<'PY'
+          s = open('annotate.py').read()
+          a = s.index("f = open(sys.argv[1], 'rb')")
+          b = s.index("def sext")
+          new = """import glob
+          maps = []
+          for path in sorted(glob.glob(sys.argv[1] + '*')):
+              if path.endswith(('.map', '.symbols', '.atlas')):
+                  continue
+              h = open(path, 'rb')
+              head = h.read(32)
+              if not head.startswith(b'dyld_v1'):
+                  continue
+              off, count = struct.unpack_from('<II', head, 16)
+              h.seek(off)
+              for _ in range(count):
+                  a, size, fo = struct.unpack('<QQQ', h.read(24))
+                  h.read(8)
+                  maps.append((a, size, fo, h))
+          def read(addr, n):
+              for a, size, fo, h in maps:
+                  if a <= addr and addr + n <= a + size:
+                      h.seek(fo + addr - a)
+                      return h.read(n)
+          """
+          open('annotate.py', 'w').write(s[:a] + new + s[b:])
+          PY
+          P=/System/Library/PrivateFrameworks
+          ipsw dyld disass "$D" --image $P/UserNotificationsUIKit.framework/UserNotificationsUIKit < /dev/null 2>/dev/null | python3 annotate.py "$D" | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' > img.s
+          {
+            echo "### grabber styling"; echo '~~~'
+            wc -l img.s
+            python3 - <<'PY2'
+          import re
+          name, body, out = '', [], []
+          def flush():
+              if name and any(re.search(r'; (pill|_grabberView|grabberView)$|_grabberView|NCNotificationGrabberView\._pill|; pill$|setGrabberVisible', l) for l in body):
+                  keep = [l for l in body if ' ; ' in l or re.search(r'^(bl?|cb|tb|fmov|mov [wx]\d+, #)', l)]
+                  out.append('=== %s (%d)' % (name, len(body)))
+                  hit = [i for i, l in enumerate(keep) if re.search(r'pill|rabber', l)]
+                  rows = sorted({j for i in hit for j in range(max(0, i - 14), min(len(keep), i + 22))})
+                  out.extend(keep[j][:150] for j in rows if 'objc_retain' not in keep[j] and 'objc_release' not in keep[j])
+          for line in open('img.s', errors='replace'):
+              line = line.rstrip()
+              if re.match(r'([-+]\[|_+\d*[-+_A-Za-z]).*:$', line):
+                  flush(); name, body = line, []
+              else:
+                  body.append(line)
+          flush()
+          print('\n'.join(out)[:200000])
+          PY2
             echo '~~~'
           } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
           true
