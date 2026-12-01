@@ -174,7 +174,8 @@ static NSHashTable *sCards;
         [_blur.contentView addSubview:_shade];
         // полоска снизу у всплывающего уведомления
         _grabber = [UIView new];
-        _grabber.backgroundColor = [UIColor.labelColor colorWithAlphaComponent:0.22];
+        // 13.4.1, NCNotificationGrabberView: чёрный 15 % в обеих темах, торцы круглые
+        _grabber.backgroundColor = [UIColor colorWithWhite:0 alpha:0.15];
         _grabber.layer.cornerRadius = 1.5;
         _grabber.hidden = YES;
         [_blur.contentView addSubview:_grabber];
