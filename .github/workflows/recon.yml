@@ -1245,6 +1245,7 @@ jobs:
           python3 pick.py | head -c 990000 >> "$GITHUB_STEP_SUMMARY"
 
       - name: home screen, search and editing classes
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -1272,4 +1273,76 @@ jobs:
               echo '~~~'
             fi
           } | head -c 990000 >> "$GITHUB_STEP_SUMMARY"
+
+      - name: home screen layout, editing and search code
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          # у разделённого кэша iOS 17 константы лежат в соседних файлах
+          python3 - <<'PY'
+          s = open('annotate.py').read()
+          a = s.index("f = open(sys.argv[1], 'rb')")
+          b = s.index("def sext")
+          new = """import glob
+          maps = []
+          for path in sorted(glob.glob(sys.argv[1] + '*')):
+              if path.endswith(('.map', '.symbols', '.atlas')):
+                  continue
+              h = open(path, 'rb')
+              head = h.read(32)
+              if not head.startswith(b'dyld_v1'):
+                  continue
+              off, count = struct.unpack_from('<II', head, 16)
+              h.seek(off)
+              for _ in range(count):
+                  a, size, fo = struct.unpack('<QQQ', h.read(24))
+                  h.read(8)
+                  maps.append((a, size, fo, h))
+          def read(addr, n):
+              for a, size, fo, h in maps:
+                  if a <= addr and addr + n <= a + size:
+                      h.seek(fo + addr - a)
+                      return h.read(n)
+          """
+          open('annotate.py', 'w').write(s[:a] + new + s[b:])
+          PY
+          P=/System/Library/PrivateFrameworks
+          for f in SpringBoardHome SpotlightUI SpotlightUIInternal SpotlightUIShared SearchUI; do ipsw class-dump "$D" $P/$f.framework/$f > h_$f.h 2>h_$f.err; wc -l h_$f.h; done
+          methods h_SpringBoardHome.h > sbh.all
+          methods h_SpotlightUI.h h_SpotlightUIInternal.h h_SpotlightUIShared.h h_SearchUI.h > sp.all
+          one() { echo "=== $1"; dis13 "$1" < /dev/null | grep -vE '^(mov +x0, x|mov +fp, fp|ldp +fp)|adrp +x[0-9]+, 0x1[bcdef]' | head -${2:-300}; }
+          each() { while IFS= read -r s; do one "$s" $1; done; }
+          {
+            echo "### spotlight images"; echo '~~~'
+            ipsw dyld info "$D" -l 2>/dev/null | grep -iE 'spotlight|searchui' | cut -c1-200
+            wc -l h_*.h
+            echo '~~~'
+            echo "### search field methods"; echo '~~~'
+            grep -iE 'bottom|dockedsearch|searchbar(position|frame|placement|attop|atbottom|layout)|searchfield|searchheader|keyboardprotector' sp.all | grep -E '^[-+]\[(SPUI|SearchUI)' | head -150
+            echo '~~~'
+            echo "### search field code"; echo '~~~'
+            grep -iE 'bottomsearch|searchbarat|isbottom|bottombar|usesbottom|searchfieldat' sp.all | head -30 | tee bs.txt
+            each 80 < bs.txt
+            grep -E '^-\[(SPUISearchViewController|SPUINavigationController|SPUIViewController|SPUISearchHeader) ' sp.all | grep -iE 'viewDidLayoutSubviews\]|layoutSubviews\]|bottom|keyboard.*(height|inset|frame)|headerframe|updateheader' | head -30 | each 200
+            echo '~~~'
+          } | head -c 330000 >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### layout code"; echo '~~~'
+            for m in '+[SBHDefaultIconListLayoutProvider currentDeviceScreenType]' '-[SBHDefaultIconListLayoutProvider makeLayoutForIconLocation:]' '-[SBHDefaultIconListLayoutProvider configureLabelConfigurations:forScreenType:]'; do one "$m" 1400; done
+            echo '~~~'
+          } | head -c 300000 >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### editing code"; echo '~~~'
+            for m in '-[SBIconView addGesturesAndInteractionsIfNecessary]' '-[SBIconView editingModeGestureRecognizerDidFire:]' '-[SBIconView gestureRecognizerShouldBegin:]' '-[SBIconView contextMenuInteraction:configurationForMenuAtLocation:]' '-[SBHIconManager iconView:editingModeGestureRecognizerDidFire:]' '-[SBHIconManager showsDoneButtonWhileEditing]' '-[SBHIconManager isEditingAllowed]' '-[SBRootFolderController showsDoneButtonWhileEditing]' '-[SBRootFolderView showsDoneButton]' '-[SBRootFolderView showsAddWidgetButton]'; do one "$m" 260; done
+            echo "--- long press users"
+            grep -iE 'longpress|editingmodegesture' sbh.all | head -40
+            grep -iE '^-\[[A-Za-z]+ [A-Za-z_]*(longpress|editingmodegesture)[A-Za-z_:]*\]' sbh.all | head -20 | each 80
+            echo '~~~'
+          } | head -c 170000 >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### search gesture code"; echo '~~~'
+            one '+[SBSearchGesture searchHeaderHeight]' 20
+            for m in '-[SBSearchGesture scrollViewDidScroll:]' '-[SBSearchGesture _updateForScrollingEnded]' '-[SBRootFolderView _layoutSubviewsForPulldownSearch]' '-[SBRootFolderView _spotlightFirstIconRowOffset]' '-[SBRootFolderController searchGesture:changedPercentComplete:]' '-[SBHIconManager distanceToTopOfSpotlightIconsForRootFolderController:]'; do one "$m" 200; done
+            echo '~~~'
+          } | head -c 150000 >> "$GITHUB_STEP_SUMMARY"
 
