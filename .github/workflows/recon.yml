@@ -1202,7 +1202,7 @@ jobs:
           } | head -c 990000 >> "$GITHUB_STEP_SUMMARY"
 
       - name: iOS 17 notification list motion
-        if: matrix.ios == '17.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -1215,3 +1215,31 @@ jobs:
             echo '~~~'
           } | head -c 900000 >> "$GITHUB_STEP_SUMMARY"
 
+
+      - name: iOS 13 dynamic wallpaper variants
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          B=/System/Library/ProceduralWallpaper/ProceduralWallpapers.bundle/ProceduralWallpapers
+          ipsw dyld disass "$D" --image "$B" --cache "$PWD/dsc.a2s" --force 2>proc.s.err \
+            | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' \
+            | grep -Ev '^(pacibsp|retab|autibsp|nop|brk)|objc_(retain|release|autorelease|unsafeClaim)|stack_chk|^mov +(x[0-9]+, x[0-9]+|fp)' | cut -c1-170 > proc.s
+          cat > pick.py <<'PY'
+          import re, sys
+          parts, cur = [], None
+          for line in open('proc.s', errors='replace'):
+              line = line.rstrip('\n')
+              if re.match(r'^(___|[-+]\[|_)[^\t]*:$', line):
+                  cur = [line]; parts.append(cur)
+              elif cur is not None:
+                  cur.append(line)
+          want = re.compile(r'_Bokeh[A-Za-z]+|bokehScene|newmixedcolors|newblue|BokehGradient|Silver_v01|Yellow_v03')
+          print('### functions'); print('~~~')
+          for p in parts: print(len(p), p[0], ','.join(sorted(set(m for l in p for m in want.findall(l))))[:150])
+          print('~~~'); print('### variant code'); print('~~~')
+          for p in parts:
+              if any(want.search(l) for l in p): print('\n'.join(p))
+          print('~~~')
+          PY
+          python3 pick.py | head -c 990000 >> "$GITHUB_STEP_SUMMARY"
