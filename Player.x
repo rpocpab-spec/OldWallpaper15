@@ -466,6 +466,7 @@ static UIImage *OWRouteIcon(id route) {
 
 @interface OW13Player : UIView
 @property (nonatomic, weak) UIView *system;
+@property (nonatomic, weak) UIViewController *owner;
 @end
 
 @implementation OW13Player {
@@ -819,7 +820,18 @@ static UIImage *OWRouteIcon(id route) {
     OWCommand(2);
 }
 
-- (void)route { [self setPicking:!_picking animated:YES]; }
+// 13.4.1 (-[MRPlatterViewController headerViewButtonPressed:]): на экране блокировки список не
+// раскрывается в плеере, а открывается отдельное системное окно MPMediaControls. В iOS 17 то же
+// окно с теми же настройками открывает сам системный контроллер плеера. Список в плеере — запасной.
+- (void)route {
+    SEL pick = NSSelectorFromString(@"transportControlsView:didSelectRoutingButton:");
+    UIViewController *owner = self.owner;
+    if ([owner respondsToSelector:pick]) {
+        ((void (*)(id, SEL, id, id))objc_msgSend)(owner, pick, nil, nil);
+        return;
+    }
+    [self setPicking:!_picking animated:YES];
+}
 @end
 
 static char kOWPlayerKey;
@@ -847,6 +859,7 @@ static void OWDressPlayer(UIViewController *controller) {
         objc_setAssociatedObject(controller, &kOWPlayerKey, player, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     player.system = view;
+    player.owner = controller;
     if (player.superview != view) [view addSubview:player];
     [view bringSubviewToFront:player];
     for (UIView *other in view.subviews) if (other != player) other.hidden = YES;
