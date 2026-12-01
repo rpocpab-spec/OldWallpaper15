@@ -1,6 +1,8 @@
 // Значки статус-бара в шторке и на экране «Домой», как в iOS 13.4.1. Имена символов в обеих системах
 // совпадают, а рисунки разные, поэтому берутся из набора CoreGlyphs самой 13.4.1: он остаётся
 // настоящим набором символов, и размер значка система подбирает как обычно.
+// Набору при сборке даётся свой идентификатор: по идентификатору com.apple.CoreGlyphs UIKit вместо
+// наших файлов отдаёт символы самой системы (проверено в симуляторе, .github/workflows/glyphtest.yml).
 // Геопозиция и VPN в 13.4.1 — готовые картинки из Artwork.bundle (UIKitCore).
 #import <UIKit/UIKit.h>
 #import <objc/message.h>
@@ -20,7 +22,7 @@ static UIImage *OWStatusGlyph(NSString *name) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSMutableArray *found = [NSMutableArray array];
-        for (NSString *file in @[@"CoreGlyphs.bundle", @"CoreGlyphsPrivate.bundle"]) {
+        for (NSString *file in @[@"Glyphs13.bundle", @"Glyphs13Private.bundle"]) {
             NSBundle *bundle = [NSBundle bundleWithPath:[kOWStatus stringByAppendingPathComponent:file]];
             if (bundle) [found addObject:bundle];
         }
@@ -51,38 +53,39 @@ static id OWStatusImage(id item, id update, id original) {
     return old ?: original;
 }
 
-// Луна «Не беспокоить»: на экране блокировки и в шторке уведомлений непрозрачная, в остальное время
-// с непрозрачностью 0.3. Значения 1.0 и 0.3 — из _UIStatusBarIndicatorQuietModeItem 13.4.1, зависимость
-// от блокировки — из SpringBoard 13.4.1 (_updateQuietModeItem, режим «Только когда iPhone заблокирован»;
-// выбора «Всегда» в iOS 17 нет). Белая луна в открытой шторке — как на iPhone 5s владельца: в коде
-// 13.4.1 отдельной проверки шторки в этом методе нет.
-static NSMapTable *sOWMoons;   // значок статус-бара → его отображаемый элемент
-static BOOL sOWShade;           // шторка или экран блокировки на экране
-
-static BOOL OWStatusLocked(void) {
-    Class kind = NSClassFromString(@"SBLockScreenManager");
-    SEL shared = NSSelectorFromString(@"sharedInstance"), locked = NSSelectorFromString(@"isUILocked");
-    if (![kind respondsToSelector:shared]) return YES;
-    id manager = ((id (*)(id, SEL))objc_msgSend)(kind, shared);
-    if (![manager respondsToSelector:locked]) return YES;
-    return ((BOOL (*)(id, SEL))objc_msgSend)(manager, locked);
+static id OWStatusIdentifier(NSString *kind, NSString *method) {
+    Class item = NSClassFromString(kind);
+    SEL selector = NSSelectorFromString(method);
+    return [item respondsToSelector:selector] ? ((id (*)(id, SEL))objc_msgSend)(item, selector) : nil;
 }
 
-static void OWStatusMoonAlpha(id displayItem) {
-    SEL set = NSSelectorFromString(@"setViewAlpha:");
-    if ([displayItem respondsToSelector:set])
-        ((void (*)(id, SEL, CGFloat))objc_msgSend)(displayItem, set, (sOWShade || OWStatusLocked()) ? 1.0 : 0.3);
+static NSUInteger OWStatusIndex(NSArray *placements, id identifier) {
+    SEL selector = NSSelectorFromString(@"identifier");
+    for (NSUInteger i = 0; identifier && i < placements.count; i++)
+        if ([placements[i] respondsToSelector:selector]
+            && [((id (*)(id, SEL))objc_msgSend)(placements[i], selector) isEqual:identifier]) return i;
+    return NSNotFound;
 }
 
-static void OWStatusMoons(void) {
-    for (id item in sOWMoons.keyEnumerator.allObjects) OWStatusMoonAlpha([sOWMoons objectForKey:item]);
-}
-
-static void OWStatusLockChanged(CFNotificationCenterRef center, void *observer, CFStringRef name,
-                                const void *object, CFDictionaryRef userInfo) {
-    dispatch_async(dispatch_get_main_queue(), ^{ OWStatusMoons(); });
-    // состояние блокировки может смениться чуть позже уведомления
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{ OWStatusMoons(); });
+static id OWMoonInward(id placements) {
+    if (![placements isKindOfClass:NSArray.class]) return placements;
+    NSUInteger moon = OWStatusIndex(placements, OWStatusIdentifier(@"STUIStatusBarIndicatorQuietModeItem", @"defaultDisplayIdentifier"));
+    if (moon == NSNotFound) return placements;
+    NSUInteger target = moon;
+    for (NSString *kind in @[@"STUIStatusBarBluetoothItem", @"STUIStatusBarIndicatorAlarmItem",
+            @"STUIStatusBarIndicatorRotationLockItem", @"STUIStatusBarIndicatorLocationItem",
+            @"STUIStatusBarIndicatorAirPlayItem", @"STUIStatusBarIndicatorTTYItem",
+            @"STUIStatusBarIndicatorStudentItem", @"STUIStatusBarIndicatorAssistantItem",
+            @"STUIStatusBarIndicatorCarPlayItem"]) {
+        NSUInteger at = OWStatusIndex(placements, OWStatusIdentifier(kind, @"defaultDisplayIdentifier"));
+        if (at < target) target = at;
+    }
+    if (target == moon) return placements;
+    NSMutableArray *result = [placements mutableCopy];
+    id placement = result[moon];
+    [result removeObjectAtIndex:moon];
+    [result insertObject:placement atIndex:target];
+    return result;
 }
 
 // статус-бар iOS 17 — это классы STUIStatusBar… из SystemStatusUI; прежние классы UIKit оставлены
@@ -94,27 +97,24 @@ static void OWStatusLockChanged(CFNotificationCenterRef center, void *observer, 
 }
 %end
 
-%hook STUIStatusBarIndicatorQuietModeItem
-- (id)applyUpdate:(id)update toDisplayItem:(id)displayItem {
-    id result = %orig;
-    if (displayItem) {
-        [sOWMoons setObject:displayItem forKey:(id)self];
-        OWStatusMoonAlpha(displayItem);
-    }
-    return result;
+// Луна всегда ближайшая к центру, после будильника, Bluetooth и остальных. Списки идут слева направо.
+// На экране блокировки и «Домой» система так и ставит, а в Пункте управления берёт другой список, где
+// будильник оказывается левее луны.
+%hook STUIStatusBarVisualProvider_LegacyPhone
+- (id)orderedDisplayItemPlacementsInRegionWithIdentifier:(id)region {
+    return OWMoonInward(%orig);
 }
 %end
 
-%hook CSCoverSheetViewController
-- (void)viewWillAppear:(BOOL)animated {
-    %orig;
-    sOWShade = YES;
-    OWStatusMoons();
-}
-- (void)viewDidDisappear:(BOOL)animated {
-    %orig;
-    sOWShade = NO;
-    OWStatusMoons();
+// Луна «Не беспокоить». В 13.4.1 она полупрозрачна (0.3) только при настройке «Беззвучно: только когда
+// iPhone заблокирован» и пока телефон разблокирован (_updateQuietModeItem), при «Всегда» непрозрачна.
+// В iOS 17 такой настройки нет, «Не беспокоить» действует всегда — значит, луна всегда непрозрачна.
+%hook STUIStatusBarIndicatorQuietModeItem
+- (id)applyUpdate:(id)update toDisplayItem:(id)displayItem {
+    id result = %orig;
+    SEL set = NSSelectorFromString(@"setViewAlpha:");
+    if ([(NSObject *)displayItem respondsToSelector:set]) ((void (*)(id, SEL, CGFloat))objc_msgSend)(displayItem, set, 1.0);
+    return result;
 }
 %end
 
@@ -134,10 +134,5 @@ static void OWStatusLockChanged(CFNotificationCenterRef center, void *observer, 
     if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) return;
     %init(OWStatus);
     dlopen("/System/Library/PrivateFrameworks/SystemStatusUI.framework/SystemStatusUI", RTLD_NOW);
-    if (NSClassFromString(@"STUIStatusBarIndicatorQuietModeItem")) {
-        sOWMoons = [NSMapTable weakToWeakObjectsMapTable];
-        %init(OWStatusSystem);
-        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, OWStatusLockChanged,
-            CFSTR("com.apple.springboard.lockstate"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
-    }
+    if (NSClassFromString(@"STUIStatusBarIndicatorQuietModeItem")) %init(OWStatusSystem);
 }
