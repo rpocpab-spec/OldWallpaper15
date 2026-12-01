@@ -602,7 +602,63 @@ static UIImage *OWCalendarIcon(UIImage *mask) {
     }];
 }
 
+// ---------- Значок «Карт» из iOS 13.4.1 ----------
+static BOOL OWIsMaps(id icon) {
+    return [OWSend(icon, @"applicationBundleID") isEqual:@"com.apple.Maps"];
+}
+
+static UIImage *OWMapsIcon(UIImage *mask) {
+    if (![mask isKindOfClass:UIImage.class] || mask.size.width < 20) return mask;
+    static UIImage *old;
+    if (!old) old = [UIImage imageWithContentsOfFile:@"/var/jb/Library/OldWallpaper15/Home/Maps@2x.png"];
+    if (!old) return mask;
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+    format.scale = mask.scale;
+    format.opaque = NO;
+    return [[[UIGraphicsImageRenderer alloc] initWithSize:mask.size format:format]
+        imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        CGRect all = CGRectMake(0, 0, mask.size.width, mask.size.height);
+        [old drawInRect:all];
+        // форма значка берётся с картинки системы
+        [mask drawInRect:all blendMode:kCGBlendModeDestinationIn alpha:1];
+    }];
+}
+
 %group OWSpringBoard
+
+%hook SBApplicationIcon
+- (id)unmaskedIconImageWithInfo:(OWIconInfo)info {
+    id image = %orig;
+    return OWIsMaps(self) ? OWMapsIcon(image) : image;
+}
+- (id)generateIconImageWithInfo:(OWIconInfo)info {
+    id image = %orig;
+    return OWIsMaps(self) ? OWMapsIcon(image) : image;
+}
+%end
+
+// ---------- Значок камеры под экраном блокировки из iOS 13.4.1 ----------
+// CSPageControl прошивки: картинка SBCameraPageIndicator, окрашенная в цвет точек —
+// белый у текущей страницы и белый с непрозрачностью 0,45 у остальных.
+%hook CSPageControl
+- (id)_cameraIndicator {
+    id original = %orig;
+    if (![original isKindOfClass:UIImage.class]) return original;
+    static UIImage *camera;
+    if (!camera) camera = [[UIImage imageWithContentsOfFile:
+        @"/var/jb/Library/OldWallpaper15/Home/SBCameraPageIndicator@2x.png"]
+        imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    return camera ?: original;
+}
+- (id)_currentPageIndicatorColor {
+    id original = %orig;
+    return [original isKindOfClass:UIColor.class] ? UIColor.whiteColor : original;
+}
+- (id)_pageIndicatorColor {
+    id original = %orig;
+    return [original isKindOfClass:UIColor.class] ? [UIColor colorWithWhite:1 alpha:0.45] : original;
+}
+%end
 
 %hook SBHCalendarApplicationIcon
 - (id)unmaskedIconImageWithInfo:(OWIconInfo)info {
