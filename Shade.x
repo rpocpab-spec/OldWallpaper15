@@ -242,21 +242,24 @@ static UIView *OWFindView(UIView *view, Class wanted) {
     return nil;
 }
 
-static void OWShowRequest(NCNotificationGroupList *list, id request) {
+// Содержимое карточки читается сразу, а показать её можно позже: после ввода пароля список уже убран.
+// Возвращённый блок показывает карточку в переданном окне.
+static void (^OWPrepareRequest(NCNotificationGroupList *list, id request))(UIWindow *) {
     UIView *cell = [list _currentCellForNotificationRequest:request];
-    if (![cell isKindOfClass:UIView.class] || !cell.window) return;
+    if (![cell isKindOfClass:UIView.class]) cell = nil;
     NSString *identifier = OWAsk(request, @"notificationIdentifier");
     if (OWIsQuiet(request)) {
-        [OW13LongLook showIn:cell.window icon:nil app:@"Do Not Disturb" title:nil body:OWQuietText
-            actions:@[@"Turn Off"] handlers:@[^{ OWQuietOff(); }]
-            identifier:identifier removing:[NSIndexSet indexSetWithIndex:0]];
-        return;
+        return ^(UIWindow *window) {
+            [OW13LongLook showIn:window icon:nil app:@"Do Not Disturb" title:nil body:OWQuietText
+                actions:@[@"Turn Off"] handlers:@[^{ OWQuietOff(); }]
+                identifier:identifier removing:[NSIndexSet indexSetWithIndex:0]];
+        };
     }
     UIView *look = OWFindView(cell, NSClassFromString(@"NCNotificationShortLookView"));
     id content = OWAsk(request, @"content");
     NSString *app = OWAsk(content, @"header") ?: OWAsk(content, @"defaultHeader");
-    NSString *title = OWAsk(look, @"primaryText");
-    NSString *body = OWAsk(look, @"secondaryText");
+    NSString *title = OWAsk(look, @"primaryText") ?: OWAsk(content, @"title");
+    NSString *body = OWAsk(look, @"secondaryText") ?: OWAsk(content, @"message");
     UIImage *icon = OWAsk(look, @"subordinateIcon") ?: OWAsk(look, @"prominentIcon");
     NSMutableArray *titles = [NSMutableArray array];
     NSMutableArray *handlers = [NSMutableArray array];
@@ -275,8 +278,10 @@ static void OWShowRequest(NCNotificationGroupList *list, id request) {
             [list _performAction:action forNotificationRequest:request withCompletion:^(BOOL done) {}];
         }];
     }
-    [OW13LongLook showIn:cell.window icon:icon app:app title:title body:body actions:titles handlers:handlers
-        identifier:identifier removing:removing];
+    return ^(UIWindow *window) {
+        [OW13LongLook showIn:window icon:icon app:app title:title body:body actions:titles handlers:handlers
+            identifier:identifier removing:removing];
+    };
 }
 
 // ---------- Настоящее уведомление «Do Not Disturb» ----------
@@ -486,7 +491,10 @@ static BOOL OWLeaving(UIView *view) {
 // самый нижний край уведомлений в списке; 0 — уведомлений нет
 static CGFloat OWBottom(UIView *view, UIView *list) {
     if (view.hidden || view.alpha < 0.01 || view == sOlder || OWLeaving(view)) return 0;
-    if ([NSStringFromClass([view class]) isEqualToString:@"NCNotificationListCell"])
+    // карточки и кнопки под раскрытой группой («Show less», «✕»)
+    NSString *kind = NSStringFromClass([view class]);
+    if ([kind isEqualToString:@"NCNotificationListCell"] || [kind containsString:@"ToggleControl"]
+        || [kind containsString:@"CoalescingControls"] || [kind containsString:@"CoalescingHeader"])
         return CGRectGetMaxY([view convertRect:view.bounds toView:list]);
     CGFloat bottom = 0;
     for (UIView *sub in view.subviews) bottom = MAX(bottom, OWBottom(sub, list));
@@ -508,6 +516,15 @@ static UIScrollView *OWPages(UIView *sheet) {
     return (UIScrollView *)OWFindView(sheet, NSClassFromString(@"CSScrollView"));
 }
 
+// насколько список вытянут вверх за свой нижний край
+static CGFloat OWPull(UIView *list) {
+    if (![list isKindOfClass:UIScrollView.class]) return 0;
+    UIScrollView *rows = (UIScrollView *)list;
+    UIEdgeInsets inset = rows.adjustedContentInset;
+    CGFloat rest = MAX(rows.contentSize.height + inset.bottom - rows.bounds.size.height, -inset.top);
+    return rows.contentOffset.y - rest;
+}
+
 static void OWOlderUpdate(void) {
     UIView *list = OWAsk(sList, @"masterListView");
     if (![list isKindOfClass:UIView.class]) return;
@@ -515,7 +532,14 @@ static void OWOlderUpdate(void) {
     // системную подсказку прячет Notifications.x: на её видимость здесь не смотрим,
     // иначе после первой же прокрутки наша надпись пропадала
     // полностью открытую шторку система тоже считает «заблокированной», поэтому смотрим на настоящую блокировку
-    if (!host.window || OWReallyLocked() || OWOlderCount() != 0) {
+    // на экране блокировки надпись, как в iOS 13, появляется, только пока список тянут вверх
+    BOOL locked = OWReallyLocked();
+    CGFloat pull = 0;
+    if (locked && [list isKindOfClass:UIScrollView.class]) {
+        ((UIScrollView *)list).alwaysBounceVertical = YES;
+        pull = OWPull(list);
+    }
+    if (!host.window || OWOlderCount() != 0 || (locked && pull < 1)) {
         sOlder.hidden = YES;
         return;
     }
@@ -534,7 +558,8 @@ static void OWOlderUpdate(void) {
     sOlder.layer.zPosition = 100;
     if (sOlder.superview != host) [host addSubview:sOlder];
     if (sOlder.hidden) sOlder.hidden = NO;
-    if (sOlder.alpha < 1) sOlder.alpha = 1;
+    CGFloat alpha = locked ? MIN(1, pull / 50) : 1;
+    if (fabs(sOlder.alpha - alpha) > 0.01) sOlder.alpha = alpha;
     // y — под последней карточкой, а в пустом списке сразу под датой; x — вместе со страницей шторки
     static CGFloat y = 225, base = 0;
     UIScrollView *pages = OWPages(host);
@@ -544,8 +569,9 @@ static void OWOlderUpdate(void) {
         for (UIView *sub in list.subviews) bottom = MAX(bottom, OWBottom(sub, list));
         CGPoint point = [list convertPoint:CGPointMake(list.bounds.origin.x, bottom + 20) toView:host];
         x = point.x;
-        // пока список скрыт и пуст, его прежнее место надёжнее нового
-        if (point.y > 0 && point.y < host.bounds.size.height) y = point.y;
+        // под карточками надпись всегда там, где кончается список, пусть и за краем экрана:
+        // иначе она налезала на уведомления; пока список скрыт и пуст, прежнее место надёжнее нового
+        if (bottom > 0 || (point.y > 0 && point.y < host.bounds.size.height)) y = point.y;
         base = x + pages.contentOffset.x;
     } else {
         x = pages ? base - pages.contentOffset.x : 0;
@@ -555,7 +581,7 @@ static void OWOlderUpdate(void) {
     // смахнули карточку: надпись, как в iOS 13, плавно переезжает на новое место, а не прыгает
     UIScrollView *rows = [list isKindOfClass:UIScrollView.class] ? (UIScrollView *)list : nil;
     BOOL glide = !fresh && fabs(old.origin.x - x) < 0.5 && fabs(old.origin.y - y) > 8
-        && !rows.dragging && !rows.decelerating;
+        && !rows.dragging && !rows.decelerating && !locked;
     if (!glide) {
         sOlder.frame = frame;
         return;
@@ -592,9 +618,9 @@ static void OWOlderWatch(void) {
         OWOlderUpdate();
         UIView *list = OWAsk(sList, @"masterListView");
         if (![list isKindOfClass:UIView.class]) return;
-        sOlderTick = [NSString stringWithFormat:@"ui=%d real=%d older=%lu hidden=%d at=%.0f,%.0f\nchain: %@",
+        sOlderTick = [NSString stringWithFormat:@"ui=%d real=%d older=%lu hidden=%d pull=%.0f at=%.0f,%.0f\nchain: %@",
             OWUILocked(), OWReallyLocked(), (unsigned long)OWOlderCount(), sOlder.hidden,
-            sOlder.frame.origin.x, sOlder.frame.origin.y, OWChain(list)];
+            OWPull(list), sOlder.frame.origin.x, sOlder.frame.origin.y, OWChain(list)];
     }];
 }
 
@@ -621,6 +647,57 @@ NSString *OWShadeReport(void) {
 
 %group OWShade
 
+// своё окно поверх приложения или экрана «Домой»: после разблокировки окна шторки на экране уже нет
+static UIWindow *sViewWindow;
+
+static void OWViewWindowWatch(void) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (!sViewWindow) return;
+        for (UIView *view in sViewWindow.subviews)
+            if ([view isKindOfClass:OW13LongLook.class]) { OWViewWindowWatch(); return; }
+        sViewWindow.hidden = YES;
+        sViewWindow = nil;
+    });
+}
+
+static void OWShowAbove(void (^show)(UIWindow *)) {
+    UIWindowScene *scene = sSheet.window.windowScene;
+    for (UIScene *other in UIApplication.sharedApplication.connectedScenes)
+        if (!scene && [other isKindOfClass:UIWindowScene.class]) scene = (UIWindowScene *)other;
+    if (!scene) return;
+    BOOL watching = sViewWindow != nil;
+    sViewWindow.hidden = YES;
+    sViewWindow = [[UIWindow alloc] initWithWindowScene:scene];
+    sViewWindow.frame = UIScreen.mainScreen.bounds;
+    sViewWindow.windowLevel = UIWindowLevelAlert + 100;
+    sViewWindow.backgroundColor = UIColor.clearColor;
+    sViewWindow.hidden = NO;
+    show(sViewWindow);
+    if (!watching) OWViewWindowWatch();
+}
+
+// система показывает ввод код-пароля и зовёт блок после верного ввода (или сразу, если Face ID/Touch ID уже узнал)
+static void OWViewAfterUnlock(NCNotificationGroupList *list, id request, UIAction *system, SEL ask) {
+    // содержимое читается до разблокировки, пока карточка ещё на экране
+    void (^show)(UIWindow *) = OWPrepareRequest(list, request);
+    void (^after)(void) = ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (!system) {
+                OWShowAbove(show);
+                return;
+            }
+            UIView *cell = [list _currentCellForNotificationRequest:request];
+            void (^handler)(UIAction *) = nil;
+            @try { handler = [(id)system valueForKey:@"handler"]; } @catch (NSException *e) {}
+            // карточка осталась на экране — разворачивает система, иначе показываем её сами
+            if (handler && [cell isKindOfClass:UIView.class] && cell.window) handler(system);
+            else OWShowAbove(show);
+        });
+    };
+    NCNotificationStructuredListViewController *controller = sList;
+    ((void (*)(id, SEL, void (^)(void)))[controller methodForSelector:ask])(controller, ask, after);
+}
+
 %hook NCNotificationGroupList
 // убранная карточка больше не держит под собой надпись
 - (void)removeNotificationRequest:(id)request {
@@ -644,14 +721,27 @@ NSString *OWShadeReport(void) {
     return %orig;
 }
 
-// «View»: сообщения и приложения с действиями разворачивает система, остальное — мы в виде iOS 13
+// «View»: сообщения и приложения с действиями разворачивает система, остальное — мы в виде iOS 13.
+// На экране блокировки сначала спрашивается код-пароль, а после него «View» срабатывает.
 - (id)_presentLongLookActionWithViewTitleForRequest:(id)request {
     UIAction *original = %orig;
-    if (![original isKindOfClass:UIAction.class] || OWSystemExpands(request)) return original;
+    if (![original isKindOfClass:UIAction.class]) return original;
+    BOOL expands = OWSystemExpands(request);
+    SEL ask = NSSelectorFromString(@"_requestAuthenticationAndPerformBlock:");
+    if (expands && !(OWReallyLocked() && [sList respondsToSelector:ask])) return original;
     __weak NCNotificationGroupList *weakSelf = self;
     return [UIAction actionWithTitle:original.title image:nil identifier:original.identifier handler:^(UIAction *action) {
         NCNotificationGroupList *list = weakSelf;
-        if (list) OWShowRequest(list, request);
+        if (!list) return;
+        if (OWReallyLocked() && [sList respondsToSelector:ask]) {
+            OWViewAfterUnlock(list, request, expands ? original : nil, ask);
+            return;
+        }
+        UIView *cell = [list _currentCellForNotificationRequest:request];
+        UIWindow *window = ([cell isKindOfClass:UIView.class] ? cell.window : nil) ?: sSheet.window;
+        void (^show)(UIWindow *) = OWPrepareRequest(list, request);
+        if (window) show(window);
+        else OWShowAbove(show);
     }];
 }
 %end
@@ -696,6 +786,28 @@ NSString *OWShadeReport(void) {
     %orig;
     OWOlderSoon();
 }
+// в iOS 13 карточки у нижнего края просто уезжают при прокрутке, а не уменьшаются, подкатываясь друг под друга
+- (BOOL)supportsBottomViewsRollUnder { return NO; }
+- (BOOL)shouldBottomViewsRollUnder { return NO; }
+- (BOOL)_shouldRollUnderView:(id)view withHeight:(CGFloat)height layoutOffset:(CGFloat)offset { return NO; }
+%end
+
+// Движение списка с числами из UserNotificationsUIKit iOS 13.4.1 (там они вписаны прямо в код):
+// перестроение и удаление — пружина 145/22, появление — из масштаба 0,3 и прозрачности 0,2 пружиной 70/12,
+// раскрытие истории — 145 + 25·скорость и 24 + 2·скорость
+%hook NCListAnimationSettings
+- (double)animationScale { return 0.3; }
+- (double)animationTension { return 145; }
+- (double)animationFriction { return 22; }
+- (double)animationTensionVelocityFactor { return 0; }
+- (double)animationFrictionVelocityFactor { return 0; }
+- (double)insertionTension { return 70; }
+- (double)insertionFriction { return 12; }
+- (double)animationInsertionStartAlpha { return 0.2; }
+- (double)revealHintingAnimationTension { return 145; }
+- (double)revealHintingAnimationTensionVelocityFactor { return 25; }
+- (double)revealHintingAnimationFriction { return 24; }
+- (double)revealHintingAnimationFrictionVelocityFactor { return 2; }
 %end
 
 %hook CSCoverSheetView
