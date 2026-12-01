@@ -2334,7 +2334,7 @@ jobs:
           } | head -c 600000 >> "$GITHUB_STEP_SUMMARY"
 
       - name: iOS 17 asset loading and accessibility settings
-        if: matrix.ios == '17.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -2363,3 +2363,14 @@ jobs:
             for s in "-[AccessibilitySettingsController specifiers]" "-[AccessibilitySettingsController tableView:didSelectRowAtIndexPath:]"; do echo "=== $s"; ipsw dyld disass "$D" --symbol "$s" < /dev/null 2>/dev/null | full | head -400; done
             echo '~~~'
           } | head -c 250000 >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 17 symbol lookup in a custom catalog
+        if: matrix.ios == '17.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          {
+            echo "### lookup-17"; echo '~~~'
+            for s in "-[_UIAssetManager _initWithName:inBundle:idiom:lock:allowMissingCatalog:]" "-[_UIAssetManager imageNamed:configuration:]" "-[_UIAssetManager imageNamed:configuration:cachingOptions:attachCatalogImage:]" "-[_UIAssetManager _managingCoreGlyphs]" "-[_UIAssetManager _imageBelongsToCoreGlyphs:]" "-[_UIAssetManager _isSystemAssetManager]" "+[_UIAssetManager newAssetNamed:fromBundle:]" "+[_UIImageCacheKey keyWithName:configuration:bundle:]" "-[_UIImageCacheKey isEqual:]" "+[UIImage _systemImageNamed:]" "+[UIImage _systemImageNamed:withConfiguration:]" "+[UIImage _systemImageNamed:withConfiguration:allowPrivate:]" "-[_UIStatusBarIndicatorItem applyUpdate:toDisplayItem:]"; do echo "=== $s"; ipsw dyld disass "$D" --symbol "$s" < /dev/null 2>/dev/null | full | head -500; done
+            echo '~~~'
+          } | head -c 900000 >> "$GITHUB_STEP_SUMMARY"
