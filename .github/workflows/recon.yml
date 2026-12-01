@@ -3430,6 +3430,7 @@ jobs:
           true
 
       - name: camera layout, apps on disk, picker host
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -3477,4 +3478,206 @@ jobs:
           } | head -c 200000 >> "$GITHUB_STEP_SUMMARY"
           hdiutil detach "$PWD/mnt" || true
           rm -rf fs
+          true
+
+      - name: MusicUIService code and picker sizes
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          cat > macho.py <<'PY'
+          import sys, struct, capstone
+          d = open(sys.argv[1], 'rb').read()
+          off = 0
+          if d[:4] == b'\xca\xfe\xba\xbe':
+              for i in range(struct.unpack_from('>I', d, 4)[0]):
+                  c, s, o, n, a = struct.unpack_from('>IIIII', d, 8 + 20 * i)
+                  if c == 0x100000c: off = o
+              d = d[off:]
+          u32 = lambda o: struct.unpack_from('<I', d, o)[0]
+          u64 = lambda o: struct.unpack_from('<Q', d, o)[0]
+          segs, sects, sym, dsym, info = [], {}, None, None, None
+          p = 32
+          for i in range(u32(16)):
+              cmd, size = u32(p), u32(p + 4)
+              if cmd == 0x19:
+                  name = d[p+8:p+24].rstrip(b'\0').decode()
+                  va, vs, fo, fs = struct.unpack_from('<QQQQ', d, p + 24)
+                  segs.append((name, va, vs, fo, fs))
+                  for k in range(u32(p + 64)):
+                      q = p + 72 + 80 * k
+                      sn = d[q:q+16].rstrip(b'\0').decode()
+                      a, s = struct.unpack_from('<QQ', d, q + 32)
+                      sects[sn] = (a, s, u32(q + 48), u32(q + 68), u32(q + 72))
+              elif cmd == 2: sym = struct.unpack_from('<IIII', d, p + 8)
+              elif cmd == 0xb: dsym = struct.unpack_from('<18I', d, p + 8)
+              elif cmd in (0x22, 0x80000022): info = struct.unpack_from('<10I', d, p + 8)
+              p += size
+          base = [s for s in segs if s[0] == '__TEXT'][0][1]
+          def fo(va):
+              for n, a, vs, o, fs in segs:
+                  if a <= va < a + fs: return o + va - a
+          def cstr(va):
+              o = fo(va)
+              return d[o:d.find(b'\0', o)].decode('utf8', 'replace') if o is not None else '?'
+          binds, ordinals = {}, []
+          def uleb(o):
+              r = s = 0
+              while True:
+                  b = d[o]; o += 1; r |= (b & 127) << s; s += 7
+                  if b < 128: return r, o
+          if info:
+              for start, length, lazy in ((info[2], info[3], False), (info[6], info[7], True)):
+                  o, end, nm, seg, so, threaded = start, start + length, '', 0, 0, False
+                  while o < end:
+                      b = d[o]; o += 1; op, im = b & 0xf0, b & 15
+                      if op == 0: 
+                          if not lazy: break
+                      elif op in (0x10, 0x30, 0x50): pass
+                      elif op == 0x20: _, o = uleb(o)
+                      elif op == 0x40:
+                          e = d.find(b'\0', o); nm = d[o:e].decode(); o = e + 1
+                      elif op == 0x60: _, o = uleb(o)
+                      elif op == 0x70: seg = im; so, o = uleb(o)
+                      elif op == 0x80: v, o = uleb(o); so = (so + v) & (2**64 - 1)
+                      elif op in (0x90, 0xa0, 0xb0):
+                          if threaded: ordinals.append(nm)
+                          else:
+                              binds[segs[seg][1] + so] = nm; so += 8
+                              if op == 0xa0: v, o = uleb(o); so += v
+                              if op == 0xb0: so += im * 8
+                      elif op == 0xc0:
+                          n, o = uleb(o); sk, o = uleb(o)
+                          for k in range(n): binds[segs[seg][1] + so] = nm; so += 8 + sk
+                      elif op == 0xd0:
+                          if im == 0: _, o = uleb(o); threaded = True
+          def ptr(va):
+              if va in binds: return binds[va]
+              o = fo(va)
+              if o is None: return 0
+              v = u64(o)
+              if v == 0: return 0
+              if ordinals and (v >> 62) & 1: return ordinals[v & 0xffff] if (v & 0xffff) < len(ordinals) else '?bind'
+              if ordinals and v >> 63: return base + (v & 0xffffffff)
+              return v & ((1 << 43) - 1)
+          methods, ivars, classes = {}, {}, {}
+          def mlist(a, cls, sign):
+              if not isinstance(a, int) or not a: return
+              o = fo(a); es, n = u32(o) & 0xffff, u32(o + 4)
+              for k in range(n):
+                  e = a + 8 + es * k
+                  imp = ptr(e + 16)
+                  methods[imp] = '%s[%s %s]' % (sign, cls, cstr(ptr(e)))
+          def ro_of(c):
+              r = ptr(c + 32); return r & ~7
+          if '__objc_classlist' in sects:
+              a, s = sects['__objc_classlist'][:2]
+              for k in range(s // 8):
+                  c = ptr(a + 8 * k); r = ro_of(c); name = cstr(ptr(r + 24)); classes[c] = name
+                  sup = ptr(c + 8)
+                  mlist(ptr(r + 32), name, '-')
+                  meta = ptr(c)
+                  mlist(ptr(ro_of(meta) + 32), name, '+')
+                  iv = ptr(r + 48); names = []
+                  if iv:
+                      es, n = u32(fo(iv)), u32(fo(iv) + 4)
+                      for j in range(n):
+                          e = iv + 8 + es * j
+                          ov = ptr(e); ivars[ov] = '%s.%s' % (name, cstr(ptr(e + 8))); names.append(cstr(ptr(e + 8)))
+                  print('class', name, ':', sup if isinstance(sup, str) else classes.get(sup, hex(sup)), ' '.join(names))
+          if '__objc_catlist' in sects:
+              a, s = sects['__objc_catlist'][:2]
+              for k in range(s // 8):
+                  c = ptr(a + 8 * k); n = cstr(ptr(c)); t = ptr(c + 8)
+                  mlist(ptr(c + 16), '%s(%s)' % (t, n), '-'); mlist(ptr(c + 24), '%s(%s)' % (t, n), '+')
+          stubs = {}
+          if sym and dsym:
+              symoff, nsyms, stroff, _ = sym
+              ind = dsym[12]
+              def sname(i):
+                  x = u32(symoff + 16 * i); e = d.find(b'\0', stroff + x); return d[stroff + x:e].decode()
+              for sn, (a, s, flags, r1, r2) in sects.items():
+                  t = flags & 255
+                  if t in (6, 7, 8):
+                      w = r2 if t == 8 else 8
+                      for k in range(s // w):
+                          i = u32(ind + 4 * (r1 + k))
+                          if i < nsyms: stubs[a + w * k] = sname(i)
+          def inside(va, sn):
+              return sn in sects and sects[sn][0] <= va < sects[sn][0] + sects[sn][1]
+          def describe(va, reg):
+              if inside(va, '__objc_selrefs'): return 'sel ' + cstr(ptr(va))
+              if inside(va, '__objc_classrefs') or inside(va, '__objc_superrefs'):
+                  t = ptr(va); return 'class ' + (t if isinstance(t, str) else classes.get(t, hex(t)))
+              if inside(va, '__cfstring'): return '@"%s"' % cstr(ptr(va + 16))[:80]
+              if inside(va, '__cstring'): return '"%s"' % cstr(va)[:80]
+              if va in ivars: return 'ivar ' + ivars[va]
+              if va in stubs: return stubs[va]
+              if va in binds: return binds[va]
+              if inside(va, '__got') or inside(va, '__auth_got'):
+                  t = ptr(va); return str(t)
+              if reg[0] in 'ds' and fo(va) is not None:
+                  return 'const %g' % struct.unpack_from('<d' if reg[0] == 'd' else '<f', d, fo(va))[0]
+              return None
+          a, s = sects['__text'][:2]
+          md = capstone.Cs(capstone.CS_ARCH_ARM64, capstone.CS_MODE_ARM)
+          md.skipdata = True
+          regs = {}
+          noise = ('objc_retain', 'objc_release', 'objc_autorelease', 'objc_claim', 'stack_chk', 'objc_storeStrong')
+          for i in md.disasm(d[fo(a):fo(a) + s], a):
+              if i.address in methods: print('===', methods[i.address]); regs = {}
+              m, o = i.mnemonic, i.op_str
+              part = [x.strip() for x in o.replace('[', '').replace(']', '').replace('!', '').split(',')]
+              note = None
+              try:
+                  if m == 'adrp': regs[part[0]] = int(part[1].lstrip('#'), 0); continue
+                  if m == 'adr': note = describe(int(part[1].lstrip('#'), 0), part[0])
+                  elif m == 'add' and len(part) == 3 and part[1] in regs and part[2].startswith('#'):
+                      v = regs[part[1]] + int(part[2][1:], 0); regs[part[0]] = v; note = describe(v, part[0])
+                  elif m.startswith('ldr') and len(part) >= 2 and part[1] in regs:
+                      v = regs[part[1]] + (int(part[2][1:], 0) if len(part) > 2 and part[2].startswith('#') else 0)
+                      note = describe(v, part[0]); regs.pop(part[0], None)
+                  elif m.startswith('ldr') and len(part) == 2 and part[1].startswith('#'):
+                      note = describe(int(part[1][1:], 0), part[0])
+                  elif m in ('bl', 'b') and o.startswith('#'):
+                      v = int(o[1:], 0); note = stubs.get(v) or methods.get(v)
+                  elif m != 'str' and part and part[0] in regs: regs.pop(part[0], None)
+              except Exception as e:
+                  note = None
+              if m in ('stp', 'ldp', 'pacibsp', 'retab', 'nop') or (note and any(x in str(note) for x in noise)): continue
+              print(m, o, ('; ' + str(note)) if note else '')
+          PY
+          python3 -m venv cap && cap/bin/pip install -q capstone
+          URL=https://updates.cdn-apple.com/2020SpringFCS/fullrestores/061-95978/54ED926A-AF63-4377-BEC4-F371ADA9D816/iPhone12,8_13.4.1_17E8258_Restore.ipsw
+          curl -fsSL --retry 3 -o fw.ipsw "$URL"
+          DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1, $4}' | sort -n | tail -1 | awk '{print $2}')
+          unzip -q fw.ipsw "$DMG" -d fs && rm fw.ipsw
+          mkdir -p mnt
+          hdiutil attach "fs/$DMG" -mountpoint "$PWD/mnt" -nobrowse -readonly || exit 1
+          {
+            echo "### MusicUIService"; echo '~~~'
+            A=mnt/Applications/MusicUIService.app
+            ls $A | grep -v lproj$ | tr '\n' ' '; echo
+            plutil -p $A/Info.plist | grep -vE 'UTType|public\.' | head -60
+            cap/bin/python macho.py $A/MusicUIService 2>&1 | head -c 420000
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+          hdiutil detach "$PWD/mnt" || true
+          rm -rf fs
+          true
+
+      - name: picker header and footer sizes
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          Q=/System/Library/PrivateFrameworks
+          ipsw class-dump "$D" $Q/MediaControls.framework/MediaControls > mc.h 2>/dev/null; methods mc.h > mc.all
+          one() { echo "=== $1"; ipsw dyld disass "$D" --symbol "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev 'objc_(retain|release|autorelease|claim)|stack_chk|adrp|^stp|^ldp' | sed -E 's/\t/ /g' | head -${2:-160} | cut -c1-130; }
+          {
+            echo "### header and footer"; echo '~~~'
+            grep -E '^-\[(MRPlatterViewController|MediaControlsHeaderView|MediaControlsParentContainerView|MediaControlsVolumeContainerView|MediaControlsContainerView|MediaControlsStandaloneEndpointController)[ (]' mc.all | grep -E 'sizeThatFits|referredContentSize|_updateContentSize|layoutSubviews|initWith|viewDidLoad' > s.all; cat s.all
+            while IFS= read -r m; do one "$m"; done < s.all
+            echo '~~~'
+          } | head -c 300000 >> "$GITHUB_STEP_SUMMARY"
           true
