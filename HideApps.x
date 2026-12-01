@@ -1,0 +1,347 @@
+// Скрытие приложений и ярлыков сайтов с экрана «Домой». Выбор делается только в «Настройках»;
+// на самом экране «Домой» ничего не добавляется. Приложения ничего не теряют и не удаляются:
+// системе просто сообщается, что их значок не показывается.
+#import <UIKit/UIKit.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
+#import <dlfcn.h>
+
+static NSString *const kOWHideDir = @"/var/mobile/Library/OldWallpaper15";
+static NSString *OWHidePath(NSString *name) { return [kOWHideDir stringByAppendingPathComponent:name]; }
+
+static NSString *OWHideIconFile(NSString *identifier) {
+    NSString *safe = [identifier stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
+    return [OWHidePath(@"AppIcons") stringByAppendingPathComponent:[safe stringByAppendingPathExtension:@"png"]];
+}
+
+static void OWHidePost(CFStringRef name) {
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), name, NULL, NULL, YES);
+}
+
+static id OWHideAsk(id target, NSString *name) {
+    SEL selector = NSSelectorFromString(name);
+    if (![target respondsToSelector:selector]) return nil;
+    return ((id (*)(id, SEL))objc_msgSend)(target, selector);
+}
+
+static BOOL OWHideIs(id target, NSString *name) {
+    SEL selector = NSSelectorFromString(name);
+    return [target respondsToSelector:selector] && ((BOOL (*)(id, SEL))objc_msgSend)(target, selector);
+}
+
+// ==================== SpringBoard ====================
+
+static NSSet *sOWHidden;
+static BOOL sOWBypass;     // спросить систему так, как будто ничего не скрыто
+
+static void OWHideLoad(void) {
+    NSArray *list = [NSArray arrayWithContentsOfFile:OWHidePath(@"Hidden.plist")];
+    sOWHidden = list.count ? [NSSet setWithArray:list] : nil;
+}
+
+static id OWHideModel(void) {
+    id controller = OWHideAsk(NSClassFromString(@"SBIconController"), @"sharedInstance");
+    return OWHideAsk(controller, @"model") ?: OWHideAsk(OWHideAsk(controller, @"iconManager"), @"iconModel");
+}
+
+static NSArray *OWHideLeafIcons(id model) {
+    id icons = OWHideAsk(model, @"leafIcons");
+    if ([icons isKindOfClass:NSSet.class]) return [(NSSet *)icons allObjects];
+    return [icons isKindOfClass:NSArray.class] ? icons : @[];
+}
+
+// список приложений и ярлыков со значками для страницы в «Настройках»
+static void OWHideExport(void) {
+    id model = OWHideModel();
+    SEL ask = NSSelectorFromString(@"isIconVisible:"), draw = NSSelectorFromString(@"iconImageWithInfo:");
+    if (![model respondsToSelector:ask]) return;
+    [NSFileManager.defaultManager createDirectoryAtPath:OWHidePath(@"AppIcons") withIntermediateDirectories:YES
+        attributes:nil error:nil];
+    NSMutableArray *out = [NSMutableArray array];
+    typedef struct { CGSize size; CGFloat scale; CGFloat continuousCornerRadius; } OWHideInfo;
+    OWHideInfo info = { CGSizeMake(60, 60), UIScreen.mainScreen.scale, 13.5 };
+    for (id icon in OWHideLeafIcons(model)) {
+        @try {
+            BOOL web = OWHideIs(icon, @"isBookmarkIcon");
+            if (!web && !OWHideIs(icon, @"isApplicationIcon")) continue;
+            NSString *identifier = OWHideAsk(icon, @"leafIdentifier");
+            // «Настройки» скрыть нельзя: иначе вернуть остальное было бы неоткуда
+            if (![identifier isKindOfClass:NSString.class] || [identifier isEqualToString:@"com.apple.Preferences"]) continue;
+            sOWBypass = YES;
+            BOOL visible = ((BOOL (*)(id, SEL, id))objc_msgSend)(model, ask, icon);
+            sOWBypass = NO;
+            if (!visible) continue;
+            NSString *name = OWHideAsk(icon, @"displayName");
+            if (![name isKindOfClass:NSString.class] || !name.length) continue;
+            if ([icon respondsToSelector:draw]) {
+                UIImage *image = ((UIImage *(*)(id, SEL, OWHideInfo))objc_msgSend)(icon, draw, info);
+                if (image) [UIImagePNGRepresentation(image) writeToFile:OWHideIconFile(identifier) atomically:YES];
+            }
+            [out addObject:@{@"id": identifier, @"name": name, @"web": @(web)}];
+        } @catch (NSException *e) {
+            sOWBypass = NO;
+        }
+    }
+    if (out.count) [out writeToFile:OWHidePath(@"Apps.plist") atomically:YES];
+    OWHidePost(CFSTR("com.local.oldwallpaper15/appsready"));
+}
+
+// заставляет экран «Домой» заново спросить о видимости значков
+static void OWHideApply(void) {
+    OWHideLoad();
+    id model = OWHideModel();
+    SEL set = NSSelectorFromString(@"setVisibilityOfIconsWithVisibleTags:hiddenTags:");
+    if (![model respondsToSelector:set]) return;
+    @try {
+        id visible = [model valueForKey:@"visibleIconTags"];
+        id hidden = [model valueForKey:@"hiddenIconTags"];
+        NSMutableSet *changed = [NSMutableSet set];
+        for (id tag in (NSSet *)hidden)
+            if (![tag isKindOfClass:NSString.class] || ![tag hasPrefix:@"OWRefresh"]) [changed addObject:tag];
+        // при тех же наборах система ничего не делает, поэтому добавляется пустая метка
+        static NSInteger turn;
+        [changed addObject:[NSString stringWithFormat:@"OWRefresh%ld", (long)++turn]];
+        ((void (*)(id, SEL, id, id))objc_msgSend)(model, set, visible, changed);
+    } @catch (NSException *e) {
+        NSLog(@"[OW13] hide: %@", e);
+    }
+}
+
+static void OWHideLaunch(void) {
+    NSString *wanted = [NSString stringWithContentsOfFile:OWHidePath(@"Launch") encoding:NSUTF8StringEncoding error:nil];
+    SEL launch = NSSelectorFromString(@"launchFromLocation:context:");
+    for (id icon in OWHideLeafIcons(OWHideModel())) {
+        if (![OWHideAsk(icon, @"leafIdentifier") isEqual:wanted] || ![icon respondsToSelector:launch]) continue;
+        ((void (*)(id, SEL, id, id))objc_msgSend)(icon, launch, @"SBIconLocationRoot", nil);
+        return;
+    }
+}
+
+static void OWHideHeard(CFNotificationCenterRef center, void *observer, CFStringRef name,
+                        const void *object, CFDictionaryRef userInfo) {
+    NSString *what = [(__bridge NSString *)name lastPathComponent];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if ([what isEqualToString:@"apps"]) OWHideExport();
+        else if ([what isEqualToString:@"hidden"]) OWHideApply();
+        else if ([what isEqualToString:@"launch"]) OWHideLaunch();
+    });
+}
+
+%group OWHideHome
+
+%hook SBHIconModel
+- (BOOL)isIconVisible:(id)icon {
+    BOOL visible = %orig;
+    if (!visible || sOWBypass || !sOWHidden) return visible;
+    NSString *identifier = OWHideAsk(icon, @"leafIdentifier");
+    return !(identifier && [sOWHidden containsObject:identifier]);
+}
+%end
+
+// поиск спрашивает по идентификатору, показывается ли приложение: для скрытых отвечаем «да»,
+// чтобы они по-прежнему находились и запускались
+%hook SBIconController
+- (BOOL)isIconVisibleForBundleIdentifier:(NSString *)identifier {
+    BOOL before = sOWBypass;
+    sOWBypass = YES;
+    BOOL visible = %orig;
+    sOWBypass = before;
+    return visible;
+}
+- (BOOL)iconManager:(id)manager isIconVisibleForBundleIdentifier:(NSString *)identifier {
+    BOOL before = sOWBypass;
+    sOWBypass = YES;
+    BOOL visible = %orig;
+    sOWBypass = before;
+    return visible;
+}
+%end
+
+%end
+
+// ==================== «Настройки» ====================
+
+@interface OWHiddenController : UITableViewController
+@property (nonatomic, copy) NSArray *apps;
+@property (nonatomic, copy) NSArray *webs;
+@property (nonatomic, strong) NSMutableSet *hidden;
+- (void)load;
+@end
+
+static __weak OWHiddenController *sOWPage;
+
+static void OWHideReady(CFNotificationCenterRef center, void *observer, CFStringRef name,
+                        const void *object, CFDictionaryRef userInfo) {
+    dispatch_async(dispatch_get_main_queue(), ^{ [sOWPage load]; });
+}
+
+static char kOWHideID;
+
+static UIImage *OWHideSmall(UIImage *image) {
+    CGRect box = CGRectMake(0, 0, 29, 29);
+    return [[[UIGraphicsImageRenderer alloc] initWithSize:box.size] imageWithActions:^(UIGraphicsImageRendererContext *c) {
+        if (image) {
+            [image drawInRect:box];
+            return;
+        }
+        [UIColor.systemGray3Color setFill];
+        [[UIBezierPath bezierPathWithRoundedRect:box cornerRadius:6.5] fill];
+    }];
+}
+
+@implementation OWHiddenController
+
+- (instancetype)init { return [super initWithStyle:UITableViewStyleGrouped]; }
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"Hidden Apps";
+    self.hidden = [NSMutableSet setWithArray:[NSArray arrayWithContentsOfFile:OWHidePath(@"Hidden.plist")] ?: @[]];
+    sOWPage = self;
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, OWHideReady,
+        CFSTR("com.local.oldwallpaper15/appsready"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    [self load];
+    OWHidePost(CFSTR("com.local.oldwallpaper15/apps"));
+}
+
+- (void)load {
+    NSArray *all = [NSArray arrayWithContentsOfFile:OWHidePath(@"Apps.plist")] ?: @[];
+    all = [all sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [a[@"name"] localizedCaseInsensitiveCompare:b[@"name"]];
+    }];
+    self.apps = [all filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"web == NO"]];
+    self.webs = [all filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"web == YES"]];
+    [self.tableView reloadData];
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return 2; }
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
+    return section == 0 ? self.apps.count : self.webs.count;
+}
+- (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section {
+    return section == 0 ? @"Apps" : @"Web Shortcuts";
+}
+- (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
+    return section == 0 ? nil
+        : @"Turn a switch on to hide the icon from the Home Screen. Tap a name here to open it; apps can also be found with Search.";
+}
+
+- (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    NSDictionary *item = (path.section == 0 ? self.apps : self.webs)[path.row];
+    cell.textLabel.text = item[@"name"];
+    cell.imageView.image = OWHideSmall([UIImage imageWithContentsOfFile:OWHideIconFile(item[@"id"])]);
+    UISwitch *toggle = [UISwitch new];
+    toggle.on = [self.hidden containsObject:item[@"id"]];
+    objc_setAssociatedObject(toggle, &kOWHideID, item[@"id"], OBJC_ASSOCIATION_COPY_NONATOMIC);
+    [toggle addTarget:self action:@selector(toggled:) forControlEvents:UIControlEventValueChanged];
+    cell.accessoryView = toggle;
+    return cell;
+}
+
+- (void)toggled:(UISwitch *)toggle {
+    NSString *identifier = objc_getAssociatedObject(toggle, &kOWHideID);
+    if (!identifier) return;
+    if (toggle.on) [self.hidden addObject:identifier];
+    else [self.hidden removeObject:identifier];
+    [NSFileManager.defaultManager createDirectoryAtPath:kOWHideDir withIntermediateDirectories:YES attributes:nil error:nil];
+    [self.hidden.allObjects writeToFile:OWHidePath(@"Hidden.plist") atomically:YES];
+    OWHidePost(CFSTR("com.local.oldwallpaper15/hidden"));
+}
+
+- (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
+    [table deselectRowAtIndexPath:path animated:YES];
+    NSDictionary *item = (path.section == 0 ? self.apps : self.webs)[path.row];
+    if ([item[@"web"] boolValue]) {
+        // ярлык сайта открывает сам SpringBoard
+        [(NSString *)item[@"id"] writeToFile:OWHidePath(@"Launch") atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        OWHidePost(CFSTR("com.local.oldwallpaper15/launch"));
+        return;
+    }
+    id workspace = OWHideAsk(NSClassFromString(@"LSApplicationWorkspace"), @"defaultWorkspace");
+    SEL open = NSSelectorFromString(@"openApplicationWithBundleID:");
+    if ([workspace respondsToSelector:open]) ((BOOL (*)(id, SEL, id))objc_msgSend)(workspace, open, item[@"id"]);
+}
+
+@end
+
+// ---------- Строка «Hidden Apps» в главном списке настроек ----------
+@interface PSUIPrefsListController : UIViewController
+- (id)specifierAtIndexPath:(NSIndexPath *)path;
+@end
+
+static NSString *const kOWHideRow = @"OWHiddenApps";
+
+static id OWHideProperty(id specifier, NSString *key) {
+    SEL get = NSSelectorFromString(@"propertyForKey:");
+    if (![specifier respondsToSelector:get]) return nil;
+    return ((id (*)(id, SEL, id))objc_msgSend)(specifier, get, key);
+}
+
+// строка встаёт сразу после «Wallpaper»
+static void OWHideInsert(NSMutableArray *list, id target) {
+    NSUInteger after = NSNotFound;
+    for (NSUInteger i = 0; i < list.count; i++) {
+        id specifier = list[i];
+        if ([OWHideProperty(specifier, @"id") isEqual:kOWHideRow]) return;
+        id name = OWHideAsk(specifier, @"name");
+        if ([name isEqual:@"Wallpaper"] || [name isEqual:@"Обои"]) after = i;
+    }
+    Class cls = NSClassFromString(@"PSSpecifier");
+    SEL make = NSSelectorFromString(@"preferenceSpecifierNamed:target:set:get:detail:cell:edit:");
+    if (after == NSNotFound || ![cls respondsToSelector:make]) return;
+    id row = ((id (*)(id, SEL, id, id, SEL, SEL, Class, NSInteger, Class))objc_msgSend)(cls, make,
+        @"Hidden Apps", target, NULL, NULL, Nil, 1, Nil);
+    SEL put = NSSelectorFromString(@"setProperty:forKey:");
+    if (![row respondsToSelector:put]) return;
+    ((void (*)(id, SEL, id, id))objc_msgSend)(row, put, kOWHideRow, @"id");
+    UIImage *icon = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(29, 29)]
+        imageWithActions:^(UIGraphicsImageRendererContext *c) {
+            [UIColor.systemIndigoColor setFill];
+            [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, 29, 29) cornerRadius:6.5] fill];
+            UIImage *eye = [[UIImage systemImageNamed:@"eye.slash.fill"]
+                imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+            [eye drawInRect:CGRectMake(4.5, 6.5, 20, 16)];
+        }];
+    ((void (*)(id, SEL, id, id))objc_msgSend)(row, put, icon, @"iconImage");
+    [list insertObject:row atIndex:after + 1];
+}
+
+%group OWHideSettings
+
+%hook PSUIPrefsListController
+- (id)specifiers {
+    id list = %orig;
+    if ([list isKindOfClass:NSMutableArray.class]) OWHideInsert(list, self);
+    return list;
+}
+- (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
+    if ([OWHideProperty([self specifierAtIndexPath:path], @"id") isEqual:kOWHideRow]) {
+        [table deselectRowAtIndexPath:path animated:YES];
+        OWHiddenController *page = [OWHiddenController new];
+        if (self.navigationController) [self.navigationController pushViewController:page animated:YES];
+        else [self showViewController:page sender:self];
+        return;
+    }
+    %orig;
+}
+%end
+
+%end
+
+%ctor {
+    NSString *bundle = NSBundle.mainBundle.bundleIdentifier;
+    if ([bundle isEqualToString:@"com.apple.springboard"]) {
+        OWHideLoad();
+        %init(OWHideHome);
+        for (NSString *name in @[@"apps", @"hidden", @"launch"])
+            CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, OWHideHeard,
+                (__bridge CFStringRef)[@"com.local.oldwallpaper15/" stringByAppendingString:name], NULL,
+                CFNotificationSuspensionBehaviorDeliverImmediately);
+    } else if ([bundle isEqualToString:@"com.apple.Preferences"]) {
+        dlopen("/System/Library/PrivateFrameworks/PreferencesUI.framework/PreferencesUI", RTLD_NOW);
+        if (NSClassFromString(@"PSUIPrefsListController")) {
+            %init(OWHideSettings);
+        }
+    }
+}
