@@ -870,6 +870,9 @@ static void OWSlideIn(UIView *view, UIView *host, CGRect window, CGFloat from) {
     [_cardVolume setThumbImage:thumb forState:UIControlStateHighlighted];
     [_cardVolume addTarget:self action:@selector(loudness) forControlEvents:UIControlEventValueChanged];
     [self addSubview:_cardVolume];
+    // в окне с экрана блокировки кнопки справа нет: оно закрывается нажатием мимо;
+    // переключатель списка остаётся только в Пункте управления
+    _route.hidden = YES;
     _time.hidden = _volume.hidden = YES;
     _artwork.layer.cornerCurve = kCACornerCurveContinuous;
     _style = 0;
@@ -1243,13 +1246,8 @@ static void OWSlideIn(UIView *view, UIView *host, CGRect window, CGFloat from) {
 }
 @end
 
+// значения берутся свои, а не у системного класса: у iOS 17 они могут быть другими
 static UIViewPropertyAnimator *OWPickerSpring(void) {
-    Class system = NSClassFromString(@"MPCubicSpringAnimator");
-    SEL make = NSSelectorFromString(@"standardSpringAnimator");
-    if ([system respondsToSelector:make]) {
-        id ready = ((id (*)(id, SEL))objc_msgSend)(system, make);
-        if ([ready isKindOfClass:UIViewPropertyAnimator.class]) return ready;
-    }
     UISpringTimingParameters *spring = [[UISpringTimingParameters alloc] initWithMass:3 stiffness:1000 damping:500
         initialVelocity:CGVectorMake(0, 0)];
     return [[OW13SpringAnimator alloc] initWithDuration:0 timingParameters:spring];
