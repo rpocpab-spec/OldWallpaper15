@@ -153,6 +153,9 @@ for glyphs in CoreGlyphs CoreGlyphsPrivate; do
     cp "$from/Assets.car" "$from/Info.plist" "$OUT/Status/$glyphs.bundle/"
 done
 test -f "$OUT/Status/CoreGlyphs.bundle/Assets.car"
+# галочка списка устройств — рисунок из самой iOS 13.4.1: по имени iOS 17 подставляет свой
+"$WORK/carpng" "$OUT/Status/CoreGlyphs.bundle/Assets.car" "$OUT/Player" check
+test -f "$OUT/Player/checkmark.png"
 du -sh "$OUT"/Status/*
 "$WORK/carpng" "$WORK/mnt/System/Library/PrivateFrameworks/UIKitCore.framework/Artwork.bundle/Assets.car" "$OUT/Status" named Black_Location Black_Geofence Black_VPN
 test -f "$OUT/Status/Black_Location@2x.png"
