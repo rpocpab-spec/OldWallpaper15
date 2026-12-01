@@ -364,9 +364,11 @@ static void OWPlace(UILabel *label, CGFloat baseline, CGFloat width, NSInteger l
         UIFont *font = _footer.font;
         _footer.frame = CGRectMake(kInset, height - kBottom - font.ascender, textWidth, ceil(font.lineHeight));
     }
-    // _frameForThumbnailInRect:withContentViewInsets: 13.4.1: квадрат 35×35, левый край — ширина минус 50,
-    // верх — начало содержимого под заголовком (здесь 36 pt, по снимкам iOS 12)
-    if (quiet) _moon.frame = CGRectMake(width - 50, 36, 35, 35);
+    // 13.4.1: -[NCNotificationContentView _frameForThumbnailInRect:withContentViewInsets:] — квадрат
+    // 35×35, на карточке левый край в 50 pt от правого, верх совпадает с верхом содержимого
+    // (-[PLTitledPlatterView _mainContentFrame]: базовая линия заголовка); по высоте значок
+    // центрируется, только если строка в карточке одна
+    if (quiet) _moon.frame = CGRectMake(width - 50, [self textTop], 35, 35);
 }
 @end
 
