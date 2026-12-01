@@ -4607,7 +4607,7 @@ jobs:
           rm -rf fs
           true
       - name: field keyboard follow and style table
-        if: always()
+        if: false
         run: |
           set +e; set -u
           [ "${{ matrix.ios }}" = "17.4.1" ] || exit 0
@@ -4634,4 +4634,20 @@ jobs:
           PY
             echo '~~~'
           } | head -c 200000 >> "$GITHUB_STEP_SUMMARY"
+          true
+      - name: search protector
+        if: always()
+        run: |
+          set +e; set -u
+          [ "${{ matrix.ios }}" = "17.4.1" ] || exit 0
+          cd w
+          {
+            echo "### protector 17"; echo '~~~'
+            for fw in SpotlightUIInternal SpotlightUI SpringBoard; do
+              echo "## $fw"
+              ipsw dyld disass "$D" --image /System/Library/PrivateFrameworks/$fw.framework/$fw < /dev/null 2>/dev/null | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | awk '/^[^ 0\t#].*:$/ && $0 !~ /^loc_/ {if (hit) printf "%s", buf; buf=""; hit=0} {buf=buf $0 "\n"} /ProtectorPortalView|[Ss]earchProtector|keyboardProtector|KeyboardProtector/ {hit=1} END {if (hit) printf "%s", buf}' | grep -Ev '^(stp|ldp|pacibsp|retab|autibsp|nop|brk)|objc_(retain|release|autorelease|claim)|^$' | cut -c1-170 > part.s
+              wc -l part.s; head -c 130000 part.s
+            done
+            echo '~~~'
+          } | head -c 500000 >> "$GITHUB_STEP_SUMMARY"
           true
