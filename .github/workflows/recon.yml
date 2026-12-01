@@ -4377,7 +4377,7 @@ jobs:
           } | head -c 980000 >> "$GITHUB_STEP_SUMMARY"
           true
       - name: action buttons
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -4421,4 +4421,61 @@ jobs:
             awk '/^[^ 0\t#].*:$/ && $0 !~ /^loc_/ {if (hit) printf "%s", buf; buf=""; hit=0; own=($0 ~ /[[]CNAction/)} {buf=buf $0 "\n"} !own && /CNActionsView|ActionsWrapperView|[Aa]ctionsViewController|actionsView[^A-Za-z]|CNContactInlineActions/ {hit=1} END {if (hit) printf "%s", buf}' img.s | clean | grep -v _OBJC_IVAR | head -c 480000
             echo '~~~'
           } | head -c 980000 >> "$GITHUB_STEP_SUMMARY"
+          true
+      - name: search look and transition
+        if: always()
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          python3 - <<'PY'
+          s = open('annotate.py').read()
+          a = s.index("f = open(sys.argv[1], 'rb')")
+          b = s.index("def sext")
+          new = """import glob
+          maps = []
+          for path in sorted(glob.glob(sys.argv[1] + '*')):
+              if path.endswith(('.map', '.symbols', '.atlas')):
+                  continue
+              h = open(path, 'rb')
+              head = h.read(32)
+              if not head.startswith(b'dyld_v1'):
+                  continue
+              off, count = struct.unpack_from('<II', head, 16)
+              h.seek(off)
+              for _ in range(count):
+                  a, size, fo = struct.unpack('<QQQ', h.read(24))
+                  h.read(8)
+                  maps.append((a, size, fo, h))
+          def read(addr, n):
+              for a, size, fo, h in maps:
+                  if a <= addr and addr + n <= a + size:
+                      h.seek(fo + addr - a)
+                      return h.read(n)
+          """
+          open('annotate.py', 'w').write(s[:a] + new + s[b:])
+          PY
+          P=/System/Library/PrivateFrameworks
+          clean() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -Ev '^ *$|^(stp|ldp|pacibsp|retab|autibsp|nop|brk|eor|tbz +x16)|objc_(retain|release|autorelease|claim|unsafe)|stack_chk' | cut -c1-150; }
+          pick() { awk -v k="$1" '/^[^ 0\t#].*:$/ && $0 !~ /^loc_/ {f=($0 ~ k)} f' img.s; }
+          C='SearchUITextField|TLKTextField|TLKSearchTextField|SPUITextField|SearchUI[A-Za-z]*Header[A-Za-z]*|TLKHeader[A-Za-z]*|SearchUIUtilities'
+          : > all.s; : > all.h
+          for fw in SearchUI TemplateKit SpotlightUIInternal SpotlightUI; do
+            ipsw dyld disass "$D" --image $P/$fw.framework/$fw < /dev/null 2>/dev/null | python3 annotate.py "$D" >> all.s
+            ipsw class-dump "$D" $P/$fw.framework/$fw < /dev/null 2>/dev/null >> all.h
+          done
+          cp all.s img.s
+          {
+            echo "### search look ${{ matrix.ios }}"; echo '~~~'
+            wc -l img.s all.h
+            grep -E '^@interface [A-Za-z]*(Header|TextField)[A-Za-z]* ' all.h | cut -c1-120 | head -80
+            awk "/^@interface ($C)[ :<(]/{p=1} p{print} /^@end/{p=0}" all.h | grep -E '^@interface|^[-+]' | grep -Ev 'cxx_|debugDescription' | cut -c1-150 | head -c 60000
+            echo "=== keyboard and field users"; awk '/^[^ 0\t#].*:$/ && $0 !~ /^loc_/ {f=$0; w=""} /mov[ \t]+[wx]2, #/ {w=$NF} /setKeyboardAppearance:|idealPlatterWidth|setFakeTextField:|unifiedFieldViewControllerDidLayout/ {print f " | " $NF " " w}' img.s | sort -u | head -90
+            pick "[[]($C) .*(init|layoutSubviews|[Ff]ont|[Hh]eight|[Ww]idth|[Ii]nset|[Rr]adius|ContentSize|[Aa]ppearance|PlatterWidth|[Mm]argin|[Pp]adding|textRect|editingRect|Rect[A-Z]|[Cc]olor)" | clean | head -c 620000
+            if [ "${{ matrix.ios }}" != "13.4.1" ]; then
+              pick '[[]SPUIUnifiedFieldViewController .*(unifiedFieldSize|isUnifiedFieldDocked|unifiedFieldCornerRadius|keyboardFrameChanged|keyboardWill|resetSearchFieldContent|viewWillAppear|viewDidAppear|viewDidLoad)' | clean | head -c 60000
+              echo "=== springboard search methods"
+              for fw in SpringBoard SpringBoardHome SpringBoardUI SpringBoardFoundation; do echo "## $fw"; ipsw class-dump "$D" $P/$fw.framework/$fw < /dev/null 2>/dev/null | awk '/^@interface /{c=$2; sup=$0; s=(c ~ /Search|Spotlight|Pill/)} s && /^@interface/{print} /^[-+]\[/ && (s || /UnifiedField|unifiedField|SearchPill|searchPill|[Ss]earchField|[Ss]potlight/){print}' | grep -Ev 'cxx_|debugDescription' | sort -u | cut -c1-150 | head -c 70000; done
+            fi
+            echo '~~~'
+          } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
           true
