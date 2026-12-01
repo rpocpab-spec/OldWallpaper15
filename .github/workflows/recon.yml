@@ -1413,6 +1413,7 @@ jobs:
           } | head -c 200000 >> "$GITHUB_STEP_SUMMARY"
 
       - name: screen type, metrics table, close box drawing
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -1489,4 +1490,64 @@ jobs:
             for f in h_sbh.h h_app.h; do echo "-- $f"; awk '/^@interface/{c=$0} /UILongPressGestureRecognizer/{print substr(c,1,60) " :: " $0}' $f | cut -c1-200; done
             echo '~~~'
           } | head -c 100000 >> "$GITHUB_STEP_SUMMARY"
+
+      - name: icon list frames and empty space gesture
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          python3 - <<'PY'
+          s = open('annotate.py').read()
+          a = s.index("f = open(sys.argv[1], 'rb')")
+          b = s.index("def sext")
+          new = """import glob
+          maps = []
+          for path in sorted(glob.glob(sys.argv[1] + '*')):
+              if path.endswith(('.map', '.symbols', '.atlas')):
+                  continue
+              h = open(path, 'rb')
+              head = h.read(32)
+              if not head.startswith(b'dyld_v1'):
+                  continue
+              off, count = struct.unpack_from('<II', head, 16)
+              h.seek(off)
+              for _ in range(count):
+                  a, size, fo = struct.unpack('<QQQ', h.read(24))
+                  h.read(8)
+                  maps.append((a, size, fo, h))
+          def read(addr, n):
+              for a, size, fo, h in maps:
+                  if a <= addr and addr + n <= a + size:
+                      h.seek(fo + addr - a)
+                      return h.read(n)
+          """
+          open('annotate.py', 'w').write(s[:a] + new + s[b:])
+          PY
+          ipsw class-dump "$D" /System/Library/PrivateFrameworks/SpringBoardHome.framework/SpringBoardHome > h_sbh.h 2>/dev/null
+          methods h_sbh.h > sbh.all
+          one() { echo "=== $1"; dis13 "$1" < /dev/null | grep -vE '^(mov +x0, x|mov +fp, fp|ldp +fp)|adrp +x[0-9]+, 0x1[bcdef]|objc_(retain|release)' | sed -E 's/ [⤴⤵].*//' | head -${2:-300}; }
+          each() { while IFS= read -r s; do one "$s" $1; done; }
+          raw() { echo "=== $1"; ipsw dyld disass "$D" --symbol "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^(0x[0-9a-f]+): +([0-9a-f]{2} ){4} */\1 /' | grep -Ev ' (stp|ldp +x|pacibsp|retab)|objc_(retain|release)' | cut -c1-140 | head -${2:-250}; }
+          V=${{ matrix.ios }}; K=-; [ "$V" = "13.4.1" ] && K=+
+          G='-|\+'
+          {
+            if [ "${{ matrix.ios }}" = "13.4.1" ]; then
+              echo "### list frames"; echo '~~~'
+              grep -E '^-\[(SBFolderView|SBRootFolderView|SBRootFolderController) ' sbh.all | grep -iE 'frameForIconList|iconList.*(frame|inset|bounds)|scrollView(Frame|Metrics|Bounds)|_scrollViewMargin|pageControlFrame|_layoutSubviews\]|layoutIconLists|statusBarInset|contentInsets|_additionalInsets|effectivePageControl|_pageControlVertical' | tee lf.txt
+              each 260 < lf.txt
+              for m in '-[SBFolderView layoutSubviews]' '-[SBIconListView layoutInsets]' '-[SBIconListFlowLayout layoutInsetsForOrientation:]'; do one "$m" 260; done
+              echo '~~~'
+              echo "### cross drawing"; echo '~~~'
+              one '___38+[SBXCloseBoxView defaultContentImage]_block_invoke' 120
+              echo '~~~'
+            else
+              echo "### gestures"; echo '~~~'
+              awk '/^@interface/{split($0,a," ");c=a[2]} /GestureRecognizer/ && /^ /{print c " :: " $0}' h_sbh.h | grep -E '^SB(H?IconManager|RootFolder[A-Za-z]*|FolderView|FolderController|IconListView|IconScrollView|HomeScreen[A-Za-z]*) ' | cut -c1-200
+              grep -E '^-\[SB[A-Za-z]*(RootFolder|IconManager|IconListView|FolderView|FolderController|IconScrollView)[A-Za-z]* ' sbh.all | grep -iE 'gesture|touches(Began|Ended)|longPress|emptySpace|background.*(tap|press)'
+              echo '~~~'
+              echo "### cross drawing"; echo '~~~'
+              one '___38-[SBXCloseBoxView defaultContentImage]_block_invoke' 120
+              one '___38+[SBXCloseBoxView defaultContentImage]_block_invoke' 120
+              echo '~~~'
+            fi
+          } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
 
