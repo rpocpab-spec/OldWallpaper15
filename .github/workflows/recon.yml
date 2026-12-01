@@ -3792,7 +3792,7 @@ jobs:
           } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
           true
       - name: picker spring animator
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -3809,7 +3809,7 @@ jobs:
           } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
           true
       - name: module background
-        if: matrix.ios == '17.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -3825,4 +3825,24 @@ jobs:
             echo "=== ivars"; for h in ControlCenterUIKit ControlCenterUI; do awk '/^@interface CCUIContentModule[A-Za-z]*Container/{p=1} p{print} /^@end/{p=0}' $h.h | grep -iE 'interface|material|background' ; done
             echo '~~~'
           } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
+          true
+      - name: icon long press
+        if: always()
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          : > all.m
+          dump() { ipsw class-dump "$D" "$1" > "$2.h" 2>/dev/null; methods "$2.h" >> all.m; }
+          one() { echo "=== $1"; ipsw dyld disass "$D" --symbol "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev 'objc_(retain|release|autorelease|claim)|stack_chk|adrp|^stp|^ldp' | sed -E 's/\t/ /g' | head -${2:-170} | cut -c1-130; }
+          for n in SpringBoardHome; do dump $P/$n.framework/$n $n; done
+          dump /System/Library/PrivateFrameworks/UIKitCore.framework/UIKitCore UIKitCore
+          {
+            echo "### long press"; echo '~~~'
+            grep -E '^[-+]\[(SBIconView|SBHIconManager|SBIconController|SBHHomeScreenSettings|SBHIconEditingSettings|SBIconListView)[ (].*([eE]ditingMode|[lL]ongPress|ContextMenu|LiftDelay|PreviewInteraction|[gG]estureRecognizer|_commonInit|initWithConfiguration|setDefaultValues)' all.m > a.m
+            grep -E '^[-+]\[(_UILongPressClickInteractionDriver|_UIClickPresentationInteraction|_UIClickInteraction|_UILongPressClickInteraction|_UIPreviewInteractionTouchForceProvider|_UIPreviewInteractionHighlighter|UIPreviewInteraction|_UIDragLiftGestureRecognizer)[ (].*([dD]uration|[dD]elay|initWith|_prepare|commonInit)' all.m > u.m
+            cat a.m u.m
+            while IFS= read -r m; do one "$m" 120; done < <(grep -E 'ditingMode|LongPress|LiftDelay|setDefaultValues|setupGesture|GestureRecognizers|ContextMenuInteraction\]|configurationForMenuAtLocation|_commonInit|initWithConfiguration' a.m | head -45; head -30 u.m)
+            echo '~~~'
+          } | head -c 600000 >> "$GITHUB_STEP_SUMMARY"
           true
