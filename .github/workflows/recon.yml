@@ -3028,21 +3028,34 @@ jobs:
         run: 'true'
 
       - name: home screen editing in 13.4.1
-        if: matrix.ios == '13.4.1'
+        if: false
+        run: 'true'
+
+      - name: control center expansion and routing button
         run: |
           set +e; set -u
           cd w; . ./lib.sh
           Q=/System/Library/PrivateFrameworks
-          ipsw class-dump "$D" $Q/SpringBoardHome.framework/SpringBoardHome > sbh.h 2>/dev/null
-          ipsw class-dump "$D" $Q/SpringBoard.framework/SpringBoard > sb.h 2>/dev/null
-          methods sbh.h sb.h > home.all; wc -l home.all
-          one() { echo "=== $1"; ipsw dyld disass "$D" --symbol "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev 'objc_(retain|release|autorelease|claim)|stack_chk|adrp|^stp|^ldp' | sed -E 's/\t/ /g' | head -${2:-90} | cut -c1-130; }
-          RE='[Ee]ditingModeGesture|[Ee]ditingGestureRecognizer|MinimumPressDuration|minimumPressDuration|LiftDelay|liftDelay|LongPressToEdit|longPressToEdit|[Tt]apToEndEditing|[Ee]ndEditingGesture|[Ee]ditingTap|[Tt]apGesture|handleHomeButton|supportsPreviewInteraction|_closeEditing|canBeginEditingFrom'
-          grep -E "$RE" home.all > e.all
-          { echo "### methods"; echo '~~~'; cat e.all; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
+          for n in ControlCenterUI ControlCenterUIKit MediaControls; do
+            ipsw class-dump "$D" $Q/$n.framework/$n > $n.h 2>/dev/null
+            methods $n.h > $n.all; wc -l < $n.all
+          done
+          one() { echo "=== $1"; ipsw dyld disass "$D" --symbol "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev 'objc_(retain|release|autorelease|claim)|stack_chk|adrp|^stp|^ldp' | sed -E 's/\t/ /g' | head -${2:-110} | cut -c1-130; }
+          cat ControlCenterUI.all ControlCenterUIKit.all | grep -E '^[-+]\[(CCUIContentModuleContainer|CCUIContentModuleContext|CCUIModuleCollection|CCUIMainViewController|CCUIButtonModule|CCUIMenuModule|CCUIContentModule)' | grep -iE 'expan|previewInteraction|longPress|highlight|bounce|scale|animat|transition|_beginPresentation|clickPresentation|forceGesture' > a.all
+          grep -iE 'routingButton|routeButton|RoutingCorner|routingCorner|nowPlayingGlyph|NowPlayingControls|setShowingRoutes|showsRouting|isShowingRouting|RoutingViewVisible|routingViewVisible' MediaControls.all > r.all
           {
-            echo "### code"; echo '~~~'
-            grep -E '^[-+]\[(SBIconView|SBIconController|SBHIconManager|SBRootFolderController|SBRootFolderView|SBFolderController|SBHomeScreenViewController)[ (]' e.all | head -34 | while IFS= read -r m; do one "$m" 110; done
+            echo "### animation methods"; echo '~~~'; cat a.all; echo '~~~'
+            echo "### routing methods"; echo '~~~'; cat r.all; echo '~~~'
+            echo "### routing classes"; echo '~~~'; grep -E '^@interface [A-Za-z]*(Rout|Transport|NowPlaying)[A-Za-z]*(Button|View)\b' MediaControls.h | head -30; echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### routing code"; echo '~~~'
+            grep -iE '_updateRouting|updateRoutingButton|routingButton[A-Za-z]*Pressed|didSelectRouting|RoutingButtonTapped|setShowingRoutes|setRoutingButton|RoutingCornerView (setState|_|update|init)|RoutingButtonView (set|_|update|init)' r.all | head -22 | while IFS= read -r m; do one "$m" 130; done
             echo '~~~'
-          } | head -c 220000 >> "$GITHUB_STEP_SUMMARY"
+          } | head -c 110000 >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### animation code"; echo '~~~'
+            grep -E 'CCUIContentModuleContainer|CCUIModuleCollection|CCUIMainViewController' a.all | head -30 | while IFS= read -r m; do one "$m" 100; done
+            echo '~~~'
+          } | head -c 150000 >> "$GITHUB_STEP_SUMMARY"
           true
