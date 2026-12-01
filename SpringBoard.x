@@ -71,7 +71,11 @@ static char kOWWindowKey, kOWCoverKey, kOWCaptureKey, kOWPageKey;
 - (void)layoutSubviews {
     [super layoutSubviews];
     // без картинки с запасом (обои, поставленные старой версией) приходится немного приблизить
-    self.photo.bounds = self.canvas.width > 0 ? CGRectMake(0, 0, self.canvas.width, self.canvas.height)
+    // в альбомной ориентации картинка увеличивается так, чтобы заполнить повёрнутый экран
+    CGSize screen = UIScreen.mainScreen.bounds.size;
+    CGFloat k = MAX(1, MAX(self.bounds.size.width / MIN(screen.width, screen.height),
+                           self.bounds.size.height / MAX(screen.width, screen.height)));
+    self.photo.bounds = self.canvas.width > 0 ? CGRectMake(0, 0, self.canvas.width * k, self.canvas.height * k)
         : CGRectMake(0, 0, self.bounds.size.width * 1.192, self.bounds.size.height * 1.192);
     self.photo.center = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
 }
@@ -119,7 +123,7 @@ static char kOWWindowKey, kOWCoverKey, kOWCaptureKey, kOWPageKey;
             self.bubbles = [[OWBubblesView alloc] initWithFrame:self.bounds spec:wanted];
             // на экранах пузыри живут непрерывно и не появляются заново
             self.bubbles.settled = YES;
-            self.bubbles.autoresizingMask = self.autoresizingMask;
+            self.bubbles.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
             [self addSubview:self.bubbles];
         }
     }
@@ -132,21 +136,89 @@ static char kOWWindowKey, kOWCoverKey, kOWCaptureKey, kOWPageKey;
     }
     if (clip && !self.movie) {
         self.movie = [[OWMovieView alloc] initWithFrame:self.bounds path:(NSString *)clip];
-        self.movie.autoresizingMask = self.autoresizingMask;
+        self.movie.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         [self addSubview:self.movie];
     }
     self.movie.hidden = !lock;
 }
 @end
 
+// Как в iOS 13: в альбомной ориентации обои поворачиваются вместе со шторкой
+// (SBWallpaperController берёт ориентацию у SBCoverSheetPresentationManager).
+static BOOL sOWSideways = NO;     // шторка показана боком
+static CGFloat sOWSheetAngle = 0; // её поворот относительно корпуса телефона
+static NSHashTable *sOWWallHosts;
+static __weak UIView *sOWSheetView;
+static __weak UIWindow *sOWSheetWindow;
+
+static CGFloat OWAngle(UIView *view) {
+    id<UICoordinateSpace> fixed = UIScreen.mainScreen.fixedCoordinateSpace;
+    CGPoint a = [view convertPoint:CGPointZero toCoordinateSpace:fixed];
+    CGPoint b = [view convertPoint:CGPointMake(100, 0) toCoordinateSpace:fixed];
+    return round(atan2(b.y - a.y, b.x - a.x) / M_PI_2) * M_PI_2;
+}
+
 static void OWPlace(UIView *host, const void *key, NSInteger role) {
     OWWallView *view = objc_getAssociatedObject(host, key);
     if (!view) {
         view = [[OWWallView alloc] initWithFrame:host.bounds role:role];
+        view.autoresizingMask = UIViewAutoresizingNone;
         objc_setAssociatedObject(host, key, view, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (!sOWWallHosts) sOWWallHosts = [NSHashTable weakObjectsHashTable];
+        [sOWWallHosts addObject:host];
     }
     if (view.superview != host) [host addSubview:view];
-    if (!CGRectEqualToRect(view.frame, host.bounds)) view.frame = host.bounds;
+    CGFloat turn = sOWSideways ? sOWSheetAngle - OWAngle(host) : 0;
+    CGSize size = host.bounds.size;
+    // стороны меняются местами, только если поворот на четверть оборота
+    CGRect bounds = fabs(sin(turn)) > 0.5 ? CGRectMake(0, 0, size.height, size.width) : CGRectMake(0, 0, size.width, size.height);
+    CGAffineTransform transform = CGAffineTransformMakeRotation(turn);
+    CGPoint center = CGPointMake(CGRectGetMidX(host.bounds), CGRectGetMidY(host.bounds));
+    if (!CGAffineTransformEqualToTransform(view.transform, transform)) view.transform = transform;
+    if (!CGRectEqualToRect(view.bounds, bounds)) view.bounds = bounds;
+    if (!CGPointEqualToPoint(view.center, center)) view.center = center;
+}
+
+static void OWRefreshDate(UIView *view, NSInteger depth) {
+    if ([NSStringFromClass([view class]) isEqualToString:@"CSProminentSubtitleDateView"]) {
+        SEL update = NSSelectorFromString(@"_updateLabel");
+        if ([view respondsToSelector:update]) ((void (*)(id, SEL))objc_msgSend)(view, update);
+        return;
+    }
+    if (depth <= 0) return;
+    for (UIView *sub in [view.subviews copy]) OWRefreshDate(sub, depth - 1);
+}
+
+// sheet == nil: шторка убрана, всё возвращается в портретное положение
+static void OWAim(UIView *sheet) {
+    // у убранной шторки окно скрыто: её раскладка не должна поворачивать обои «Домой»
+    if (sheet && (!sheet.window || sheet.window.hidden)) return;
+    if (sheet) {
+        sOWSheetView = sheet;
+        sOWSheetWindow = sheet.window;
+    }
+    CGFloat angle = sheet ? OWAngle(sheet) : 0;
+    BOOL sideways = sheet && sheet.bounds.size.width > sheet.bounds.size.height;
+    if (sideways == sOWSideways && angle == sOWSheetAngle) return;
+    sOWSideways = sideways;
+    sOWSheetAngle = angle;
+    for (UIView *host in sOWWallHosts.allObjects) OWPlace(host, &kOWWindowKey, 0);
+    // дату перерисовываем и при возврате в портрет, иначе она осталась бы сокращённой
+    if (sOWSheetWindow) OWRefreshDate(sOWSheetWindow, 12);
+}
+
+// Переворот с одного бока на другой не меняет размеров, и раскладка шторки не вызывается
+static void OWWatchTurns(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        [NSNotificationCenter.defaultCenter addObserverForName:UIDeviceOrientationDidChangeNotification object:nil
+            queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            if (!sOWSideways) return;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                if (sOWSideways) OWAim(sOWSheetView);
+            });
+        }];
+    });
 }
 
 static BOOL OWIsCapture(UIView *view) {
@@ -870,6 +942,25 @@ static UIImage *OWMapsIcon(UIImage *mask) {
     sOWAppear++;
     OWShow(YES);
     OWAddPress(self.view);
+    OWAim(self.view);
+    OWWatchTurns();
+}
+- (void)viewDidLayoutSubviews {
+    %orig;
+    OWAim(self.view);
+}
+- (void)viewDidDisappear:(BOOL)animated {
+    %orig;
+    OWAim(nil);
+}
+// -[CSCoverSheetViewController listMinY] из 13.4.1 для 4,7″ — верх уведомлений и плеера.
+// Портрет: базовая линия часов 140 + до даты 36 + от даты до списка 29. Боком: 71.
+- (double)listMinY {
+    if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone) return %orig;
+    CGSize size = ((UIViewController *)self).viewIfLoaded.bounds.size;
+    if (size.width == 667 && size.height == 375) return 71;
+    if (size.width == 375 && size.height == 667) return 140 + 36 + 29;
+    return %orig;
 }
 - (void)viewWillDisappear:(BOOL)animated {
     %orig;
@@ -891,6 +982,23 @@ static void OWCoverPage(UIView *effect) {
     if (view.superview != effect) [effect addSubview:view];
     if (!CGRectEqualToRect(view.frame, effect.bounds)) view.frame = effect.bounds;
 }
+
+// Дата как в iOS 13.4.1 (SBFLockScreenDateSubtitleDateView): боком или при очень крупном шрифте
+// пишется по шаблону «EEEMMMd». Полную строку «EEEE, MMMM d» выводит LockScreenRestore.
+%hook NSDateFormatter
+- (NSString *)stringFromDate:(NSDate *)date {
+    NSDateFormatter *own = (NSDateFormatter *)self;
+    if (![own.dateFormat isEqualToString:@"EEEE, MMMM d"]) return %orig;
+    BOOL large = UIContentSizeCategoryCompareToCategory(UIApplication.sharedApplication.preferredContentSizeCategory,
+        UIContentSizeCategoryExtraExtraExtraLarge) != NSOrderedAscending;
+    if (!sOWSideways && !large) return %orig;
+    NSDateFormatter *compact = [NSDateFormatter new];
+    compact.locale = own.locale;
+    compact.timeZone = own.timeZone;
+    compact.dateFormat = [NSDateFormatter dateFormatFromTemplate:@"EEEMMMd" options:0 locale:own.locale];
+    return [compact stringFromDate:date];
+}
+%end
 
 %hook CSCoverSheetView
 - (void)setWallpaperEffectView:(UIView *)effect {
