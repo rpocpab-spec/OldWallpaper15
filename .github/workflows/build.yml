@@ -17,6 +17,18 @@ jobs:
       - name: Extract iOS 13 wallpapers
         if: steps.wallpapers.outputs.cache-hit != 'true'
         run: bash scripts/wallpapers.sh
+      # по идентификатору com.apple.CoreGlyphs UIKit подставляет свои символы вместо файлов пакета
+      - name: Give the iOS 13 symbol catalogs their own identity
+        run: |
+          set -eu
+          cd layout/Library/OldWallpaper15/Status
+          for pair in CoreGlyphs:Glyphs13 CoreGlyphsPrivate:Glyphs13Private; do
+            from=${pair%:*}.bundle; to=${pair#*:}.bundle
+            if [ -d "$from" ]; then rm -rf "$to"; mv "$from" "$to"; fi
+            [ -d "$to" ] || continue
+            plutil -replace CFBundleIdentifier -string "com.local.oldwallpaper15.${pair#*:}" "$to/Info.plist"
+          done
+          test -f Glyphs13.bundle/Assets.car
       - name: Build
         run: |
           export THEOS="$HOME/theos"
