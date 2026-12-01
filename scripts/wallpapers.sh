@@ -111,6 +111,18 @@ cp "$WORK/mnt/System/Library/PrivateFrameworks/Preferences.framework/iconCache@2
 # плитка «Dynamic» в выборе обоев, вариант для экрана 4,7 дюйма
 mkdir -p "$OUT/Dynamic"
 cp "$WORK/mnt/System/Library/ProceduralWallpaper/ProceduralWallpapers.bundle/NewBokeh-Dark-Mixed_thumb-667h.png" "$OUT/Dynamic/tile.png"
+# динамические обои iOS 13: цвета каждого варианта (*.bokehScene), картинки кружков и фонов
+mkdir -p "$OUT/Bokeh"
+PROC="$WORK/mnt/System/Library/ProceduralWallpaper/ProceduralWallpapers.bundle"
+cp "$WORK/mnt/System/Library/PrivateFrameworks/SpringBoardFoundation.framework"/bokehCircle*.png "$OUT/Bokeh/"
+find "$PROC" -maxdepth 1 -type f \( -name '*.bokehScene' -o -name '*.png' -o -name '*.jpg' \) ! -name '*_thumb*' -exec cp {} "$OUT/Bokeh/" \;
+test -f "$OUT/Bokeh/BokehGradient.bokehScene"
+test -f "$OUT/Bokeh/bokehCircle_20.png"
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    { echo "### bokeh files"; echo '~~~'; ls -l "$OUT/Bokeh"; sips -g pixelWidth -g pixelHeight "$OUT/Bokeh"/*.png
+      for f in "$OUT/Bokeh/BokehGradient.bokehScene" "$OUT/Bokeh/newblue.bokehScene"; do echo "== $(basename "$f")"; plutil -p "$f" | head -120; done
+      echo '~~~'; } >> "$GITHUB_STEP_SUMMARY" || true
+fi
 # в сводку сборки: чтобы посмотреть картинки, не скачивая пакет
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     for f in "$OUT"/Control/*.png "$OUT"/Dynamic/*.png; do
