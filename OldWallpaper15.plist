@@ -1,1 +1,1 @@
-{ Filter = { Bundles = ( "com.apple.Preferences", "com.apple.springboard", "com.apple.Spotlight", "com.apple.camera" ); Executables = ( "MediaRemoteUI", "MediaRemoteUIService" ); Mode = "Any"; }; }
+{ Filter = { Bundles = ( "com.apple.Preferences", "com.apple.springboard", "com.apple.Spotlight", "com.apple.camera", "com.apple.mobilephone" ); Executables = ( "MediaRemoteUI", "MediaRemoteUIService" ); Mode = "Any"; }; }
