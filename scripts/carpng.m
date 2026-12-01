@@ -114,6 +114,25 @@ static int OWGlyphs(NSObject *catalog, NSString *folder) {
     return 0;
 }
 
+// галочка списка устройств 13.4.1: символ checkmark, жирный (7), средний масштаб (2). Кегль взят
+// в четыре раза больше Body 17, чтобы картинка осталась чёткой: в твике 8 пикселей — это 1 pt
+static int OWCheck(NSObject *catalog, NSString *folder) {
+    for (long long direction = 0; direction <= 6; direction++)
+        for (long long idiom = 0; idiom < 2; idiom++) {
+            NSObject *glyph = [catalog namedVectorGlyphWithName:@"checkmark" scaleFactor:2 deviceIdiom:idiom
+                layoutDirection:direction glyphSize:2 glyphWeight:7 glyphPointSize:68 appearanceName:nil];
+            CGImageRef image = [glyph respondsToSelector:@selector(image)] ? [glyph image] : NULL;
+            if (!image) continue;
+            CGImageRef tight = OWTrim(image);
+            if (!tight) continue;
+            int failed = OWSave(tight, [folder stringByAppendingString:@"/checkmark.png"]);
+            CGImageRelease(tight);
+            return failed;
+        }
+    NSLog(@"missing checkmark: %@", [catalog imagesWithName:@"checkmark"]);
+    return 1;
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc < 3) return 2;
@@ -124,6 +143,7 @@ int main(int argc, char **argv) {
         if (!catalog) { NSLog(@"catalog: %@", error); return 1; }
         if (argc > 4 && !strcmp(argv[3], "named")) return OWNamed(catalog, @(argv[2]), argc - 4, argv + 4);
         if (argc == 4 && !strcmp(argv[3], "glyphs")) return OWGlyphs(catalog, @(argv[2]));
+        if (argc == 4 && !strcmp(argv[3], "check")) return OWCheck(catalog, @(argv[2]));
         // с третьим аргументом берётся плитка «Dynamic» из настроек обоев
         NSDictionary *names = argc == 4 ? @{@"WP_Motion": @"Motion", @"WP_Motion-argon": @"MotionArgon"}
             : @{@"AppearanceLight": @"Light", @"AppearanceDark": @"Dark",
