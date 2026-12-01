@@ -9,20 +9,81 @@
 
 BOOL OWUILocked(void);   // Notifications.x
 
-// ---------- Динамические обои: какой вариант выбран и запасной цвет фона ----------
+// ---------- Динамические обои: вариант и его цвета ----------
+// Файлов с цветами вариантов (<вариант>.bokehScene) в прошивке нет, поэтому цвета берутся
+// с миниатюры варианта из той же прошивки.
+typedef struct { CGFloat r, g, b, light, hue, sat, max; } OWPixel;
+
+static int OWByLight(const void *a, const void *b) {
+    CGFloat x = ((const OWPixel *)a)->light, y = ((const OWPixel *)b)->light;
+    return x < y ? -1 : (x > y ? 1 : 0);
+}
+
+static NSArray *OWColor(OWPixel p) { return @[@(p.r), @(p.g), @(p.b)]; }
+
 NSDictionary *OWBubbleSpec(UIImage *thumb, NSString *variant) {
+    enum { W = 40, H = 70 };
+    static uint8_t data[W * H * 4];
+    memset(data, 0, sizeof(data));
     NSMutableDictionary *spec = [NSMutableDictionary dictionary];
     if (variant.length) spec[@"variant"] = variant;
-    // обои, выбранные прежней версией, не знают своего варианта: светлый или тёмный — по миниатюре
-    uint8_t pixel[4] = {0};
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGContextRef ctx = CGBitmapContextCreate(pixel, 1, 1, 8, 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGContextRef ctx = CGBitmapContextCreate(data, W, H, 8, W * 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
     CGColorSpaceRelease(space);
-    if (ctx) {
-        if (thumb.CGImage) CGContextDrawImage(ctx, CGRectMake(0, 0, 1, 1), thumb.CGImage);
-        CGContextRelease(ctx);
+    if (!ctx || !thumb.CGImage) {
+        if (ctx) CGContextRelease(ctx);
+        spec[@"dark"] = @YES;
+        return spec;
     }
-    spec[@"dark"] = @(0.299 * pixel[0] + 0.587 * pixel[1] + 0.114 * pixel[2] < 76);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, W, H), thumb.CGImage);
+    CGContextRelease(ctx);
+
+    static OWPixel all[W * H], top[W * H / 4], bottom[W * H / 4];
+    NSInteger nTop = 0, nBottom = 0;
+    for (NSInteger i = 0; i < W * H; i++) {
+        OWPixel p;
+        p.r = data[i * 4] / 255.0;
+        p.g = data[i * 4 + 1] / 255.0;
+        p.b = data[i * 4 + 2] / 255.0;
+        p.light = 0.299 * p.r + 0.587 * p.g + 0.114 * p.b;
+        CGFloat hue = 0, sat = 0, value = 0, alpha = 0;
+        [[UIColor colorWithRed:p.r green:p.g blue:p.b alpha:1] getHue:&hue saturation:&sat brightness:&value alpha:&alpha];
+        p.hue = hue;
+        p.sat = sat;
+        p.max = value;
+        all[i] = p;
+        if (i / W < H / 4 && nTop < W * H / 4) top[nTop++] = p;
+        if (i / W >= H - H / 4 && nBottom < W * H / 4) bottom[nBottom++] = p;
+    }
+    qsort(all, W * H, sizeof(OWPixel), OWByLight);
+    qsort(top, nTop, sizeof(OWPixel), OWByLight);
+    qsort(bottom, nBottom, sizeof(OWPixel), OWByLight);
+    BOOL dark = all[W * H / 2].light < 0.3;
+
+    NSMutableArray *colors = [NSMutableArray array];
+    if (dark) {
+        // по одному цвету на каждый заметный оттенок
+        CGFloat best[12] = {0};
+        NSInteger count[12] = {0}, total = 0;
+        OWPixel pick[12];
+        memset(pick, 0, sizeof(pick));
+        for (NSInteger i = 0; i < W * H; i++) {
+            OWPixel p = all[i];
+            if (p.max < 0.3 || p.sat < 0.45) continue;
+            NSInteger k = (NSInteger)(p.hue * 12) % 12;
+            count[k]++;
+            total++;
+            if (p.max * p.sat > best[k]) { best[k] = p.max * p.sat; pick[k] = p; }
+        }
+        for (NSInteger k = 0; k < 12; k++)
+            if (count[k] > 0 && count[k] * 14 >= total) [colors addObject:OWColor(pick[k])];
+    } else {
+        [colors addObject:OWColor(all[W * H * 97 / 100])];
+    }
+    spec[@"dark"] = @(dark);
+    if (colors.count) spec[@"colors"] = colors;
+    spec[@"top"] = OWColor(top[nTop * 3 / 10]);
+    spec[@"bottom"] = OWColor(bottom[nBottom * 3 / 10]);
     return spec;
 }
 
@@ -74,8 +135,7 @@ void OWSetPerspective(UIView *view, BOOL on, BOOL home) {
 
 // ---------- Динамические обои iOS 13.4.1 ----------
 // Перенесено из ProceduralWallpapers.bundle прошивки (классы Bokeh, BokehScene, BokehParallaxScene,
-// WKMotionManager): те же формулы и числа. Цвета каждого варианта и картинки кружков берутся из прошивки
-// при сборке (папка Bokeh).
+// WKMotionManager): те же формулы и числа. Картинки кружков берутся из прошивки при сборке (папка Bokeh).
 static NSString *const kOWBokeh = @"/var/jb/Library/OldWallpaper15/Bokeh/";
 
 static double OWRand(void) { return arc4random() / 4294967296.0; }
@@ -172,17 +232,11 @@ static double OWFiltered(OWFilter *f, double value) {
     _world.blendMode = (SKBlendMode)[data[@"_BokehFinalBlendMode"] integerValue];
     [self addChild:_world];
 
-    NSString *picture = data[@"_BokehBGImageName"];
-    if ([picture isKindOfClass:NSString.class] && picture.length) {
-        NSString *base = [kOWBokeh stringByAppendingString:picture.stringByDeletingPathExtension];
-        UIImage *image = nil;
-        for (NSString *end in @[@"@2x.png", @".png", @"-667h@2x.png", @".jpg"])
-            if ((image = [UIImage imageWithContentsOfFile:[base stringByAppendingString:end]])) break;
-        if (image) {
-            _picture = [SKSpriteNode spriteNodeWithTexture:[SKTexture textureWithImage:image] size:size];
-            _picture.zPosition = -10;
-            [self addChild:_picture];
-        }
+    UIImage *picture = data[@"_OWBackImage"];
+    if (picture) {
+        _picture = [SKSpriteNode spriteNodeWithTexture:[SKTexture textureWithImage:picture] size:size];
+        _picture.zPosition = -10;
+        [self addChild:_picture];
     }
 
     _box = CGRectMake(-31.5 * self.areaScale, -22.5 * self.areaScale, 63 * self.areaScale, 45 * self.areaScale);
@@ -354,14 +408,42 @@ static SKAction *OWPause(NSTimeInterval time) { return [SKAction waitForDuration
 }
 @end
 
-static NSDictionary *OWBokehData(NSString *variant) {
-    NSData *data = [NSData dataWithContentsOfFile:
-        [NSString stringWithFormat:@"%@%@.bokehScene", kOWBokeh, variant]];
-    if (!data) return nil;
-    NSSet *classes = [NSSet setWithArray:@[NSMutableDictionary.class, NSDictionary.class, NSMutableArray.class,
-        NSArray.class, NSNumber.class, NSString.class, UIColor.class]];
-    id result = [NSKeyedUnarchiver unarchivedObjectOfClasses:classes fromData:data error:nil];
-    return [result isKindOfClass:NSDictionary.class] ? result : nil;
+static UIColor *OWUIColor(NSArray *c, CGFloat alpha) {
+    if (![c isKindOfClass:NSArray.class] || c.count < 3) return nil;
+    return [UIColor colorWithRed:[c[0] doubleValue] green:[c[1] doubleValue] blue:[c[2] doubleValue] alpha:alpha];
+}
+
+// Настройки сцены в том виде, в каком их читает BokehScene. Чего нет в выбранном варианте,
+// сцена берёт из значений прошивки по умолчанию (чёрный фон, сложение цветов, 25 кружков).
+static NSDictionary *OWBokehData(NSDictionary *spec) {
+    NSMutableDictionary *result = [NSMutableDictionary dictionary];
+    BOOL dark = spec[@"dark"] ? [spec[@"dark"] boolValue] : YES;
+    NSArray *list = spec[@"colors"];
+    NSMutableArray *colors = [NSMutableArray array];
+    if ([list isKindOfClass:NSArray.class])
+        for (NSArray *c in list) {
+            UIColor *color = OWUIColor(c, dark ? 0.75 : 0.6);
+            if (color) [colors addObject:color];
+        }
+    if (colors.count) result[@"_BokehColors"] = colors;
+    UIColor *top = OWUIColor(spec[@"top"], 1), *bottom = OWUIColor(spec[@"bottom"], 1);
+    if (!dark && top && bottom) {
+        // светлые варианты: переход цвета сверху вниз, кружки накладываются обычным способом
+        UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+        format.scale = 1;
+        format.opaque = YES;
+        result[@"_OWBackImage"] = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(8, 256) format:format]
+            imageWithActions:^(UIGraphicsImageRendererContext *context) {
+            CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+            CGGradientRef gradient = CGGradientCreateWithColors(space,
+                (__bridge CFArrayRef)@[(id)top.CGColor, (id)bottom.CGColor], NULL);
+            CGContextDrawLinearGradient(context.CGContext, gradient, CGPointZero, CGPointMake(0, 256), 0);
+            CGGradientRelease(gradient);
+            CGColorSpaceRelease(space);
+        }];
+        result[@"_BokehBlendMode"] = @(SKBlendModeAlpha);
+    }
+    return result;
 }
 
 // не виден ли сейчас рабочий стол SpringBoard: погас экран или поверх открыто приложение
@@ -458,9 +540,7 @@ static BOOL OWWallpaperCovered(void) {
     if (size.width < 1 || CGSizeEqualToSize(size, _built)) return;
     _built = size;
     [_stage removeFromSuperview];
-    NSString *variant = _spec[@"variant"] ?: ([_spec[@"dark"] boolValue] ? @"newmixedcolors" : @"BokehGradient");
-    NSDictionary *data = OWBokehData(variant);
-    if (!data) { _scene = nil; _stage = nil; return; }
+    NSDictionary *data = OWBokehData(_spec);
     _stage = [[SKView alloc] initWithFrame:self.bounds];
     _stage.userInteractionEnabled = NO;
     [self addSubview:_stage];
