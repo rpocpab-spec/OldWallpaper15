@@ -178,8 +178,15 @@ static NSHashTable *sCards;
         _grabber.layer.cornerRadius = 1.5;
         _grabber.hidden = YES;
         [_blur.contentView addSubview:_grabber];
-        _moon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"moon.fill"]];
-        _moon.contentMode = UIViewContentModeScaleAspectFit;
+        // как в 13.4.1: DoNotDisturbKit задаёт значок moon.fill, а UserNotificationsUIKit берёт его размером
+        // стиля Title 3 (20 pt), крупного масштаба, и кладёт по центру квадрата 35×35
+        UIImageSymbolConfiguration *size = [UIImageSymbolConfiguration configurationWithPointSize:20
+            weight:UIImageSymbolWeightUnspecified scale:UIImageSymbolScaleLarge];
+        NSBundle *glyphs = [NSBundle bundleWithPath:@"/var/jb/Library/OldWallpaper15/Status/Glyphs13.bundle"];
+        UIImage *moon = glyphs ? [UIImage imageNamed:@"moon.fill" inBundle:glyphs withConfiguration:size] : nil;
+        if (!moon) moon = [UIImage systemImageNamed:@"moon.fill" withConfiguration:size];
+        _moon = [[UIImageView alloc] initWithImage:[moon imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate]];
+        _moon.contentMode = UIViewContentModeCenter;
         _moon.tintColor = UIColor.whiteColor;
         _moon.hidden = YES;
         [_blur.contentView addSubview:_moon];
@@ -357,9 +364,9 @@ static void OWPlace(UILabel *label, CGFloat baseline, CGFloat width, NSInteger l
         UIFont *font = _footer.font;
         _footer.frame = CGRectMake(kInset, height - kBottom - font.ascender, textWidth, ceil(font.lineHeight));
     }
-    // место и размер луны сняты с двух снимков iOS 12 (карточка в две и в три строки): центр на 53.5 pt
-    // ниже верха карточки и в 31 pt от правого края, сам рисунок около 23 pt (рамка 26)
-    if (quiet) _moon.frame = CGRectMake(width - 44, 40.5, 26, 26);
+    // _frameForThumbnailInRect:withContentViewInsets: 13.4.1: квадрат 35×35, левый край — ширина минус 50,
+    // верх — начало содержимого под заголовком (здесь 36 pt, по снимкам iOS 12)
+    if (quiet) _moon.frame = CGRectMake(width - 50, 36, 35, 35);
 }
 @end
 
