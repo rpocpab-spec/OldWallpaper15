@@ -2286,6 +2286,7 @@ jobs:
           } | head -c 600000 >> "$GITHUB_STEP_SUMMARY"
 
       - name: notification material recipes
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -2315,3 +2316,19 @@ jobs:
           } | head -c 900000 >> "$GITHUB_STEP_SUMMARY"
           hdiutil detach "$PWD/mnt" || true
           rm -rf fs
+
+      - name: iOS 17 swipe actions and View
+        if: matrix.ios == '17.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          for fw in UserNotificationsUIKit PlatterKit; do ipsw class-dump "$D" $P/$fw.framework/$fw < /dev/null > h_$fw.h 2>/dev/null; done
+          methods h_UserNotificationsUIKit.h h_PlatterKit.h > sw.all
+          {
+            echo "### swipe-17"; echo '~~~'
+            grep -E '^-\[NCNotificationGroupList .*(ActionsFor|[Aa]ction.*ListCell|supplementaryAction|ActionFor(NotificationRequest|Request)|_executeViewAction|_presentLongLookAction|_shouldShowOpenAction|presentLongLook)|^-\[NCNotificationListCell (swipeInteraction:actionsToReveal|_?executeAction)|^-\[PLPlatterActionButtonsView (initWithFrame:|_maxAllowedButtonWidth|_configure|defaultWidth|layoutSubviews|_layout)|^-\[PLPlatterActionButton (_configure|layoutSubviews|setHighlighted|sizeThatFits)' sw.all | sed -E 's/\]($| .*)/]/' | sort -u > s.txt
+            cat s.txt
+            while IFS= read -r s; do echo "=== $s"; ipsw dyld disass "$D" --symbol "$s" < /dev/null 2>/dev/null | full | head -150; done < s.txt
+            echo '~~~'
+          } | head -c 600000 >> "$GITHUB_STEP_SUMMARY"
