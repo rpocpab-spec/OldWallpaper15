@@ -1087,9 +1087,27 @@ static void OWCoverPage(UIView *effect) {
 
 %end
 
+// LockScreenRestore на телефонах поднимает верхний отступ списка до 205 (портретные 140+36+29), не
+// глядя на поворот, и боком плеер с уведомлениями уезжают вниз. Боком возвращаем 71 из 13.4.1.
+%group OWListInset
+%hook CSCombinedListViewController
+- (UIEdgeInsets)_listViewDefaultContentInsets {
+    UIEdgeInsets insets = %orig;
+    CGSize screen = UIScreen.mainScreen.bounds.size;
+    if (MIN(screen.width, screen.height) != 375 || MAX(screen.width, screen.height) != 667) return insets;
+    UIView *view = ((UIViewController *)(id)self).viewIfLoaded;
+    BOOL laidSideways = view.window && view.bounds.size.width > view.bounds.size.height;
+    if (laidSideways || OWSideNow(view)) insets.top = MIN(insets.top, 71);
+    return insets;
+}
+%end
+%end
+
 %ctor {
     if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) return;
     %init(OWSpringBoard);
+    // после загрузки всех твиков: этот перехват должен оказаться поверх чужого
+    dispatch_async(dispatch_get_main_queue(), ^{ %init(OWListInset); });
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, OWChanged,
         CFSTR("com.local.oldwallpaper15/wallpaper"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, OWReportRequested,
