@@ -602,6 +602,90 @@ static UIImage *OWCheckmark(void) {
 - (void)systemRoute;
 @end
 
+// Кнопка AirPlay iOS 13.4.1 — анимированный пакет из прошивки (вместе с кружком). Пока открыт
+// список, у неё состояние «playpause» (-[MediaControlsRoutingButtonView _updateGlyphState]),
+// переходы записаны в самом пакете.
+@interface OW13RouteGlyph : UIView
+- (bool)showList:(bool)list animated:(bool)animated;
+@end
+
+@implementation OW13RouteGlyph {
+    id _package, _states;
+    CALayer *_root;
+    int _shown;
+}
+- (instancetype)initWithFrame:(CGRect)frame {
+    if (!(self = [super initWithFrame:CGRectMake(0, 0, 36, 36)])) return nil;
+    self.userInteractionEnabled = NO;
+    NSURL *file = [NSURL fileURLWithPath:@"/var/jb/Library/OldWallpaper15/Player/AudioRoutingControl-Dark.ca"];
+    SEL open = NSSelectorFromString(@"packageWithContentsOfURL:type:options:error:");
+    Class packages = NSClassFromString(@"CAPackage"), controllers = NSClassFromString(@"CAStateController");
+    if (![packages respondsToSelector:open] || ![controllers instancesRespondToSelector:NSSelectorFromString(@"initWithLayer:")])
+        return nil;
+    _package = ((id (*)(id, SEL, NSURL *, NSString *, id, NSError **))objc_msgSend)(packages, open, file,
+        @"com.apple.coreanimation-bundle", nil, NULL);
+    _root = [_package valueForKey:@"rootLayer"];
+    if (!_root) return nil;
+    self.layer.geometryFlipped = [[_package valueForKey:@"geometryFlipped"] boolValue];
+    _root.position = CGPointMake(18, 18);
+    [self.layer addSublayer:_root];
+    _states = ((id (*)(id, SEL, CALayer *))objc_msgSend)([controllers alloc], NSSelectorFromString(@"initWithLayer:"), _root);
+    _shown = -1;
+    return self;
+}
+// Answers whether the state could be set.
+- (bool)showList:(bool)list animated:(bool)animated {
+    if (_shown == (int)list) return true;
+    SEL named = NSSelectorFromString(@"stateWithName:");
+    SEL plain = NSSelectorFromString(@"setState:ofLayer:");
+    SEL moving = NSSelectorFromString(@"setState:ofLayer:transitionSpeed:");
+    if (![_root respondsToSelector:named] || ![_states respondsToSelector:plain]) return false;
+    id state = list ? ((id (*)(id, SEL, NSString *))objc_msgSend)(_root, named, @"playpause") : nil;
+    if (list && !state) return false;
+    bool first = _shown < 0;
+    _shown = list;
+    if (animated && !first && [_states respondsToSelector:moving]) {
+        ((void (*)(id, SEL, id, CALayer *, float))objc_msgSend)(_states, moving, state, _root, 1.0f);
+    } else {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        ((void (*)(id, SEL, id, CALayer *))objc_msgSend)(_states, plain, state, _root);
+        [CATransaction commit];
+    }
+    return true;
+}
+@end
+
+// -[MediaControlsParentContainerView layoutSubviews] iOS 13.4.1: плеер и список AirPlay стоят
+// один над другим и вместе сдвигаются на высоту средней части за 0,25 с по обычной кривой.
+// Движущаяся часть обрезается этим окном: маска едет в обратную сторону.
+static CABasicAnimation *OWSlideMove(CGFloat from, CGFloat to) {
+    CABasicAnimation *move = [CABasicAnimation animationWithKeyPath:@"position.y"];
+    move.additive = YES;
+    move.fromValue = @(from);
+    move.toValue = @(to);
+    move.duration = 0.25;
+    move.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    move.fillMode = kCAFillModeForwards;
+    move.removedOnCompletion = NO;
+    return move;
+}
+
+static void OWSlideIn(UIView *view, UIView *host, CGRect window, CGFloat from) {
+    CALayer *mask = [CALayer layer];
+    mask.backgroundColor = UIColor.blackColor.CGColor;
+    mask.frame = [view convertRect:window fromView:host];
+    view.layer.mask = mask;
+    [CATransaction begin];
+    [CATransaction setCompletionBlock:^{
+        if (view.layer.mask == mask) view.layer.mask = nil;
+        [view.layer removeAnimationForKey:@"ow13.slide"];
+    }];
+    [view.layer addAnimation:OWSlideMove(from, 0) forKey:@"ow13.slide"];
+    [mask addAnimation:OWSlideMove(-from, 0) forKey:@"ow13.slide"];
+    [CATransaction commit];
+}
+
 @implementation OW13Player {
     UIImageView *_artwork, *_quiet, *_loud;
     UILabel *_device, *_elapsed, *_remaining;
@@ -615,6 +699,7 @@ static UIImage *OWCheckmark(void) {
     OW13Scrubber *_cardTime;    // ползунки окна выбора — те же, что в карточке Пункта управления
     UISlider *_cardVolume;
     UIView *_lineHead;
+    OW13RouteGlyph *_airGlyph;
     MPVolumeView *_spare;       // запасной способ менять громкость
     NSTimer *_timer;
     NSData *_picture;
@@ -746,7 +831,8 @@ static UIImage *OWCheckmark(void) {
     if (!self.panel) return;
     UIColor *grey = [UIColor colorWithWhite:1 alpha:0.55], *dim = [UIColor colorWithWhite:1 alpha:0.18];
     _artist.label.textColor = _device.textColor = _elapsed.textColor = _remaining.textColor = grey;
-    _route.backgroundColor = _lineHead.backgroundColor = dim;
+    _route.backgroundColor = _airGlyph ? UIColor.clearColor : dim;
+    _lineHead.backgroundColor = dim;
     _quiet.tintColor = _loud.tintColor = [UIColor colorWithWhite:1 alpha:0.85];
 }
 
@@ -756,6 +842,13 @@ static UIImage *OWCheckmark(void) {
     if (!panel || _cardTime) return;
     _lineHead = [UIView new];
     [self addSubview:_lineHead];
+    // без пакета остаётся системный значок
+    OW13RouteGlyph *glyph = [OW13RouteGlyph new];
+    if ([glyph showList:false animated:false]) {
+        _airGlyph = glyph;
+        [_route setImage:nil forState:UIControlStateNormal];
+        [_route addSubview:glyph];
+    }
     _cardTime = [OW13Scrubber new];
     _cardTime.minimumTrackTintColor = [UIColor colorWithWhite:1 alpha:0.95];
     _cardTime.maximumTrackTintColor = [UIColor colorWithWhite:1 alpha:0.18];
@@ -795,12 +888,16 @@ static UIImage *OWCheckmark(void) {
     _title.frame = CGRectMake(textX - kOWMarqueeFade, 49.5 * sy - 10.5, textWidth + kOWMarqueeFade, 21);
     _artist.frame = CGRectMake(textX - kOWMarqueeFade, 68.5 * sy - 10.5, textWidth + kOWMarqueeFade, 21);
     CGPoint circle = CGPointMake(274.5 * sx, 48.5 * sy);
-    CGFloat d = 34 * k;
+    // 36 pt — размер пакета из прошивки
+    CGFloat d = _airGlyph ? 36 : 34 * k;
     _route.bounds = CGRectMake(0, 0, d, d);
     _route.center = circle;
     _route.layer.cornerRadius = d / 2;
-    UIImage *air = OWGlyph(@"airplayaudio", 21 * k, 0, @"airplayaudio");
-    if ([_route imageForState:UIControlStateNormal] != air) [_route setImage:air forState:UIControlStateNormal];
+    if (_airGlyph) _airGlyph.center = CGPointMake(d / 2, d / 2);
+    else {
+        UIImage *air = OWGlyph(@"airplayaudio", 21 * k, 0, @"airplayaudio");
+        if ([_route imageForState:UIControlStateNormal] != air) [_route setImage:air forState:UIControlStateNormal];
+    }
     _lineHead.frame = at(0, 98, 313, 0.5);
     _routes.frame = at(0, 98.5, 313, 179);
     _lineAbove.frame = CGRectZero;
@@ -879,10 +976,11 @@ static UIImage *OWCheckmark(void) {
     [_artist run:duration from:begin];
 }
 
-// как -[MediaControlsParentContainerView _setRoutingPickerVisible:animated:]: растворение за 0,25 с
+// список устройств на месте полосы времени и кнопок управления, смена за 0,25 с
 - (void)setPicking:(BOOL)picking animated:(BOOL)animated {
     if (_picking == picking) return;
     _picking = picking;
+    [_airGlyph showList:picking animated:animated];
     if (picking && !_routes) {
         _routes = [[OW13Routes alloc] initWithFrame:CGRectZero];
         _lineAbove = [UIView new];
@@ -905,14 +1003,40 @@ static UIImage *OWCheckmark(void) {
         for (UIView *part in list) part.alpha = picking ? 1 : 0;
         for (UIView *part in controls) part.alpha = picking ? 0 : 1;
     };
-    if (!animated) change();
-    else if (self.panel)
-        [UIView transitionWithView:self duration:0.25
-            options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction
-            animations:change completion:nil];
+    if (animated && self.panel && self.window) [self slide:picking change:change];
+    else if (!animated) change();
     else
         [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionAllowUserInteraction
             animations:change completion:nil];
+}
+
+// -[MRPlatterViewController _setRoutingPickerVisible:animated:]: в карточке список приходит
+// сверху, а кнопки управления уходят вниз, и обратно
+- (void)slide:(BOOL)picking change:(void (^)(void))change {
+    CGFloat sx = self.bounds.size.width / 313, sy = self.bounds.size.height / 333;
+    CGRect window = CGRectMake(0, 98.5 * sy, 313 * sx, 179 * sy);
+    NSArray *controls = @[_cardTime, _elapsed, _remaining, _back, _play, _next];
+    NSArray *coming = picking ? @[_routes] : controls, *going = picking ? controls : @[_routes];
+    // уходящую часть показывает её снимок: настоящая прячется сразу
+    UIView *leaving = [[UIView alloc] initWithFrame:window];
+    leaving.clipsToBounds = YES;
+    leaving.userInteractionEnabled = NO;
+    for (UIView *part in going) {
+        UIView *picture = [part snapshotViewAfterScreenUpdates:NO];
+        if (!picture) continue;
+        picture.frame = [leaving convertRect:part.bounds fromView:part];
+        [leaving addSubview:picture];
+    }
+    change();
+    [self addSubview:leaving];
+    // место списка выше окна, кнопок управления — ниже
+    CGFloat out = picking ? window.size.height : -window.size.height;
+    for (UIView *picture in leaving.subviews)
+        [picture.layer addAnimation:OWSlideMove(0, out) forKey:@"ow13.slide"];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [leaving removeFromSuperview];
+    });
+    for (UIView *part in coming) OWSlideIn(part, self, window, -out);
 }
 
 - (void)didMoveToWindow {
