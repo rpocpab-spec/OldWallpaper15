@@ -3062,6 +3062,7 @@ jobs:
           true
 
       - name: editing exit and lock screen route picker
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -3088,4 +3089,23 @@ jobs:
             grep -iE 'routingButton|didTapRouting|presentRout|didSelectRouting|setShowingRout|dismissRout|RoutePicker' r.all | head -26 | while IFS= read -r m; do one "$m" 110; done
             echo '~~~'
           } | head -c 150000 >> "$GITHUB_STEP_SUMMARY"
+          true
+
+      - name: notification platter header height in 13.4.1
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          Q=/System/Library/PrivateFrameworks
+          for n in PlatterKit UserNotificationsUIKit; do
+            ipsw class-dump "$D" $Q/$n.framework/$n > $n.h 2>/dev/null
+            methods $n.h > $n.all; wc -l < $n.all
+          done
+          one() { echo "=== $1"; ipsw dyld disass "$D" --symbol "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev 'objc_(retain|release|autorelease|claim)|stack_chk|adrp' | sed -E 's/\t/ /g' | head -${2:-130} | cut -c1-130; }
+          cat PlatterKit.all UserNotificationsUIKit.all | grep -E '^[-+]\[(PLTitledPlatterView|PLPlatterHeaderContentView|PLPlatterView|NCNotificationShortLookView)[ (]' | grep -E 'layoutSubviews|_layout|sizeThatFits|[Hh]eaderHeight|[Hh]eaderContent.*[Ff]rame|[Cc]ontentViewInsets|[Cc]ontentInsets|[Cc]ontentBaseline|_contentViewFrame|[Cc]ontentFrame|_headerFrame|customContent' > p.all
+          grep -E '_frameForThumbnailInRect|NCNotificationContentView (layoutSubviews|_contentInsets|_layoutThumbnail)' UserNotificationsUIKit.all >> p.all
+          { echo "### platter methods"; echo '~~~'; cat p.all; echo '~~~'
+            echo "### platter code"; echo '~~~'
+            head -24 p.all | while IFS= read -r m; do one "$m" 140; done
+            echo '~~~'; } | head -c 250000 >> "$GITHUB_STEP_SUMMARY"
           true
