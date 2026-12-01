@@ -2300,15 +2300,15 @@ jobs:
           {
             echo "### materials-$V"; echo '~~~'
             P=mnt/System/Library/PrivateFrameworks
-            find mnt/System/Library -name '*.materialrecipe' -o -name '*.visualstyleset' -o -name '*.descendantstyleset' | sed 's|^mnt||' | grep -E 'MaterialKit|PlatterKit|UserNotifications|CoverSheet'
-            find "$P/MaterialKit.framework" "$P/PlatterKit.framework" "$P/UserNotificationsUIKit.framework" -type f \( -name '*.materialrecipe' -o -name '*.visualstyleset' -o -name '*.descendantstyleset' \) | grep -iE '/(platters?|notification)[A-Za-z]*\.' | sort | while read -r f; do echo "== ${f#mnt}"; plutil -p "$f"; done
+            find mnt/System/Library -name '*.materialrecipe' -o -name '*.visualstyleset' -o -name '*.descendantstyleset' | sed 's|^mnt||' | grep -E 'MaterialKit|CoreMaterial|PlatterKit|UserNotifications|CoverSheet'
+            find "$P/CoreMaterial.framework" "$P/MaterialKit.framework" "$P/PlatterKit.framework" "$P/UserNotificationsUIKit.framework" -type f \( -name '*.materialrecipe' -o -name '*.visualstyleset' -o -name '*.descendantstyleset' \) | grep -iE '/(platters?|notification)[A-Za-z]*\.' | sort | while read -r f; do echo "== ${f#mnt}"; plutil -p "$f"; done
             echo '~~~'
             F=/System/Library/PrivateFrameworks/MaterialKit.framework/MaterialKit
             ipsw class-dump "$D" $F < /dev/null > h_mt.h 2>/dev/null
             echo "### materialkit-$V"; echo '~~~'
             methods h_mt.h | grep -iE 'recipe' | head -80
             if [ "$V" = "13.4.1" ]; then
-              for s in "-[PLPlatterView _initWithRecipe:orRecipeNamesByTraitCollection:inBundle:]" "-[PLPlatterView _configureBackgroundViewIfNecessary]" "+[MTMaterialView materialViewWithRecipe:options:initialWeighting:]" _MTCoreMaterialRecipeNameForRecipe _MTRecipeNameForRecipe _MTCoreMaterialRecipeForRecipe _MTRecipeNamesByTraitCollectionForRecipe; do echo "=== $s"; dis13 "$s" < /dev/null | head -150; done
+              for s in __MTCoreMaterialRecipeNameForMaterialRecipeAndUserInterfaceStyle _MTCoreMaterialRecipeForMaterialRecipeAndUserInterfaceStyle _MTCoreMaterialRecipeForMaterialRecipe "-[PLPlatterView _initWithRecipe:orRecipeNamesByTraitCollection:inBundle:]" "-[PLPlatterView _configureBackgroundViewIfNecessary]" "+[MTMaterialView materialViewWithRecipe:options:initialWeighting:]" _MTCoreMaterialRecipeNameForRecipe _MTRecipeNameForRecipe _MTCoreMaterialRecipeForRecipe _MTRecipeNamesByTraitCollectionForRecipe; do echo "=== $s"; dis13 "$s" < /dev/null | head -150; done
               ipsw dyld symaddr "$D" --image MaterialKit < /dev/null 2>/dev/null | grep -iE 'recipe' | grep -E ' _MT|_MT' | head -40
             fi
             echo '~~~'
