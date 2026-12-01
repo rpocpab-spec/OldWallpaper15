@@ -430,6 +430,7 @@ static void OWDumpView(UIView *view, NSInteger depth, NSMutableString *out) {
 
 NSString *OWNotificationsReport(void);
 NSString *OWPlayerReport(void);
+NSString *OWSearchSummary(void);  // Search.x
 
 static void OWWriteReport(void) {
     sOWReady = YES;
@@ -459,6 +460,7 @@ static void OWWriteReport(void) {
     }
     [out appendString:OWNotificationsReport()];
     [out appendString:OWPlayerReport()];
+    [out appendString:OWSearchSummary()];
     [out writeToFile:[kOWDir stringByAppendingPathComponent:@"status.txt"] atomically:YES
             encoding:NSUTF8StringEncoding error:nil];
 }
