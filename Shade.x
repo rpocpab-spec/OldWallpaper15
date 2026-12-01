@@ -781,6 +781,9 @@ static void OWViewAfterUnlock(NCNotificationGroupList *list, id request, UIActio
 }
 %end
 
+// идёт анимация удаления: только на это время часть чисел списка меняется
+static NSInteger sOWRemoving;
+
 %hook NCNotificationListView
 - (void)layoutSubviews {
     %orig;
@@ -790,6 +793,12 @@ static void OWViewAfterUnlock(NCNotificationGroupList *list, id request, UIActio
 - (BOOL)supportsBottomViewsRollUnder { return NO; }
 - (BOOL)shouldBottomViewsRollUnder { return NO; }
 - (BOOL)_shouldRollUnderView:(id)view withHeight:(CGFloat)height layoutOffset:(CGFloat)offset { return NO; }
+// убранная кнопкой или приложением карточка в 13.4.1 сжимается до 0,3 и поднимается на 20 пт
+- (void)_performRemovalAnimationForView:(id)view isHorizontallyDisplaced:(BOOL)displaced {
+    if (!displaced) sOWRemoving++;
+    %orig;
+    if (!displaced) sOWRemoving--;
+}
 %end
 
 // Движение списка с числами из UserNotificationsUIKit iOS 13.4.1 (там они вписаны прямо в код):
@@ -797,6 +806,8 @@ static void OWViewAfterUnlock(NCNotificationGroupList *list, id request, UIActio
 // раскрытие истории — 145 + 25·скорость и 24 + 2·скорость
 %hook NCListAnimationSettings
 - (double)animationScale { return 0.3; }
+- (double)animationScaleWhileGrouping { return sOWRemoving ? 0.3 : %orig; }
+- (double)animationTranslation { return sOWRemoving ? 20 : %orig; }
 - (double)animationTension { return 145; }
 - (double)animationFriction { return 22; }
 - (double)animationTensionVelocityFactor { return 0; }
