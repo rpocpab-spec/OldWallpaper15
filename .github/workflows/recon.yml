@@ -2935,6 +2935,7 @@ jobs:
           fi
 
       - name: full icon order, quiet alpha, player inset
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -2977,4 +2978,30 @@ jobs:
               grep -iE 'inset|miny|_updateList|layoutListView|viewWillTransition|viewDidLayout|viewWillLayout' c.txt | head -24 | while IFS= read -r s; do one "$s" 220; done
               echo '~~~'
             } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: icon group order and list layout strategy
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P13=/System/Library/PrivateFrameworks
+          raw() { ipsw dyld disass "$D" --symbol "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev 'objc_(retain|release|autorelease|unsafeClaim|claim)|stack_chk|adrp|^stp|^ldp|_stub$' | sed -E 's/\t/ /g; s/add x[0-9]+, x[0-9]+, #0x[0-9a-f]+ ; /sel /; s/ldr x[0-9]+, \[x[0-9]+, #0x[0-9a-f]+\] ; /ref /' | cut -c1-120; }
+          if [ "${{ matrix.ios }}" = "13.4.1" ]; then P=_UIStatusBar; else P=STUIStatusBar; fi
+          {
+            echo "### indicator group ${{ matrix.ios }}"; echo '~~~'
+            for s in "+[${P}DisplayItemPlacementIndicatorsGroup groupWithHighPriority:lowPriority:bluetoothPaddingInset:]" "__reorderedPlacementsFromGroupForLegacyLayout"; do echo "=== $s"; raw "$s" | head -420; done
+            echo "=== legacy trailing"
+            raw "-[${P}VisualProvider_LegacyPhone orderedDisplayItemPlacementsInRegionWithIdentifier:]" > o.s; wc -l < o.s
+            n=$(grep -n 'IndicatorsGroup' o.s | head -1 | cut -d: -f1); sed -n "$((${n:-40}-40)),$((${n:-40}+620))p" o.s
+            echo '~~~'
+          } | head -c 120000 >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ matrix.ios }}" = "17.4.1" ]; then
+            {
+              echo "### list layout 17"; echo '~~~'
+              ipsw class-dump "$D" $P13/CoverSheet.framework/CoverSheet > cs.h 2>cs.err; methods cs.h > cs.all
+              grep -E '^@interface CS\S*(LayoutStrategy|ListLayout)' cs.h | cut -c1-140
+              grep -E 'suggestedContentInsetsForListForPage|listMinY|_suggestedListViewFrame|dateBaselineOffsetY|combinedListViewFrame|ListMinY' cs.all > l.txt; cat l.txt
+              grep -E 'suggestedContentInsetsForListForPage|listMinY|_suggestedListViewFrame|ListMinY' l.txt | head -14 | while IFS= read -r s; do echo "=== $s"; raw "$s" | head -170; done
+              echo '~~~'
+            } | head -c 200000 >> "$GITHUB_STEP_SUMMARY"
           fi
