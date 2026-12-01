@@ -204,6 +204,106 @@ static NSString *OWClockText(double seconds) {
 }
 @end
 
+// полоса времени карточки Пункта управления: тонкая линия 3 pt и кружок 7 pt, который под пальцем
+// вырастает до 29 pt и отодвигает цифры вниз (как в CC13)
+@interface OW13Scrubber : UISlider
+@property (nonatomic, weak) UILabel *leftLabel;
+@property (nonatomic, weak) UILabel *rightLabel;
+@end
+
+@implementation OW13Scrubber {
+    UIView *_knob;
+    UIViewPropertyAnimator *_spring;
+    BOOL _grown;
+    CGFloat _startX;
+    float _startValue;
+}
+- (instancetype)initWithFrame:(CGRect)frame {
+    if (!(self = [super initWithFrame:frame])) return nil;
+    UIImage *clear = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(7, 7)]
+        imageWithActions:^(UIGraphicsImageRendererContext *context) {}];
+    [self setThumbImage:clear forState:UIControlStateNormal];
+    [self setThumbImage:clear forState:UIControlStateHighlighted];
+    _knob = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 29, 29)];
+    _knob.backgroundColor = UIColor.whiteColor;
+    _knob.layer.cornerRadius = 14.5;
+    _knob.userInteractionEnabled = NO;
+    _knob.transform = CGAffineTransformMakeScale(7.0 / 29.0, 7.0 / 29.0);
+    [self addSubview:_knob];
+    return self;
+}
+- (CGRect)trackRectForBounds:(CGRect)bounds {
+    return CGRectMake(0, CGRectGetMidY(bounds) - 1.5, bounds.size.width, 3);
+}
+- (CGRect)thumbRectForBounds:(CGRect)bounds trackRect:(CGRect)rect value:(float)value {
+    float span = self.maximumValue - self.minimumValue;
+    CGFloat part = span > 0 ? (value - self.minimumValue) / span : 0;
+    return CGRectMake(rect.origin.x + part * (rect.size.width - 7), CGRectGetMidY(rect) - 3.5, 7, 7);
+}
+- (void)placeKnob {
+    if (!_knob) return;
+    CGRect thumb = [self thumbRectForBounds:self.bounds trackRect:[self trackRectForBounds:self.bounds] value:self.value];
+    _knob.center = CGPointMake(CGRectGetMidX(thumb), CGRectGetMidY(thumb));
+    [self bringSubviewToFront:_knob];
+    [self dodge:self.leftLabel left:YES];
+    [self dodge:self.rightLabel left:NO];
+}
+- (void)dodge:(UILabel *)label left:(BOOL)left {
+    if (!label) return;
+    CGFloat x = [self convertPoint:_knob.center toView:label.superview].x;
+    CGFloat text = label.intrinsicContentSize.width;
+    CGFloat edge = label.center.x + (left ? -1 : 1) * (label.bounds.size.width / 2 - text);
+    BOOL under = _grown && (left ? x - 14.5 < edge + 5 : x + 14.5 > edge - 5);
+    CGFloat drop = under ? 9 : 0;
+    if (label.transform.ty == drop) return;
+    [UIView animateWithDuration:0.15 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{
+        label.transform = CGAffineTransformMakeTranslation(0, drop);
+    } completion:nil];
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    [self placeKnob];
+}
+- (void)setValue:(float)value {
+    [super setValue:value];
+    [self placeKnob];
+}
+- (void)grow:(BOOL)big {
+    _grown = big;
+    [_spring stopAnimation:YES];
+    UISpringTimingParameters *timing = [[UISpringTimingParameters alloc] initWithMass:1 stiffness:361 damping:27
+                                                                     initialVelocity:CGVectorMake(0, 0)];
+    _spring = [[UIViewPropertyAnimator alloc] initWithDuration:0 timingParameters:timing];
+    CGFloat k = big ? 1 : 7.0 / 29.0;
+    UIView *knob = _knob;
+    [_spring addAnimations:^{ knob.transform = CGAffineTransformMakeScale(k, k); }];
+    [_spring startAnimation];
+    [self placeKnob];
+}
+- (BOOL)beginTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
+    _startX = [touch locationInView:self].x;
+    _startValue = self.value;
+    [self grow:YES];
+    return YES;
+}
+- (BOOL)continueTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
+    CGFloat width = MAX(self.bounds.size.width - 7, 1);
+    self.value = _startValue + ([touch locationInView:self].x - _startX) / width
+        * (self.maximumValue - self.minimumValue);
+    [self sendActionsForControlEvents:UIControlEventValueChanged];
+    return YES;
+}
+- (void)endTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
+    [self grow:NO];
+}
+- (void)cancelTrackingWithEvent:(UIEvent *)event {
+    [self grow:NO];
+}
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    return CGRectContainsPoint(CGRectInset(self.bounds, -14, -6), point);
+}
+@end
+
 static id OWGetObject(id target, NSString *name) {
     SEL selector = NSSelectorFromString(name);
     if (![target respondsToSelector:selector]) return nil;
@@ -344,17 +444,15 @@ static UIImage *OWRouteIcon(id route) {
     return [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
 }
 
-// галочка 13.4.1: символ checkmark из прошивки iOS 13, кегль Body, жирный, средний масштаб
+// галочка 13.4.1: картинка, вырезанная при сборке из набора символов прошивки (carpng.m).
+// По имени её взять нельзя: iOS 17 рисует свою
 static UIImage *OWCheckmark(void) {
     static UIImage *ready;
     if (ready) return ready;
-    UIFont *body = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
-    UIImageSymbolConfiguration *size = [UIImageSymbolConfiguration
-        configurationWithFont:[UIFont boldSystemFontOfSize:body.pointSize] scale:UIImageSymbolScaleMedium];
-    NSBundle *glyphs = [NSBundle bundleWithPath:@"/var/jb/Library/OldWallpaper15/Status/Glyphs13.bundle"];
-    UIImage *image = glyphs ? [UIImage imageNamed:@"checkmark" inBundle:glyphs withConfiguration:size] : nil;
-    if (!image) image = [UIImage systemImageNamed:@"checkmark" withConfiguration:size];
-    ready = [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    CGImageRef file = [UIImage imageWithContentsOfFile:@"/var/jb/Library/OldWallpaper15/Player/checkmark.png"].CGImage;
+    if (!file) return nil;
+    ready = [[UIImage imageWithCGImage:file scale:8 orientation:UIImageOrientationUp]
+        imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
     return ready;
 }
 
@@ -514,6 +612,9 @@ static UIImage *OWCheckmark(void) {
     BOOL _picking;
     OW13Button *_route, *_back, *_play, *_next;
     OW13Slider *_time, *_volume;
+    OW13Scrubber *_cardTime;    // ползунки окна выбора — те же, что в карточке Пункта управления
+    UISlider *_cardVolume;
+    UIView *_lineHead;
     MPVolumeView *_spare;       // запасной способ менять громкость
     NSTimer *_timer;
     NSData *_picture;
@@ -637,6 +738,89 @@ static UIImage *OWCheckmark(void) {
     [_time paint:[ink colorWithAlphaComponent:0.85] rest:[ink colorWithAlphaComponent:0.3] knob:ink shadow:NO];
     [_volume paint:[ink colorWithAlphaComponent:0.9] rest:[ink colorWithAlphaComponent:0.3]
               knob:UIColor.whiteColor shadow:YES];
+    [self paintCard];
+}
+
+// цвета карточки Пункта управления (CC13)
+- (void)paintCard {
+    if (!self.panel) return;
+    UIColor *grey = [UIColor colorWithWhite:1 alpha:0.55], *dim = [UIColor colorWithWhite:1 alpha:0.18];
+    _artist.label.textColor = _device.textColor = _elapsed.textColor = _remaining.textColor = grey;
+    _route.backgroundColor = _lineHead.backgroundColor = dim;
+    _quiet.tintColor = _loud.tintColor = [UIColor colorWithWhite:1 alpha:0.85];
+}
+
+// превращает плеер в карточку, которую показывает окно выбора устройства
+- (void)setPanel:(BOOL)panel {
+    _panel = panel;
+    if (!panel || _cardTime) return;
+    _lineHead = [UIView new];
+    [self addSubview:_lineHead];
+    _cardTime = [OW13Scrubber new];
+    _cardTime.minimumTrackTintColor = [UIColor colorWithWhite:1 alpha:0.95];
+    _cardTime.maximumTrackTintColor = [UIColor colorWithWhite:1 alpha:0.18];
+    _cardTime.leftLabel = _elapsed;
+    _cardTime.rightLabel = _remaining;
+    [_cardTime addTarget:self action:@selector(scrub) forControlEvents:UIControlEventValueChanged];
+    [_cardTime addTarget:self action:@selector(seek)
+        forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
+    [self addSubview:_cardTime];
+    _cardVolume = [UISlider new];
+    _cardVolume.minimumTrackTintColor = [UIColor colorWithWhite:1 alpha:0.85];
+    _cardVolume.maximumTrackTintColor = [UIColor colorWithWhite:1 alpha:0.22];
+    UIImage *thumb = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(26, 26)]
+        imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [UIColor.whiteColor setFill];
+        [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(0, 0, 26, 26)] fill];
+    }];
+    [_cardVolume setThumbImage:thumb forState:UIControlStateNormal];
+    [_cardVolume setThumbImage:thumb forState:UIControlStateHighlighted];
+    [_cardVolume addTarget:self action:@selector(loudness) forControlEvents:UIControlEventValueChanged];
+    [self addSubview:_cardVolume];
+    _time.hidden = _volume.hidden = YES;
+    _artwork.layer.cornerCurve = kCACornerCurveContinuous;
+    _style = 0;
+    [self paint];
+}
+
+// размеры и положения карточки Пункта управления (CC13): холст 313×333
+- (void)layoutCard {
+    CGFloat sx = self.bounds.size.width / 313, sy = self.bounds.size.height / 333, k = sx;
+    CGRect (^at)(CGFloat, CGFloat, CGFloat, CGFloat) = ^(CGFloat x, CGFloat y, CGFloat w, CGFloat h) {
+        return CGRectMake(x * sx, y * sy, w * sx, h * sy);
+    };
+    _artwork.frame = at(22, 22, 54, 54);
+    CGFloat textX = 87.5 * sx, textWidth = 155 * sx;
+    _device.frame = CGRectMake(textX, 31 * sy - 8, textWidth, 16);
+    _title.frame = CGRectMake(textX - kOWMarqueeFade, 49.5 * sy - 10.5, textWidth + kOWMarqueeFade, 21);
+    _artist.frame = CGRectMake(textX - kOWMarqueeFade, 68.5 * sy - 10.5, textWidth + kOWMarqueeFade, 21);
+    CGPoint circle = CGPointMake(274.5 * sx, 48.5 * sy);
+    CGFloat d = 34 * k;
+    _route.bounds = CGRectMake(0, 0, d, d);
+    _route.center = circle;
+    _route.layer.cornerRadius = d / 2;
+    UIImage *air = OWGlyph(@"airplayaudio", 21 * k, 0, @"airplayaudio");
+    if ([_route imageForState:UIControlStateNormal] != air) [_route setImage:air forState:UIControlStateNormal];
+    _lineHead.frame = at(0, 98, 313, 0.5);
+    _routes.frame = at(0, 98.5, 313, 179);
+    _lineAbove.frame = CGRectZero;
+    _lineBelow.frame = at(0, 277.5, 313, 0.5);
+    _cardTime.frame = at(25, 104.5, 267, 36);
+    CGRect elapsed = at(25.5, 130, 90, 17), remaining = at(199.5, 130, 90, 17);
+    // по центру и размеру: подписи сдвигаются преобразованием
+    _elapsed.bounds = CGRectMake(0, 0, elapsed.size.width, elapsed.size.height);
+    _elapsed.center = CGPointMake(CGRectGetMidX(elapsed), CGRectGetMidY(elapsed));
+    _remaining.bounds = CGRectMake(0, 0, remaining.size.width, remaining.size.height);
+    _remaining.center = CGPointMake(CGRectGetMidX(remaining), CGRectGetMidY(remaining));
+    CGFloat middle = 214 * sy, width = self.bounds.size.width;
+    _back.frame = CGRectMake(width * 0.197 - 35, middle - 26, 70, 52);
+    _play.frame = CGRectMake(width * 0.5 - 35, middle - 26, 70, 52);
+    _next.frame = CGRectMake(width * 0.804 - 35, middle - 26, 70, 52);
+    _cardVolume.frame = at(40, 286, 226, 36);
+    _quiet.image = OWGlyph(@"speaker.1.fill", 0, 13 * k, @"speaker.wave.1.fill");
+    _loud.image = OWGlyph(@"speaker.2.fill", 0, 14.5 * k, @"speaker.wave.2.fill");
+    _quiet.frame = at(5, 289, 40, 30);
+    _loud.frame = at(264, 289, 40, 30);
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {
@@ -646,6 +830,11 @@ static UIImage *OWCheckmark(void) {
 
 - (void)layoutSubviews {
     [super layoutSubviews];
+    if (self.panel) {
+        [self layoutCard];
+        [self scroll];
+        return;
+    }
     CGFloat width = self.bounds.size.width;
     // если система выделила меньше места, всё сближается по вертикали
     CGFloat k = MIN(self.bounds.size.height / kOWPlayerHeight, 1);
@@ -656,14 +845,11 @@ static UIImage *OWCheckmark(void) {
     // кончается в 68 pt от края карточки и целиком видна до 74 pt
     _title.frame = CGRectMake(textX - kOWMarqueeFade, 55.5 * k - 10.5, textWidth, 21);
     _artist.frame = CGRectMake(textX - kOWMarqueeFade, 75.5 * k - 10.5, textWidth, 21);
-    // список устройств занимает место полосы времени и кнопок управления.
-    // Окно выбора 13.4.1: заголовок 84, список 218, громкость 64, снизу 13 (всего 379);
-    // если места меньше, уменьшается только список
-    CGFloat head = self.panel ? 84 : 100 * k;
-    CGFloat foot = self.panel ? self.bounds.size.height - 77 : 208 * k + 0.5;
+    // список устройств занимает место полосы времени и кнопок управления
+    CGFloat head = 100 * k, foot = 208 * k + 0.5;
     _lineAbove.frame = CGRectMake(0, head, width, 0.5);
     _routes.frame = CGRectMake(0, head + 0.5, width, foot - head - 0.5);
-    _lineBelow.frame = CGRectMake(0, self.panel ? foot - 0.5 : foot, width, 0.5);
+    _lineBelow.frame = CGRectMake(0, foot, width, 0.5);
     [self scroll];
     _route.frame = CGRectMake(width - 54, 54 * k - 18, 36, 36);
     _time.frame = CGRectMake(24, 113.5 * k - 14, width - 48, 28);
@@ -675,12 +861,6 @@ static UIImage *OWCheckmark(void) {
     _quiet.frame = CGRectMake(25, 231 * k - 14, 28, 28);
     _loud.frame = CGRectMake(width - 46, 231 * k - 14, 28, 28);
     _volume.frame = CGRectMake(70, 231 * k - 18, width - 134, 36);
-    _route.hidden = self.panel;
-    if (!self.panel) return;
-    CGFloat low = self.bounds.size.height - 45;     // середина полосы громкости
-    _quiet.frame = CGRectMake(25, low - 14, 28, 28);
-    _loud.frame = CGRectMake(width - 46, low - 14, 28, 28);
-    _volume.frame = CGRectMake(70, low - 18, width - 134, 36);
 }
 
 // обе строки начинают одновременно и ждут более длинную
@@ -718,11 +898,21 @@ static UIImage *OWCheckmark(void) {
     }
     if (picking) [_routes start];
     else [_routes stop];
-    [UIView animateWithDuration:animated ? 0.25 : 0 delay:0 options:UIViewAnimationOptionAllowUserInteraction animations:^{
-        for (UIView *part in @[self->_routes, self->_lineAbove, self->_lineBelow]) part.alpha = picking ? 1 : 0;
-        for (UIView *part in @[self->_time, self->_elapsed, self->_remaining, self->_back, self->_play, self->_next])
-            part.alpha = picking ? 0 : 1;
-    } completion:nil];
+    NSArray *list = @[_routes, _lineAbove, _lineBelow];
+    NSArray *controls = self.panel ? @[_cardTime, _elapsed, _remaining, _back, _play, _next]
+        : @[_time, _elapsed, _remaining, _back, _play, _next];
+    void (^change)(void) = ^{
+        for (UIView *part in list) part.alpha = picking ? 1 : 0;
+        for (UIView *part in controls) part.alpha = picking ? 0 : 1;
+    };
+    if (!animated) change();
+    else if (self.panel)
+        [UIView transitionWithView:self duration:0.25
+            options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction
+            animations:change completion:nil];
+    else
+        [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionAllowUserInteraction
+            animations:change completion:nil];
 }
 
 - (void)didMoveToWindow {
@@ -752,7 +942,8 @@ static UIImage *OWCheckmark(void) {
 - (void)loudness {
     UISlider *slider = [self systemVolume];
     if (!slider) return;
-    slider.value = slider.minimumValue + _volume.value * (slider.maximumValue - slider.minimumValue);
+    CGFloat part = _cardVolume ? _cardVolume.value : _volume.value;
+    slider.value = slider.minimumValue + part * (slider.maximumValue - slider.minimumValue);
     id controls = OWGetObject(self.system, @"volumeControlsView");
     SEL changed = NSSelectorFromString(@"sliderValueChanged:");
     if ([controls respondsToSelector:changed])
@@ -768,6 +959,7 @@ static UIImage *OWCheckmark(void) {
     UISlider *slider = [self systemVolume];
     CGFloat range = slider.maximumValue - slider.minimumValue;
     if (!_volume.tracking && range > 0) _volume.value = (slider.value - slider.minimumValue) / range;
+    if (!_cardVolume.tracking && range > 0) _cardVolume.value = (slider.value - slider.minimumValue) / range;
     // вопрос об устройстве вывода идёт в другой процесс и задерживает кадр, поэтому он редкий
     if (CACurrentMediaTime() - _routeAsked > 2) {
         _routeAsked = CACurrentMediaTime();
@@ -815,8 +1007,8 @@ static UIImage *OWCheckmark(void) {
         else { playing = _wanted; waiting = YES; }
     }
     [self showPlaying:playing];
-    _time.enabled = _duration > 0;
-    if (_time.tracking) return;
+    _time.enabled = _cardTime.enabled = _duration > 0;
+    if (_time.tracking || _cardTime.tracking) return;
 
     if (_seekedAt > 0) {
         double expected = MIN(_seeked + (playing ? now - _seekedAt : 0), _duration);
@@ -827,7 +1019,7 @@ static UIImage *OWCheckmark(void) {
         elapsed = _position;
     }
     _position = elapsed;
-    _time.value = _duration > 0 ? elapsed / _duration : 0;
+    _time.value = _cardTime.value = _duration > 0 ? elapsed / _duration : 0;
     [self times:elapsed];
 }
 
@@ -843,12 +1035,14 @@ static UIImage *OWCheckmark(void) {
     _remaining.text = _duration > 0 ? [@"−" stringByAppendingString:OWClockText(_duration - elapsed)] : @"--:--";
 }
 
-- (void)scrub { [self times:_time.value * _duration]; }
+- (CGFloat)scrubbed { return _cardTime ? _cardTime.value : _time.value; }
+
+- (void)scrub { [self times:[self scrubbed] * _duration]; }
 
 - (void)seek {
     void (*move)(double) = (void (*)(double))OWRemote("MRMediaRemoteSetElapsedTime");
     if (!move || _duration <= 0) return;
-    _seeked = _position = _time.value * _duration;
+    _seeked = _position = [self scrubbed] * _duration;
     _seekedAt = CACurrentMediaTime();
     _seekedTitle = [_title.text copy];
     move(_seeked);
@@ -869,7 +1063,11 @@ static UIImage *OWCheckmark(void) {
 // раскрывается в плеере, а открывается отдельное окно (MusicUIService). Здесь такое же окно
 // показывает SpringBoard; если оно не открылось за полсекунды, открывается системное.
 - (void)route {
-    if (self.panel) return;
+    // в карточке кнопка AirPlay меняет список на кнопки управления и обратно
+    if (self.panel) {
+        [self setPicking:!_picking animated:YES];
+        return;
+    }
     uint64_t before = OWPickerShows();
     notify_post(kOWPickerAsk);
     __weak OW13Player *weakSelf = self;
@@ -891,13 +1089,47 @@ static UIImage *OWCheckmark(void) {
 
 // ---------- окно выбора устройства iOS 13.4.1 ----------
 // MusicUIServiceMediaControlsViewController: размытый фон на весь экран (MTMaterialView, рецепт 4),
-// по центру без отдельной карточки — содержимое шириной 321 и высотой 379 pt на экране 375×667.
+// по центру карточка плеера — как развёрнутый плеер Пункта управления (CC13): 321×333 pt,
+// углы 38 pt, подложка модуля Пункта управления.
 // Появляется из масштаба 1,92 пружиной (масса 3, жёсткость 1000, затухание 500) с проявлением,
 // закрывается обратно по нажатию мимо содержимого.
 @interface OW13PickerController : UIViewController <UIGestureRecognizerDelegate>
 - (void)present;
 - (void)dismiss;
 @end
+
+// MPCubicSpringAnimator из MediaPlayer 13.4.1: пружина (масса 3, жёсткость 1000, затухание 500),
+// ход времени которой дополнительно искривлён кривой (0,1878; 0,0023) (0,5399; 0,9629) —
+// -_basicAnimationForView:withKeyPath: ставит её каждой анимации. Если класса в системе нет,
+// то же делает свой наследник
+@interface UIViewPropertyAnimator (OWPrivate)
+- (id)_basicAnimationForView:(id)view withKeyPath:(NSString *)path;
+@end
+
+@interface OW13SpringAnimator : UIViewPropertyAnimator
+@end
+
+@implementation OW13SpringAnimator
+- (id)_basicAnimationForView:(id)view withKeyPath:(NSString *)path {
+    id animation = [super _basicAnimationForView:view withKeyPath:path];
+    if ([animation isKindOfClass:CAAnimation.class])
+        ((CAAnimation *)animation).timingFunction =
+            [CAMediaTimingFunction functionWithControlPoints:0.1878 :0.0023 :0.5399 :0.9629];
+    return animation;
+}
+@end
+
+static UIViewPropertyAnimator *OWPickerSpring(void) {
+    Class system = NSClassFromString(@"MPCubicSpringAnimator");
+    SEL make = NSSelectorFromString(@"standardSpringAnimator");
+    if ([system respondsToSelector:make]) {
+        id ready = ((id (*)(id, SEL))objc_msgSend)(system, make);
+        if ([ready isKindOfClass:UIViewPropertyAnimator.class]) return ready;
+    }
+    UISpringTimingParameters *spring = [[UISpringTimingParameters alloc] initWithMass:3 stiffness:1000 damping:500
+        initialVelocity:CGVectorMake(0, 0)];
+    return [[OW13SpringAnimator alloc] initWithDuration:0 timingParameters:spring];
+}
 
 @interface OW13PickerWindow : UIWindow
 @end
@@ -910,7 +1142,7 @@ static UIImage *OWCheckmark(void) {
 static OW13PickerWindow *sPicker;
 
 @implementation OW13PickerController {
-    UIView *_stage, *_material;
+    UIView *_stage, *_material, *_card;
     OW13Player *_content;
     BOOL _leaving, _wasLocked;
     int _blank;
@@ -936,10 +1168,28 @@ static OW13PickerWindow *sPicker;
     }
     _material.userInteractionEnabled = NO;
     [_stage addSubview:_material];
-    _content = [[OW13Player alloc] initWithFrame:CGRectMake(0, 0, 321, 379)];
+    _card = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 321, 333)];
+    _card.alpha = 0;
+    // радиус развёрнутого модуля Пункта управления: удвоенный радиус маленького (19 pt)
+    _card.layer.cornerRadius = 38;
+    _card.layer.cornerCurve = kCACornerCurveContinuous;
+    _card.clipsToBounds = YES;
+    _card.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    [_stage addSubview:_card];
+    // та самая подложка, что под развёрнутым модулем (CCUIContentModuleContentContainerView)
+    Class module = NSClassFromString(@"CCUIControlCenterMaterialView");
+    SEL platter = NSSelectorFromString(@"_moduleBackgroundMaterialView");
+    UIView *back = nil;
+    if ([module respondsToSelector:platter]) back = ((id (*)(id, SEL))objc_msgSend)(module, platter);
+    if (!back) back = [[UIVisualEffectView alloc] initWithEffect:
+        [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialDark]];
+    back.frame = _card.bounds;
+    back.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    back.userInteractionEnabled = NO;
+    [_card addSubview:back];
+    _content = [[OW13Player alloc] initWithFrame:_card.bounds];
     _content.panel = YES;
-    _content.alpha = 0;
-    [_stage addSubview:_content];
+    [_card addSubview:_content];
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(dismiss)];
     tap.delegate = self;
     [_stage addGestureRecognizer:tap];
@@ -962,32 +1212,31 @@ static OW13PickerWindow *sPicker;
     _stage.transform = CGAffineTransformMakeRotation(turn);
     _material.frame = _stage.bounds;
     // CCUIDefaultExpandedContentModuleWidth: короткая сторона экрана минус 27 pt с каждой стороны
-    CGFloat width = MIN(size.width, size.height) - 54, height = MIN(379, size.height);
-    _content.bounds = CGRectMake(0, 0, width, height);
-    _content.center = CGPointMake(size.width / 2, size.height / 2);
+    CGFloat width = MIN(size.width, size.height) - 54, height = MIN(333, size.height);
+    _card.bounds = CGRectMake(0, 0, width, height);
+    _card.center = CGPointMake(size.width / 2, size.height / 2);
+    _content.frame = _card.bounds;
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
-    return !CGRectContainsPoint(_content.bounds, [touch locationInView:_content]);
+    return !CGRectContainsPoint(_card.bounds, [touch locationInView:_card]);
 }
 
 - (void)animate:(BOOL)shown done:(void (^)(void))done {
-    UISpringTimingParameters *spring = [[UISpringTimingParameters alloc] initWithMass:3 stiffness:1000 damping:500
-        initialVelocity:CGVectorMake(0, 0)];
-    UIViewPropertyAnimator *move = [[UIViewPropertyAnimator alloc] initWithDuration:0 timingParameters:spring];
+    UIViewPropertyAnimator *move = OWPickerSpring();
     UIView *material = _material;
-    OW13Player *content = _content;
+    UIView *card = _card;
     SEL weigh = NSSelectorFromString(@"setWeighting:");
     [move addAnimations:^{
         if ([material respondsToSelector:weigh])
             ((void (*)(id, SEL, CGFloat))objc_msgSend)(material, weigh, shown ? 1 : 0);
         else
             material.alpha = shown ? 1 : 0;
-        content.transform = shown ? CGAffineTransformIdentity : CGAffineTransformMakeScale(1.92, 1.92);
+        card.transform = shown ? CGAffineTransformIdentity : CGAffineTransformMakeScale(1.92, 1.92);
     }];
     UIViewPropertyAnimator *fade = [[UIViewPropertyAnimator alloc] initWithDuration:0.4
         controlPoint1:CGPointMake(0.25, 0.1) controlPoint2:CGPointMake(0.25, 1) animations:^{
-        content.alpha = shown ? 1 : 0;
+        card.alpha = shown ? 1 : 0;
     }];
     if (done) [move addCompletion:^(UIViewAnimatingPosition position) { done(); }];
     [move startAnimation];
@@ -998,7 +1247,7 @@ static OW13PickerWindow *sPicker;
     [self.view layoutIfNeeded];
     [_content layoutIfNeeded];
     [_content setPicking:YES animated:NO];
-    _content.transform = CGAffineTransformMakeScale(1.92, 1.92);
+    _card.transform = CGAffineTransformMakeScale(1.92, 1.92);
     [self animate:YES done:nil];
     _wasLocked = OWReallyLocked();
     // окно не должно оставаться после разблокировки и погасшего экрана
