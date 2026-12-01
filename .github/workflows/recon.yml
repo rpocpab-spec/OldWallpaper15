@@ -5278,7 +5278,7 @@ jobs:
           } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
           true
       - name: wallpaper apply
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -5327,6 +5327,68 @@ jobs:
               done
               one $P/ActionKit.framework/ActionKit '([Ww]allpaper)' 150000
             fi
+            echo '~~~'
+          } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
+          true
+      - name: grabber theme
+        if: always()
+        run: |
+          set +e; set -u
+          [ "${{ matrix.ios }}" = "13.4.1" ] || exit 0
+          cd w; . ./lib.sh
+          python3 - <<'PY'
+          s = open('annotate.py').read()
+          a = s.index("f = open(sys.argv[1], 'rb')")
+          b = s.index("def sext")
+          new = """import glob
+          maps = []
+          for path in sorted(glob.glob(sys.argv[1] + '*')):
+              if path.endswith(('.map', '.symbols', '.atlas')):
+                  continue
+              h = open(path, 'rb')
+              head = h.read(32)
+              if not head.startswith(b'dyld_v1'):
+                  continue
+              off, count = struct.unpack_from('<II', head, 16)
+              h.seek(off)
+              for _ in range(count):
+                  a, size, fo = struct.unpack('<QQQ', h.read(24))
+                  h.read(8)
+                  maps.append((a, size, fo, h))
+          def read(addr, n):
+              for a, size, fo, h in maps:
+                  if a <= addr and addr + n <= a + size:
+                      h.seek(fo + addr - a)
+                      return h.read(n)
+          """
+          open('annotate.py', 'w').write(s[:a] + new + s[b:])
+          PY
+          P=/System/Library/PrivateFrameworks
+          cat > refs.py <<'PY2'
+          import re, sys
+          name, body = '', []
+          key = re.compile(r'NCNotificationGrabberView|; pill$|; setPill:|_grabberView|_setGrabberVisible|NotificationGrabber')
+          def flush():
+              if name and any(key.search(l) for l in body):
+                  keep = [l for l in body if ' ; ' in l]
+                  hit = [i for i, l in enumerate(keep) if key.search(l)]
+                  rows = sorted({j for i in hit for j in range(max(0, i - 8), min(len(keep), i + 14))})
+                  print('=== ' + name)
+                  for j in rows[:80]: print(keep[j][:150])
+          for line in sys.stdin:
+              line = re.sub(r'^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *', '', line.rstrip()).replace('\t', ' ')
+              if re.match(r'([-+]\[|_+\d*[-+_A-Za-z]).*:$', line):
+                  flush(); name, body = line, []
+              else:
+                  body.append(line)
+          flush()
+          PY2
+          {
+            echo "### grabber theme"; echo '~~~'
+            for fw in $P/SpringBoard.framework/SpringBoard $P/CoverSheet.framework/CoverSheet $P/PlatterKit.framework/PlatterKit $P/SpringBoardUIServices.framework/SpringBoardUIServices $P/UserNotificationsUIKit.framework/UserNotificationsUIKit; do
+              echo "##### $fw"
+              ipsw dyld disass "$D" --image $fw < /dev/null 2>/dev/null | python3 refs.py | head -c 60000
+            done
             echo '~~~'
           } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
           true
