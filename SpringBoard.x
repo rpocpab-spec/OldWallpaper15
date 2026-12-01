@@ -713,9 +713,23 @@ static UIImage *OWMapsIcon(UIImage *mask) {
 
 // ---------- Точки страниц: без овальной подложки ----------
 // Подложку и нажатие в iOS 17 включает режим «кнопки» у точек.
+// Овал на время касания рисует сама UIPageControl (iOS 14+): стиль «минимальный» его не имеет,
+// а протягивания пальцем по точкам в iOS 13 не было.
 %hook SBIconListPageControl
 - (void)setActsAsButton:(BOOL)acts {
     %orig(NO);
+}
+- (void)setBackgroundStyle:(long long)style {
+    %orig(2);
+}
+- (void)setAllowsContinuousInteraction:(BOOL)allows {
+    %orig(NO);
+}
+- (void)didMoveToWindow {
+    %orig;
+    UIPageControl *dots = (UIPageControl *)self;
+    dots.backgroundStyle = UIPageControlBackgroundStyleMinimal;
+    dots.allowsContinuousInteraction = NO;
 }
 %end
 
@@ -778,6 +792,8 @@ static UIImage *OWMapsIcon(UIImage *mask) {
     SEL active = NSSelectorFromString(@"isContextMenuInteractionActive");
     SEL fire = NSSelectorFromString(@"iconView:editingModeGestureRecognizerDidFire:");
     id delegate = OWSend(self, @"behaviorDelegate");
+    SEL editing = NSSelectorFromString(@"isEditing");
+    if ([(id)self respondsToSelector:editing] && ((BOOL (*)(id, SEL))objc_msgSend)(self, editing)) return;
     if (press.state != UIGestureRecognizerStateBegan || ![delegate respondsToSelector:fire]
         || ([(id)self respondsToSelector:active] && ((BOOL (*)(id, SEL))objc_msgSend)(self, active))) {
         %orig;
@@ -785,23 +801,24 @@ static UIImage *OWMapsIcon(UIImage *mask) {
     }
     ((void (*)(id, SEL, id, id))objc_msgSend)(delegate, fire, self, press);
 }
-// Пока значки не редактируются, «подъём» для перетаскивания не начинается раньше удержания,
-// иначе значок увеличивается и перехватывает его.
+// Подъём значка — через 1,4 с, как +_defaultDragInteractionLiftDelay в 13.4.1. В тот же момент
+// начинается редактирование: отдельный таймер прошивки (2 с) оставлен запасным.
 - (double)dragInteractionLiftDelay {
-    double delay = %orig;
     SEL editing = NSSelectorFromString(@"isEditing");
-    if ([(id)self respondsToSelector:editing] && ((BOOL (*)(id, SEL))objc_msgSend)(self, editing)) return delay;
-    id press = OWSend(self, @"editingModeGestureRecognizer");
-    if (![press isKindOfClass:UILongPressGestureRecognizer.class]) return delay;
-    return MAX(delay, ((UILongPressGestureRecognizer *)press).minimumPressDuration + 0.05);
+    if ([(id)self respondsToSelector:editing] && ((BOOL (*)(id, SEL))objc_msgSend)(self, editing)) return %orig;
+    return 1.4;
 }
-- (BOOL)_dragInteraction:(id)interaction shouldDelayCompetingGestureRecognizer:(id)other {
-    if (other == OWSend(self, @"editingModeGestureRecognizer")) return NO;
-    return %orig;
-}
-- (BOOL)_dragInteraction:(id)interaction canExcludeCompetingGestureRecognizer:(id)other {
-    if (other == OWSend(self, @"editingModeGestureRecognizer")) return NO;
-    return %orig;
+- (void)dragInteraction:(id)interaction willAnimateLiftWithAnimator:(id)animator session:(id)session {
+    %orig;
+    SEL editing = NSSelectorFromString(@"isEditing");
+    if (![(id)self respondsToSelector:editing] || ((BOOL (*)(id, SEL))objc_msgSend)(self, editing)) return;
+    id view = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        SEL fire = NSSelectorFromString(@"iconView:editingModeGestureRecognizerDidFire:");
+        id delegate = OWSend(view, @"behaviorDelegate");
+        if (((BOOL (*)(id, SEL))objc_msgSend)(view, editing) || ![delegate respondsToSelector:fire]) return;
+        ((void (*)(id, SEL, id, id))objc_msgSend)(delegate, fire, view, OWSend(view, @"editingModeGestureRecognizer"));
+    });
 }
 // Значок удаления в режиме редактирования: тип 0 — SBXCloseBoxView (крестик, как у приложений
 // iOS 13), тип 1 — SBMinusCloseBoxView («минус» iOS 17).
