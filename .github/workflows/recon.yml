@@ -3146,7 +3146,7 @@ jobs:
           true
 
       - name: notification header baseline in 13.4.1
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -3160,6 +3160,27 @@ jobs:
             echo "### header baseline"; echo '~~~'
             grep -E '^-\[PLPlatterHeaderContentViewLayoutManager |_frameForThumbnailInRect|NCNotificationContentView (layoutSubviews|_contentInsets)' q.all | tee h.all
             grep -E 'contentBaseline|headerHeight|_frameForThumbnailInRect|NCNotificationContentView (layoutSubviews|_contentInsetsForShortLook|_contentInsetsForStyle)' h.all | while IFS= read -r m; do one "$m" 150; done
+            echo '~~~'
+          } | head -c 150000 >> "$GITHUB_STEP_SUMMARY"
+          true
+
+      - name: notification thumbnail position in 13.4.1
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          Q=/System/Library/PrivateFrameworks
+          for n in PlatterKit UserNotificationsUIKit; do
+            ipsw class-dump "$D" $Q/$n.framework/$n > $n.h 2>/dev/null
+          done
+          one() { echo "=== $1"; ipsw dyld disass "$D" --symbol "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev 'objc_(retain|release|autorelease|claim)|stack_chk|adrp' | sed -E 's/\t/ /g' | head -${2:-130} | cut -c1-130; }
+          {
+            echo "### thumbnail position"; echo '~~~'
+            grep -hE '^@interface (NCNotificationContentView|PLSummaryContentView|NCNotificationShortLookView|PLTitledPlatterView|PLPlatterHeaderContentView)\b' PlatterKit.h UserNotificationsUIKit.h
+            one "-[PLPlatterHeaderContentView _iconDimension]" 60
+            one "-[PLPlatterHeaderContentViewLayoutManager _titleLabelBaselineOffset]" 80
+            one "-[PLSummaryContentView layoutSubviews]" 160
+            one "___43-[NCNotificationContentView layoutSubviews]_block_invoke" 200
             echo '~~~'
           } | head -c 150000 >> "$GITHUB_STEP_SUMMARY"
           true
