@@ -691,6 +691,26 @@ static void OWShowAbove(void (^show)(UIWindow *)) {
     if (!watching) OWViewWindowWatch();
 }
 
+static __weak UIViewController *sSystemLook; // развёрнутая карточка, показанная системой
+
+// Разворачиваем средствами системы. Если карточка так и не появилась (так бывает, например, у уведомления
+// о записи экрана), показываем её сами: в 13.4.1 «View» разворачивает любое уведомление
+static void OWExpand(UIAction *system, UIWindow *window, void (^show)(UIWindow *)) {
+    void (^handler)(UIAction *) = nil;
+    @try { handler = [(id)system valueForKey:@"handler"]; } @catch (NSException *e) {}
+    sSystemLook = nil;
+    if (handler) handler(system);
+    __weak UIWindow *weakWindow = window;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((handler ? 0.9 : 0) * NSEC_PER_SEC)),
+        dispatch_get_main_queue(), ^{
+        UIWindow *shown = sSystemLook.viewIfLoaded.window;
+        if (shown && !shown.hidden) return;
+        UIWindow *own = weakWindow;
+        if (own && !own.hidden) show(own);
+        else OWShowAbove(show);
+    });
+}
+
 // система показывает ввод код-пароля и зовёт блок после верного ввода (или сразу, если Face ID/Touch ID уже узнал)
 static void OWViewAfterUnlock(NCNotificationGroupList *list, id request, UIAction *system, SEL ask) {
     // содержимое читается до разблокировки, пока карточка ещё на экране
@@ -702,10 +722,8 @@ static void OWViewAfterUnlock(NCNotificationGroupList *list, id request, UIActio
                 return;
             }
             UIView *cell = [list _currentCellForNotificationRequest:request];
-            void (^handler)(UIAction *) = nil;
-            @try { handler = [(id)system valueForKey:@"handler"]; } @catch (NSException *e) {}
             // карточка осталась на экране — разворачивает система, иначе показываем её сами
-            if (handler && [cell isKindOfClass:UIView.class] && cell.window) handler(system);
+            if ([cell isKindOfClass:UIView.class] && cell.window) OWExpand(system, cell.window, show);
             else OWShowAbove(show);
         });
     };
@@ -743,7 +761,6 @@ static void OWViewAfterUnlock(NCNotificationGroupList *list, id request, UIActio
     if (![original isKindOfClass:UIAction.class]) return original;
     BOOL expands = OWSystemExpands(request);
     SEL ask = NSSelectorFromString(@"_requestAuthenticationAndPerformBlock:");
-    if (expands && !(OWReallyLocked() && [sList respondsToSelector:ask])) return original;
     __weak NCNotificationGroupList *weakSelf = self;
     return [UIAction actionWithTitle:original.title image:nil identifier:original.identifier handler:^(UIAction *action) {
         NCNotificationGroupList *list = weakSelf;
@@ -755,9 +772,17 @@ static void OWViewAfterUnlock(NCNotificationGroupList *list, id request, UIActio
         UIView *cell = [list _currentCellForNotificationRequest:request];
         UIWindow *window = ([cell isKindOfClass:UIView.class] ? cell.window : nil) ?: sSheet.window;
         void (^show)(UIWindow *) = OWPrepareRequest(list, request);
-        if (window) show(window);
+        if (expands) OWExpand(original, window, show);
+        else if (window) show(window);
         else OWShowAbove(show);
     }];
+}
+%end
+
+%hook NCNotificationLongLookViewController
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    sSystemLook = (id)self;
 }
 %end
 
