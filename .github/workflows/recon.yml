@@ -2842,7 +2842,7 @@ jobs:
           rm -rf fs
 
       - name: who builds the dnd notification
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -2889,3 +2889,46 @@ jobs:
             done
             echo '~~~'
           } | head -c 300000 >> "$GITHUB_STEP_SUMMARY"
+
+      - name: status icon order, alarm, moon and search field
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          if [ "${{ matrix.ios }}" = "13.4.1" ]; then
+            F=/System/Library/PrivateFrameworks/UIKitCore.framework/UIKitCore; P=_UIStatusBar
+          else
+            F=/System/Library/PrivateFrameworks/SystemStatusUI.framework/SystemStatusUI; P=STUIStatusBar
+          fi
+          ipsw class-dump "$D" $F > st.h 2>st.err
+          methods st.h > st.all
+          one() { echo "=== $1"; dis13 "$1" < /dev/null | grep -vE '^(mov +x0, x|mov +fp, fp|ldp +fp)|adrp +x[0-9]+' | head -${2:-120}; }
+          {
+            echo "### status classes ${{ matrix.ios }}"; echo '~~~'
+            grep -E "^@interface ${P}(VisualProvider|Indicator)" st.h | cut -c1-140
+            echo '~~~'
+            echo "### alarm and moon ${{ matrix.ios }}"; echo '~~~'
+            grep -E "^[-+]\[${P}(IndicatorAlarmItem|IndicatorQuietModeItem|IndicatorItem)[ (]" st.all > a.txt; cat a.txt
+            while IFS= read -r s; do one "$s" 70; done < a.txt
+            echo '~~~'
+            echo "### order ${{ matrix.ios }}"; echo '~~~'
+            grep -E "^[-+]\[${P}VisualProvider_(LegacyPhone|Phone) " st.all > o.txt; cat o.txt
+            grep -iE 'setup|placement|ordered|region|indicator|priority' o.txt | head -14 | while IFS= read -r s; do one "$s" 500; done
+            echo '~~~'
+          } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ matrix.ios }}" = "13.4.1" ]; then
+            {
+              echo "### springboard quiet and alarm"; echo '~~~'
+              for s in '-[SBStatusBarStateAggregator _updateQuietModeItem]' '-[SBStatusBarStateAggregator _updateAlarmItem]'; do one "$s" 160; done
+              echo '~~~'
+            } | head -c 60000 >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo "### search field path"; echo '~~~'
+              Q=/System/Library/PrivateFrameworks
+              ipsw class-dump "$D" $Q/SpotlightUIInternal.framework/SpotlightUIInternal > si.h 2>si.err
+              methods si.h > si.all
+              grep -E '^[-+]\[(SPUINavigationController|SPUISearchViewController|SPUINavigationBar|SPUIUnifiedFieldViewController|SPUISearchHeader)[ (]' si.all | cut -c1-150
+              for s in "-[SPUINavigationController updateSearchFieldForViewController:]" "-[SPUINavigationController initWithSearchViewController:]" "-[SPUINavigationController viewDidLoad]" "-[SPUINavigationController viewWillLayoutSubviews]" "-[SPUINavigationController viewDidLayoutSubviews]" "-[SPUINavigationController pushViewController:animated:]" "-[SPUISearchViewController viewDidLoad]" "-[SPUISearchViewController viewWillAppear:]" "-[SPUISearchViewController headerView]" "-[SPUINavigationBar header]" "-[SPUINavigationBar setHeader:]" "-[SPUINavigationBar layoutSubviews]" "-[SPUISearchHeader setSearchField:]" "-[SPUISearchHeader init]"; do one "$s" 200; done
+              echo '~~~'
+            } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
+          fi
