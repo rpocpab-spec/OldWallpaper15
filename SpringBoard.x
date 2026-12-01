@@ -695,6 +695,11 @@ static UIImage *OWMapsIcon(UIImage *mask) {
 %end
 
 %hook SBRootFolderView
+// скрытие рабочих столов появилось в iOS 14: нажатие на точки в режиме редактирования ничего не открывает
+- (void)pageControlDidReceiveButtonTap:(id)control {
+    if (((BOOL (*)(id, SEL))objc_msgSend)(self, @selector(isEditing))) return;
+    %orig;
+}
 - (BOOL)showsAddWidgetButton {
     return NO;
 }
@@ -706,12 +711,97 @@ static UIImage *OWMapsIcon(UIImage *mask) {
 }
 %end
 
+// ---------- Точки страниц: без овальной подложки ----------
+// Подложку и нажатие в iOS 17 включает режим «кнопки» у точек.
+%hook SBIconListPageControl
+- (void)setActsAsButton:(BOOL)acts {
+    %orig(NO);
+}
+%end
+
+// ---------- Разметка 4,7″ из iOS 13.4.1 ----------
+// Значки на страницах: верхний ряд на 28 pt (в iOS 17 — на 30).
+%hook SBIconListGridLayoutConfiguration
+- (UIEdgeInsets)portraitLayoutInsets {
+    UIEdgeInsets insets = %orig;
+    if (UIScreen.mainScreen.bounds.size.height < 812 && fabs(insets.top - 30) < 0.5 && fabs(insets.bottom - 137) < 0.5) {
+        insets.top = 28;
+        insets.bottom = 139;
+    }
+    return insets;
+}
+%end
+
+// Док: подложка высотой 92 pt от нижнего края, значки — с отступом 16 pt сверху и снизу.
+%hook SBDockView
+- (void)layoutSubviews {
+    %orig;
+    UIView *dock = (UIView *)self;
+    CGSize screen = UIScreen.mainScreen.bounds.size;
+    if (screen.height >= 812 || screen.width >= screen.height) return;
+    CGFloat top = dock.bounds.size.height - 92;
+    id back = OWSend(self, @"backgroundView");
+    if ([back isKindOfClass:UIView.class] && [back superview] == dock) {
+        CGRect frame = [(UIView *)back frame];
+        frame.size.height = CGRectGetMaxY(frame) - top;
+        frame.origin.y = top;
+        [(UIView *)back setFrame:frame];
+    }
+    Class lists = NSClassFromString(@"SBIconListView"), icons = NSClassFromString(@"SBIconView");
+    for (UIView *list in dock.subviews) {
+        if (!lists || ![list isKindOfClass:lists]) continue;
+        CGRect frame = list.frame;
+        frame.origin.y = top;
+        frame.size.height = 92;
+        list.frame = frame;
+        [list layoutIfNeeded];
+        for (UIView *icon in list.subviews) {
+            if (![icon isKindOfClass:icons]) continue;
+            frame.origin.y = top + 16 - (icon.center.y - icon.bounds.size.height / 2);
+            list.frame = frame;
+            break;
+        }
+    }
+}
+%end
+
 // ---------- Haptic Touch на экране «Домой» выключен ----------
 // Без контекстного меню у значка остаётся системное удержание из iOS 13.4.1:
 // 2 секунды на значке (допуск 20 пт) — и начинается редактирование.
 %hook SBIconView
 + (BOOL)supportsPreviewInteraction {
     return NO;
+}
+// Удержание значка в прошивке сначала закрывает меню Haptic Touch и начинает редактирование
+// из обработчика закрытия. Меню у нас нет, обработчик не вызывается — сообщаем делегату сами.
+- (void)editingModeGestureRecognizerDidFire:(UIGestureRecognizer *)press {
+    SEL active = NSSelectorFromString(@"isContextMenuInteractionActive");
+    SEL fire = NSSelectorFromString(@"iconView:editingModeGestureRecognizerDidFire:");
+    id delegate = OWSend(self, @"behaviorDelegate");
+    if (press.state != UIGestureRecognizerStateBegan || ![delegate respondsToSelector:fire]
+        || ([(id)self respondsToSelector:active] && ((BOOL (*)(id, SEL))objc_msgSend)(self, active))) {
+        %orig;
+        return;
+    }
+    ((void (*)(id, SEL, id, id))objc_msgSend)(delegate, fire, self, press);
+}
+// Пока значки не редактируются, «подъём» для перетаскивания не начинается раньше удержания,
+// иначе значок увеличивается и перехватывает его.
+- (double)dragInteractionLiftDelay {
+    double delay = %orig;
+    SEL editing = NSSelectorFromString(@"isEditing");
+    if ([(id)self respondsToSelector:editing] && ((BOOL (*)(id, SEL))objc_msgSend)(self, editing)) return delay;
+    id press = OWSend(self, @"editingModeGestureRecognizer");
+    if (![press isKindOfClass:UILongPressGestureRecognizer.class]) return delay;
+    return MAX(delay, ((UILongPressGestureRecognizer *)press).minimumPressDuration + 0.05);
+}
+- (BOOL)_dragInteraction:(id)interaction shouldDelayCompetingGestureRecognizer:(id)other {
+    if (other == OWSend(self, @"editingModeGestureRecognizer")) return NO;
+    return %orig;
+}
+- (BOOL)_dragInteraction:(id)interaction canExcludeCompetingGestureRecognizer:(id)other {
+    if (other == OWSend(self, @"editingModeGestureRecognizer")) return NO;
+    return %orig;
 }
 // Значок удаления в режиме редактирования: тип 0 — SBXCloseBoxView (крестик, как у приложений
 // iOS 13), тип 1 — SBMinusCloseBoxView («минус» iOS 17).
