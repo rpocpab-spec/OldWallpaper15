@@ -1914,6 +1914,7 @@ jobs:
           } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
 
       - name: dock icon origin and visibility code
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -1962,6 +1963,62 @@ jobs:
               grep -E '^-\[SBHIconManager ' sbh.all | grep -iE 'closebox|alert|delete|uninstall'
               for m in '-[SBHIconModel isIconVisible:]' '-[SBHIconModel setVisibilityOfIconsWithVisibleTags:hiddenTags:]' '-[SBRootFolderView updatePageControlConfiguration]' '-[SBRootFolderView pageControlDidReceiveButtonTap:]' '-[SBIconListPageControl setActsAsButton:]' '-[SBRootFolderView layoutPageControlWithMetrics:]' '-[SBDockView getDockViewMetrics:]' '-[SBDockIconListView originForIconAtCoordinate:metrics:]'; do one "$m" 220; done
               grep -E '^-\[SBHIconManager iconCloseBoxTapped:\]|^-\[SBHIconManager uninstallIcon:animate:completion:\]' sbh.all > p.txt; each 260 < p.txt
+              echo '~~~'
+            fi
+          } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
+
+      - name: corner radius and icon removal
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          python3 - <<'PY'
+          s = open('annotate.py').read()
+          a = s.index("f = open(sys.argv[1], 'rb')")
+          b = s.index("def sext")
+          new = """import glob
+          maps = []
+          for path in sorted(glob.glob(sys.argv[1] + '*')):
+              if path.endswith(('.map', '.symbols', '.atlas')):
+                  continue
+              h = open(path, 'rb')
+              head = h.read(32)
+              if not head.startswith(b'dyld_v1'):
+                  continue
+              off, count = struct.unpack_from('<II', head, 16)
+              h.seek(off)
+              for _ in range(count):
+                  a, size, fo = struct.unpack('<QQQ', h.read(24))
+                  h.read(8)
+                  maps.append((a, size, fo, h))
+          def read(addr, n):
+              for a, size, fo, h in maps:
+                  if a <= addr and addr + n <= a + size:
+                      h.seek(fo + addr - a)
+                      return h.read(n)
+          """
+          open('annotate.py', 'w').write(s[:a] + new + s[b:])
+          PY
+          ipsw class-dump "$D" /System/Library/PrivateFrameworks/SpringBoardHome.framework/SpringBoardHome > h_sbh.h 2>/dev/null
+          methods h_sbh.h > sbh.all
+          one() { echo "=== $1"; dis13 "$1" < /dev/null | grep -vE '^(mov +x0, x|mov +fp, fp|ldp +fp)|adrp +x[0-9]+, 0x1[bcdef]|objc_(retain|release)' | sed -E 's/ [⤴⤵].*//' | head -${2:-300}; }
+          each() { while IFS= read -r s; do one "$s" $1; done; }
+          raw() { echo "=== $1"; ipsw dyld disass "$D" --symbol "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^(0x[0-9a-f]+): +([0-9a-f]{2} ){4} */\1 /' | grep -Ev ' (stp|ldp +x|pacibsp|retab)|objc_(retain|release)' | cut -c1-140 | head -${2:-250}; }
+          V=${{ matrix.ios }}; K=-; [ "$V" = "13.4.1" ] && K=+
+          G='-|\+'
+          {
+            for fw in PlatterKit UserNotificationsUIKit MaterialKit; do ipsw class-dump "$D" /System/Library/PrivateFrameworks/$fw.framework/$fw < /dev/null > h_$fw.h 2>/dev/null; wc -l h_$fw.h; done
+            methods h_PlatterKit.h h_UserNotificationsUIKit.h > nc.all
+            if [ "${{ matrix.ios }}" = "13.4.1" ]; then
+              echo "### radius13"; echo '~~~'
+              grep -iE 'cornerRadius' nc.all | tee a.txt
+              grep -E '^-\[(PL[A-Za-z]*Platter[A-Za-z]*|NC[A-Za-z]*(ShortLook|LongLook|NotificationView|HintView|ActionButton|SwipeAction|CellAction|Grouping|Stack)[A-Za-z]*) (initWithFrame:|initWithMaterialRecipe:|layoutSubviews|_continuousCornerRadius|_cornerRadius|cornerRadius|setCornerRadius:|_configure[A-Za-z]*(Background|Content|Platter)[A-Za-z]*)\]|CornerRadius' nc.all | head -60 > e.txt
+              each 90 < e.txt
+              echo '~~~'
+            else
+              echo "### radius17"; echo '~~~'
+              grep -iE 'cornerRadius' nc.all
+              grep -E '^-\[(SBIconController iconManager:(wantsUninstallForIcon:location:|iconCloseBoxTapped:)|SBIconController isIconVisibleForBundleIdentifier:)\]' <(echo '-[SBIconController iconManager:wantsUninstallForIcon:location:]'; echo '-[SBIconController iconManager:iconCloseBoxTapped:]'; echo '-[SBIconController isIconVisibleForBundleIdentifier:]') > p.txt; each 260 < p.txt
+              grep -iE '^[-+]\[(SBIcon|SBLeafIcon|SBHBookmarkIcon|SBBookmarkIcon|SBHWebClipIcon|SBWebClipIcon|SBHIconManager) .*(isBookmarkIcon|isWebClipIcon|leafIdentifier|launchFromLocation|launchIcon|webClip|displayName)' sbh.all
               echo '~~~'
             fi
           } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
