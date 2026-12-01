@@ -4769,7 +4769,7 @@ jobs:
           rm -rf fs
           true
       - name: search suggestions
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -4820,6 +4820,57 @@ jobs:
             echo "=== header code"; pick "[[]($W) .*($M)" | clean | head -c 230000
             echo "=== grid code"; pick "[[]($G) .*($M)" | clean | head -c 330000
             echo "=== table code"; pick "[[]($T) .*(viewDidLoad|loadView|initWith|heightFor|viewFor|[Ii]nset|[Rr]adius|[Bb]ackground|[Ss]eparator|[Mm]argin|layoutSubviews)" | clean | head -c 360000
+            echo '~~~'
+          } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
+          true
+      - name: contact separators
+        if: always()
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          python3 - <<'PY'
+          s = open('annotate.py').read()
+          a = s.index("f = open(sys.argv[1], 'rb')")
+          b = s.index("def sext")
+          new = """import glob
+          maps = []
+          for path in sorted(glob.glob(sys.argv[1] + '*')):
+              if path.endswith(('.map', '.symbols', '.atlas')):
+                  continue
+              h = open(path, 'rb')
+              head = h.read(32)
+              if not head.startswith(b'dyld_v1'):
+                  continue
+              off, count = struct.unpack_from('<II', head, 16)
+              h.seek(off)
+              for _ in range(count):
+                  a, size, fo = struct.unpack('<QQQ', h.read(24))
+                  h.read(8)
+                  maps.append((a, size, fo, h))
+          def read(addr, n):
+              for a, size, fo, h in maps:
+                  if a <= addr and addr + n <= a + size:
+                      h.seek(fo + addr - a)
+                      return h.read(n)
+          """
+          open('annotate.py', 'w').write(s[:a] + new + s[b:])
+          PY
+          F=/System/Library/Frameworks; P=/System/Library/PrivateFrameworks
+          clean() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -Ev '^ *$|^(stp|ldp|pacibsp|retab|autibsp|nop|brk|eor|tbz +x16)|objc_(retain|release|autorelease|claim|unsafe)|stack_chk' | cut -c1-150; }
+          pick() { awk -v k="$1" '/^[^ 0\t#].*:$/ && $0 !~ /^loc_/ {f=($0 ~ k)} f' img.s; }
+          : > img.s; : > all.h
+          for fw in $F/ContactsUI.framework/ContactsUI $P/ContactsUICore.framework/ContactsUICore; do
+            ipsw dyld disass "$D" --image $fw < /dev/null 2>/dev/null | python3 annotate.py "$D" >> img.s
+            ipsw class-dump "$D" $fw < /dev/null 2>/dev/null >> all.h
+          done
+          {
+            echo "### separators ${{ matrix.ios }}"; echo '~~~'
+            wc -l img.s all.h
+            grep -E '^@interface (CNContactView|CNContactContent[A-Za-z]*|CNContactHeader[A-Za-z]*) ' all.h | cut -c1-130
+            echo "=== colors"; pick "[[]CNUIColorRepository .*([Ss]eparator|quickAction|[Tt]ransport|Header|[Bb]ackground|[Gg]rouped|[Cc]ell)" | clean | head -c 90000
+            echo "=== table"; pick "[[](CNContactView|CNContact[A-Za-z]*ContentViewController|CNContactContent[A-Za-z]*ViewController) .*(initWith|loadView|[Ss]eparator|applyCellAppearance|willDisplay|heightFor(Header|Footer)|viewFor(Header|Footer)|layoutSubviews|tableViewStyle|setupTableView|applyContactStyle|setupTableHeaderView|setupConstraints)" | clean | head -c 380000
+            echo "=== cells"; pick "[[](CNContactCell|CNPropertyCell|CNPropertySimpleCell|CNPropertySimpleTransportCell|CNPropertyPhoneNumberCell) .*(initWith|layoutSubviews|[Ss]eparator|[Mm]argin|[Ii]nset|[Hh]eight)" | clean | head -c 150000
+            echo "=== header"; pick "[[](CNContactHeaderView|CNContactHeaderDisplayView|CNContactHeaderStaticDisplayView) .*(updateConstraints|calculateLabelSizes|sizeThatFits|intrinsicContentSize|[Hh]eight|layoutSubviews|actionsWrapper|[Mm]argin)" | clean | head -c 280000
             echo '~~~'
           } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
           true
