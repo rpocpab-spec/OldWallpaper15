@@ -3186,7 +3186,7 @@ jobs:
           true
 
       - name: moon rect and route picker window in 13.4.1
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -3224,6 +3224,45 @@ jobs:
             grep -E '(Routing[A-Za-z]*(Cell|TableView|ViewController|HeaderView) (layoutSubviews|viewDidLayoutSubviews|initWith)|MRPlatterViewController (viewDidLayoutSubviews|_updateStyle|initWithStyle:))' MediaControls.m | head -60
             echo '~~~'
           } | head -c 200000 >> "$GITHUB_STEP_SUMMARY"
+          hdiutil detach "$PWD/mnt" || true
+          rm -rf fs
+          true
+
+      - name: route picker host and layout in 13.4.1
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          F=/System/Library/Frameworks
+          for n in $F/MediaPlayer $P/MediaControls $P/MediaPlayerUI $P/PlatterKit; do
+            b=$(basename $n); ipsw class-dump "$D" $n.framework/$b > $b.h 2>/dev/null; methods $b.h > $b.m; echo "$b $(wc -l < $b.m)"
+          done
+          one() { echo "=== $1"; ipsw dyld disass "$D" --symbol "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev 'objc_(retain|release|autorelease|claim)|stack_chk|adrp' | sed -E 's/\t/ /g' | head -${2:-130} | cut -c1-130; }
+          URL=$(ipsw download ipsw --device iPhone12,8 --version 13.4.1 --urls | grep -Eo 'https?://[^ "]+\.ipsw' | head -1)
+          case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*|http://updates-http.cdn-apple.com/*|http://*.apple.com/*) ;; *) echo "not an Apple URL: $URL"; exit 1;; esac
+          curl -fsSL --retry 3 -o fw.ipsw "$URL"
+          DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1, $4}' | sort -n | tail -1 | awk '{print $2}')
+          unzip -q fw.ipsw "$DMG" -d fs && rm fw.ipsw
+          mkdir -p mnt
+          hdiutil attach "fs/$DMG" -mountpoint "$PWD/mnt" -nobrowse -readonly || exit 1
+          {
+            echo "### picker host"; echo '~~~'
+            find mnt/Applications mnt/System/Library/CoreServices mnt/System/Library/PrivateFrameworks -maxdepth 3 \( -iname '*media*' -o -iname '*routing*' -o -iname '*airplay*' \) 2>/dev/null | sed 's/^mnt//' | head -60
+            grep -hE '^[-+]\[MPMediaControls ' MediaPlayer.m
+            one "-[MPMediaControls present]" 120
+            grep -hE '(Rout[A-Za-z]*(TableViewCell|TableCell|HeaderView|ViewController) (layoutSubviews|viewDidLayoutSubviews|initWithStyle|_configureCheckmarkView|setAccessoryType))' MediaPlayer.m MediaPlayerUI.m MediaControls.m | head -60
+            echo '~~~'
+            echo "### moon tail"; echo '~~~'
+            one "-[NCNotificationContentView _layoutSubviews]" 640 | tail -n +255
+            one "-[PLPlatterHeaderContentView _iconDimension]" 60
+            grep -hE 'PLTitledPlatterView .*[Ll]argerHeader' PlatterKit.m
+            echo '~~~'
+            echo "### panel layout"; echo '~~~'
+            one "-[MRPlatterViewController viewDidLayoutSubviews]" 220
+            one "-[MRPlatterViewController _updateStyle]" 150
+            echo '~~~'
+          } | head -c 220000 >> "$GITHUB_STEP_SUMMARY"
           hdiutil detach "$PWD/mnt" || true
           rm -rf fs
           true
