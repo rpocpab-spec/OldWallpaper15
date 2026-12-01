@@ -4090,7 +4090,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           true
       - name: drawer list and in call spacing
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w
@@ -4142,6 +4142,37 @@ jobs:
           {
             echo "### call spacing 13"; echo '~~~'
             awk '/^===/{f=($0 ~ /^=== [-+][[](PHUIConfiguration|PHAudioCallControlsView (_|intrinsic|reloadButtonViews)|PHBottomBarButton (initWithConfiguration|intrinsic))/)} f' call.s | python3 -I tab.py $B | head -c 700000
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+          hdiutil detach "$PWD/mnt" || true
+          rm -rf fs
+          true
+      - name: in call tables
+        if: always()
+        run: |
+          set +e; set -u
+          [ "${{ matrix.ios }}" = "13.4.1" ] || exit 0
+          cd w
+          curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/.github/workflows/recon.yml" | awk "/cat > macho.py <<'PY'\$/{f=1;next} f && /^          PY\$/{exit} f" | sed 's/^          //' > macho.py
+          cat > patch.py <<'PY'
+          s = open('macho.py').read()
+          old = 'note = describe(v, part[0]); regs.pop(part[0], None)'
+          assert old in s
+          new = old + "\n            if 'lsl #3' in o and fo(v) is not None: print('    ;table %x d %s | q %s' % (v, ' '.join('%g' % x for x in struct.unpack_from('<10d', d, fo(v))), ' '.join(str(x) for x in struct.unpack_from('<10q', d, fo(v)))))"
+          open('macho2.py', 'w').write(s.replace(old, new))
+          PY
+          python3 -I patch.py
+          python3 -m venv cap && cap/bin/pip install -q capstone
+          URL=https://updates.cdn-apple.com/2020SpringFCS/fullrestores/061-95978/54ED926A-AF63-4377-BEC4-F371ADA9D816/iPhone12,8_13.4.1_17E8258_Restore.ipsw
+          curl -fsSL --retry 3 -o fw.ipsw "$URL"
+          DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1, $4}' | sort -n | tail -1 | awk '{print $2}')
+          rm -rf fs; unzip -q fw.ipsw "$DMG" -d fs && rm fw.ipsw
+          mkdir -p mnt
+          hdiutil attach "fs/$DMG" -mountpoint "$PWD/mnt" -nobrowse -readonly || exit 1
+          cap/bin/python macho2.py mnt/Applications/InCallService.app/InCallService > call.s 2>&1
+          {
+            echo "### call tables 13"; echo '~~~'
+            awk '/^===/{f=($0 ~ /^=== [-+][[](PHUIConfiguration|PHBottomBar |PHAudioCallControlsView |PHAudioCallViewController (viewWillLayout|loadView|updateViewConstraints))/)} f' call.s | head -c 800000
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
           hdiutil detach "$PWD/mnt" || true
