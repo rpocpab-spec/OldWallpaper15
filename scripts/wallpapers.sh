@@ -139,6 +139,10 @@ curl -sSfL --retry 3 -o fw.ipsw "$URL"
 DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1" "$4}' | sort -rn | head -1 | cut -d' ' -f2)
 unzip -q fw.ipsw "$DMG" && rm fw.ipsw
 hdiutil attach -readonly -nobrowse -mountpoint "$WORK/mnt" "$DMG"
+# значки вкладок «Телефона» iOS 13.4.1
+mkdir -p "$OUT/Phone"
+"$WORK/carpng" "$WORK/mnt/Applications/MobilePhone.app/Assets.car" "$OUT/Phone" named tabbar_keypad
+test -f "$OUT/Phone/tabbar_keypad@2x.png"
 mkdir -p "$OUT/Home"
 "$WORK/carpng" "$WORK/mnt/System/Library/PrivateFrameworks/CoverSheet.framework/Assets.car" "$OUT/Home" named SBCameraPageIndicator
 # крестик удаления значка из режима редактирования iOS 13.4.1
