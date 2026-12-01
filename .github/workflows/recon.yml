@@ -2673,6 +2673,7 @@ jobs:
           } | head -c 300000 >> "$GITHUB_STEP_SUMMARY"
 
       - name: dnd notification source, search consistency flag
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -2731,3 +2732,20 @@ jobs:
           } | head -c 150000 >> "$GITHUB_STEP_SUMMARY"
           hdiutil detach "$PWD/mnt" || true
           rm -rf fs
+
+      - name: search flags users
+        if: matrix.ios == '17.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          {
+            echo "### flags2-17"; echo '~~~'
+            for s in "+[SUIUtilities isSearchFieldConsistencyEnabled]" "+[SPUIDefaults isPhone]"; do
+              echo "=== $s"; ipsw dyld disass "$D" --symbol "$s" < /dev/null 2>/dev/null | full | head -60
+            done
+            for im in SpotlightUIInternal SpotlightUI SearchUI SpringBoardHome SpringBoard; do
+              echo "== users in $im"
+              ipsw dyld disass "$D" --image $im < /dev/null 2>/dev/null | awk '/^[^ 0\t].*:$/ {f=$0} /bl.*_objc_msgSend\$(enableFloatingWindow|isSearchFieldConsistencyEnabled|bottomSearchFieldEnabled)/ {n=$NF; for (i=1;i<=NF;i++) if ($i ~ /msgSend/) n=$i; print f " | " n}' | sort -u | head -90
+            done
+            echo '~~~'
+          } | head -c 100000 >> "$GITHUB_STEP_SUMMARY"
