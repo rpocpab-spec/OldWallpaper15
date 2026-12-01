@@ -162,6 +162,11 @@ static CGFloat OWAngle(UIView *view) {
     return round(atan2(b.y - a.y, b.x - a.x) / M_PI_2) * M_PI_2;
 }
 
+// поворот шторки или экрана блокировки относительно корпуса, если они сейчас боком; иначе 0
+CGFloat OWSheetTurn(void) {
+    return sOWSideways ? sOWSheetAngle : 0;
+}
+
 static void OWPlace(UIView *host, const void *key, NSInteger role) {
     OWWallView *view = objc_getAssociatedObject(host, key);
     if (!view) {
