@@ -2526,6 +2526,7 @@ jobs:
           } | head -c 330000 >> "$GITHUB_STEP_SUMMARY"
 
       - name: control center SE branch, quiet mode item, search header
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -2599,3 +2600,73 @@ jobs:
             ipsw dyld disass "$D" --image SpotlightUIInternal < /dev/null 2>/dev/null | awk '/^[^ 0\t].*:$/ {f=$0} /bl.*_objc_msgSend\$(bottomSearchFieldEnabled|setAdditionalKeyboardHeight:|setBottomConstraint:|bottomPaddingToKeyboard|additionalKeyboardHeight)/ {print f " | " $NF}' | sort -u | head -60
             echo '~~~'
           } | head -c 260000 >> "$GITHUB_STEP_SUMMARY"
+
+      - name: cc17 blocks, system status ui, dnd notification, search layout
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          python3 - <<'PY'
+          s = open('annotate.py').read()
+          a = s.index("f = open(sys.argv[1], 'rb')")
+          b = s.index("def sext")
+          new = """import glob
+          maps = []
+          for path in sorted(glob.glob(sys.argv[1] + '*')):
+              if path.endswith(('.map', '.symbols', '.atlas')):
+                  continue
+              h = open(path, 'rb')
+              head = h.read(32)
+              if not head.startswith(b'dyld_v1'):
+                  continue
+              off, count = struct.unpack_from('<II', head, 16)
+              h.seek(off)
+              for _ in range(count):
+                  a, size, fo = struct.unpack('<QQQ', h.read(24))
+                  h.read(8)
+                  maps.append((a, size, fo, h))
+          def read(addr, n):
+              for a, size, fo, h in maps:
+                  if a <= addr and addr + n <= a + size:
+                      h.seek(fo + addr - a)
+                      return h.read(n)
+          """
+          open('annotate.py', 'w').write(s[:a] + new + s[b:])
+          PY
+          one() { echo "=== $1"; ipsw dyld disass "$D" --symbol "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" | full | head -${2:-300}; }
+          sel() { sed -E 's/\]($| .*)/]/' | sort -u; }
+          P=/System/Library/PrivateFrameworks
+          if [ "${{ matrix.ios }}" = "13.4.1" ]; then
+            ipsw class-dump "$D" $P/DoNotDisturbServer.framework/DoNotDisturbServer < /dev/null > h_dnd.h 2>/dev/null
+            {
+              echo "### dndnote-13"; echo '~~~'
+              methods h_dnd.h | grep -iE 'notification|bulletin' | sel > n.txt
+              cat n.txt
+              grep -iE 'content|attach|icon|publish|post|_new|_create|request' n.txt | while IFS= read -r s; do one "$s" 220; done
+              echo '~~~'
+            } | head -c 200000 >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          S=$P/SystemStatusUI.framework/SystemStatusUI
+          ipsw class-dump "$D" $S < /dev/null > h_stui.h 2>/dev/null
+          ipsw class-dump "$D" /System/Library/CoreServices/SpringBoard.app/SpringBoard < /dev/null > h_sb.h 2>/dev/null
+          {
+            echo "### stui-17"; echo '~~~'
+            grep -E '^@interface STUIStatusBar[A-Za-z]*Item ' h_stui.h | cut -c1-120
+            methods h_stui.h | grep -E '^-\[STUIStatusBarIndicator[A-Za-z]*Item ' | sel > m.txt; cat m.txt
+            grep -E 'IndicatorItem (imageForUpdate|applyUpdate|systemImageNameForUpdate)|QuietModeItem (applyUpdate|systemImageNameForUpdate)|AlarmItem|LocationItem (imageForUpdate|systemImageNameForUpdate)' m.txt | while IFS= read -r s; do one "$s" 120; done
+            methods h_sb.h | grep -E '^-\[SBStatusBarStateAggregator ' | grep -iE 'quiet|focus|doNotDisturb' | sel > sq.txt; cat sq.txt
+            while IFS= read -r s; do one "$s" 200; done < sq.txt
+            echo '~~~'
+          } | head -c 150000 >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### cc17"; echo '~~~'
+            for n in ItemEdgeSize LayoutGutter CompactModuleContinuousCornerRadius SliderExpandedContentModuleWidth SliderExpandedContentModuleHeight; do one "___CCUI${n}_block_invoke" 220; done
+            echo '~~~'
+          } | head -c 120000 >> "$GITHUB_STEP_SUMMARY"
+          I=$P/SpotlightUIInternal.framework/SpotlightUIInternal
+          {
+            echo "### search2-17"; echo '~~~'
+            ipsw dyld disass "$D" --image SpotlightUIInternal < /dev/null 2>/dev/null | awk '/^[^ 0\t].*:$/ {f=$0} /(SPUIUnifiedFieldViewController|SPUISearchHeader|SPUINavigationController)/ && /ldr|OBJC_CLASS/ {if (f !~ /^[-+]\[SPUIUnifiedFieldViewController/) print f " | " $NF}' | sort -u | head -40
+            for s in "-[SPUINavigationController updateSearchFieldForViewController:]" "-[SPUISearchHeader init]" "-[SPUISearchHeader topPadding]" "-[SPUISearchHeader bottomPadding]" "-[SPUISearchHeader intrinsicContentSize]" "-[SPUISearchHeader layoutSubviews]" "-[SPUITextField applyMetrics]" "-[SPUITextField textFieldHeight]" "-[SPUIUnifiedFieldViewController initWithNavigationController:]" "-[SPUIUnifiedFieldViewController viewDidLayoutSubviews]" "-[SPUIUnifiedFieldViewController unifiedFieldSize]" "-[SPUINavigationController initWithSearchViewController:]" "-[SPUINavigationController viewDidLayoutSubviews]" "-[SPUINavigationBar header]" "-[SPUINavigationBar setHeader:]" "-[SPUINavigationBar pushNavigationItem:animated:]"; do one "$s" 260; done
+            echo '~~~'
+          } | head -c 300000 >> "$GITHUB_STEP_SUMMARY"
