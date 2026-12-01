@@ -3020,26 +3020,30 @@ jobs:
           true
 
       - name: spotlight search field placement
+        if: false
+        run: 'true'
+
+      - name: spotlight navigation bar code
         if: matrix.ios == '17.4.1'
         run: |
           set +e; set -u
           cd w; . ./lib.sh
           Q=/System/Library/PrivateFrameworks
+          : > nav.all
           for n in SpotlightUIInternal SpotlightUI SpotlightUIShared; do
             ipsw class-dump "$D" $Q/$n.framework/$n > $n.h 2>/dev/null
-            methods $n.h > $n.all; wc -l < $n.all
+            methods $n.h >> nav.all
           done
-          cat SpotlightUIInternal.all SpotlightUI.all SpotlightUIShared.all | grep -E '^[-+]\[SPUI' | sort -u > sp.all
-          : > sp.s
-          while IFS= read -r s; do ipsw dyld disass "$D" --symbol "$s" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' > one.s; { echo "=== $s"; cat one.s; } >> sp.s; done < <(grep -E 'SearchField|searchField|[Hh]eader|UnifiedField|unifiedField|NavigationBar|navigationBar|[Ff]loatingWindow|loadView|viewDidLoad|didMoveToWindow|initWith|layoutSubviews|ViewDidLayout|viewWillLayout' sp.all | head -420)
+          one() { echo "=== $1"; ipsw dyld disass "$D" --symbol "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev 'objc_(retain|release|autorelease|claim)|stack_chk|adrp|^stp|^ldp' | sed -E 's/\t/ /g' | head -${2:-120} | cut -c1-130; }
           {
-            echo "### who asks for the switches"; echo '~~~'
-            awk '/^=== /{m=$0} /bottomSearchFieldEnabled|isSearchFieldConsistencyEnabled|enableFloatingWindow|setTitleView|unifiedField|setHeader:|searchHeader/{print m " :: " $0}' sp.s | sed -E 's/\t/ /g' | sort | uniq -c | cut -c1-230
+            echo "### navigation bar methods"; echo '~~~'
+            grep -E '^[-+]\[(SPUINavigationBar|SPUINavigationController|SPUISearchHeader)[ (]' nav.all; echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### navigation bar code"; echo '~~~'
+            grep -E '^-\[(SPUINavigationBar|SPUINavigationController)[ (]' nav.all | grep -E 'init|[Hh]eader|SearchField|searchField|layout|Layout|push|setItems|willShow|didLoad|didAdd|Appear' | head -26 | while IFS= read -r m; do one "$m" 150; done
+            one '-[SPUISearchViewController headerView]' 60
+            one '-[SPUISearchViewController viewDidLoad]' 220
             echo '~~~'
-            echo "### placement code"; echo '~~~'
-            for s in "-[SPUINavigationController updateSearchFieldForViewController:]" "-[SPUINavigationBar pushNavigationItem:animated:]" "-[SPUINavigationBar didAddSubview:]" "-[SPUINavigationBar initWithFrame:]" "-[SPUINavigationController initWithRootViewController:]" "-[SPUINavigationController heightOfNavigationBar]" "-[SPUINavigationController navigationController:willShowViewController:animated:]" "+[SPUIDefaults bottomSearchFieldEnabled]" "+[SPUIDefaults enableFloatingWindow]"; do
-              echo "=== $s"; ipsw dyld disass "$D" --symbol "$s" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev 'objc_(retain|release|autorelease|claim)|stack_chk|adrp|^stp|^ldp' | sed -E 's/\t/ /g' | head -330 | cut -c1-130
-            done
-            echo '~~~'
-          } | head -c 300000 >> "$GITHUB_STEP_SUMMARY"
+          } | head -c 200000 >> "$GITHUB_STEP_SUMMARY"
           true
