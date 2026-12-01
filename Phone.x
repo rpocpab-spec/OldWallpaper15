@@ -267,6 +267,74 @@ static void OWRecentsStart(void) {
     %init(OWPhoneRecentsStyle);
 }
 
+// Отладочный снимок экрана: удержание тремя пальцами (1 с) копирует в буфер список элементов —
+// классы, размеры, цвета и шрифты. Тексты, имена и номера в него не попадают
+@interface OWSnapshot : NSObject <UIGestureRecognizerDelegate>
+@end
+
+static NSString *OWColorText(UIColor *color, UITraitCollection *traits) {
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    if (!color || ![[color resolvedColorWithTraitCollection:traits] getRed:&r green:&g blue:&b alpha:&a] || a == 0) return nil;
+    return [NSString stringWithFormat:@"%.0f,%.0f,%.0f,%.2f", r * 255, g * 255, b * 255, a];
+}
+
+static void OWSnapshotView(UIView *view, NSInteger depth, NSMutableString *out) {
+    if (out.length > 60000 || depth > 40) return;
+    CGRect r = [view convertRect:view.bounds toView:nil];
+    [out appendFormat:@"%*s%@ %.1f %.1f %.1fx%.1f", (int)depth, "", NSStringFromClass(view.class),
+        r.origin.x, r.origin.y, r.size.width, r.size.height];
+    NSString *back = OWColorText(view.backgroundColor, view.traitCollection);
+    if (back) [out appendFormat:@" bg=%@", back];
+    if (view.layer.cornerRadius > 0) [out appendFormat:@" r=%.1f", view.layer.cornerRadius];
+    if (view.alpha < 1) [out appendFormat:@" a=%.2f", view.alpha];
+    if ([view isKindOfClass:UILabel.class]) {
+        UILabel *label = (UILabel *)view;
+        [out appendFormat:@" font=%@/%.1f color=%@", label.font.fontName, label.font.pointSize,
+            OWColorText(label.textColor, view.traitCollection)];
+    }
+    if (view.hidden) {
+        [out appendString:@" hidden\n"];
+        return;
+    }
+    [out appendString:@"\n"];
+    for (UIView *child in view.subviews) OWSnapshotView(child, depth + 1, out);
+}
+
+@implementation OWSnapshot
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture
+        shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+    return YES;
+}
+- (void)held:(UILongPressGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateBegan || ![gesture.view isKindOfClass:UIWindow.class]) return;
+    UIWindow *window = (UIWindow *)gesture.view;
+    NSMutableString *out = [NSMutableString stringWithFormat:@"OW snapshot %@ flags=%llu/%llu\n",
+        NSBundle.mainBundle.bundleIdentifier, sPhoneFlags, sCallFlags];
+    OWSnapshotView(window, 0, out);
+    UIPasteboard.generalPasteboard.string = out;
+    [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeSuccess];
+}
+@end
+
+static void OWSnapshotStart(void) {
+    static OWSnapshot *target;
+    target = [OWSnapshot new];
+    [NSNotificationCenter.defaultCenter addObserverForName:UIWindowDidBecomeVisibleNotification object:nil
+        queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        UIWindow *window = note.object;
+        if (![window isKindOfClass:UIWindow.class]) return;
+        for (UIGestureRecognizer *gesture in window.gestureRecognizers)
+            if ([gesture.delegate isKindOfClass:OWSnapshot.class]) return;
+        UILongPressGestureRecognizer *held =
+            [[UILongPressGestureRecognizer alloc] initWithTarget:target action:@selector(held:)];
+        held.numberOfTouchesRequired = 3;
+        held.minimumPressDuration = 1.0;
+        held.cancelsTouchesInView = NO;
+        held.delegate = target;
+        [window addGestureRecognizer:held];
+    }];
+}
+
 static void OWCallStart(void) {
     notify_register_check(kOWCallState, &sCallToken);
     sCallFlags = 0;
@@ -295,6 +363,7 @@ static void OWCallStart(void) {
 %ctor {
     NSString *bundle = NSBundle.mainBundle.bundleIdentifier;
     if ([bundle isEqualToString:@"com.apple.InCallService"]) {
+        OWSnapshotStart();
         OWCallStart();
         return;
     }
@@ -302,6 +371,7 @@ static void OWCallStart(void) {
     notify_register_check(kOWPhoneState, &sPhoneToken);
     sPhoneFlags = 0;
     OWPhoneMark(OWPhoneLoaded);
+    OWSnapshotStart();
     %init(OWPhone);
     if (NSClassFromString(@"DialerController")) %init(OWPhoneKeypadIcon);
     OWRecentsStart();
