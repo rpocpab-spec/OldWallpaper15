@@ -988,6 +988,14 @@ static UIImage *OWMapsIcon(UIImage *mask) {
 - (void)viewDidLayoutSubviews {
     %orig;
     OWAim(self.view);
+    // отступ списка мог быть посчитан до поворота: считаем заново, когда listMinY изменился
+    static double last = 0;
+    SEL top = NSSelectorFromString(@"listMinY");
+    if (![(id)self respondsToSelector:top]) return;
+    double now = ((double (*)(id, SEL))objc_msgSend)(self, top);
+    if (now == last) return;
+    last = now;
+    dispatch_async(dispatch_get_main_queue(), ^{ OWList(self, @"_updateListViewContentInset"); });
 }
 - (void)viewDidDisappear:(BOOL)animated {
     %orig;
@@ -1000,7 +1008,11 @@ static UIImage *OWMapsIcon(UIImage *mask) {
     if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone) return %orig;
     CGSize screen = UIScreen.mainScreen.bounds.size;
     if (MIN(screen.width, screen.height) != 375 || MAX(screen.width, screen.height) != 667) return %orig;
-    return OWSideNow(((UIViewController *)self).viewIfLoaded) ? 71 : 140 + 36 + 29;
+    // шторка, уже разложенная боком, боковая и тогда, когда OWSideNow отвечает «нет»: иначе плеер
+    // остаётся на портретной высоте
+    UIView *sheet = ((UIViewController *)self).viewIfLoaded;
+    BOOL laidSideways = sheet.window && sheet.bounds.size.width > sheet.bounds.size.height;
+    return laidSideways || OWSideNow(sheet) ? 71 : 140 + 36 + 29;
 }
 - (void)viewWillDisappear:(BOOL)animated {
     %orig;
