@@ -1398,6 +1398,14 @@ jobs:
             echo '~~~'
           } | head -c 150000 >> "$GITHUB_STEP_SUMMARY"
           {
+            echo "### close box"; echo '~~~'
+            grep -E 'CloseBox' h_sbh.h | grep -E '^@interface' | cut -c1-150
+            grep -E '^[-+]\[(SB[A-Za-z]*CloseBox[A-Za-z]*) ' sbh.all | tee cb.txt
+            grep -vE 'description|hash|\.cxx' cb.txt | head -40 | each 220
+            grep -E '^-\[SBIconView [A-Za-z_]*[Cc]loseBox[A-Za-z_]*' sbh.all | tee cbi.txt; each 120 < cbi.txt
+            echo '~~~'
+          } | head -c 220000 >> "$GITHUB_STEP_SUMMARY"
+          {
             echo "### page dots and dock"; echo '~~~'
             grep -E '^[-+]\[(SBRootFolderView|SBDockView|SBDockIconListView) ' sbh.all | grep -iE 'pagecontrol.*(frame|center|offset|height)|dock.*(height|frame|offset|inset)|defaultHeight|heightForOrientation|externalDockHeight|layoutSubviews' | tee dk.txt; each 220 < dk.txt
             echo '~~~'
