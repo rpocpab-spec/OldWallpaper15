@@ -4178,11 +4178,11 @@ jobs:
           hdiutil detach "$PWD/mnt" || true
           rm -rf fs
           true
-      - name: unified search field
+      - name: search header 13
         if: always()
         run: |
           set +e; set -u
-          [ "${{ matrix.ios }}" = "17.4.1" ] || exit 0
+          [ "${{ matrix.ios }}" = "13.4.1" ] || exit 0
           cd w; . ./lib.sh
           python3 - <<'PY'
           s = open('annotate.py').read()
@@ -4217,13 +4217,11 @@ jobs:
           clean() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -Ev '^ *$|^(stp|ldp|pacibsp|retab|autibsp|nop|brk|eor|tbz +x16)|objc_(retain|release|autorelease|claim|unsafe)|stack_chk' | cut -c1-150; }
           pick() { awk -v k="$1" '/^[^ 0\t#].*:$/ && $0 !~ /^loc_/ {f=($0 ~ k)} f' img.s; }
           {
-            echo "### unified field"; echo '~~~'
+            echo "### search header 13"; echo '~~~'
             wc -l img.s
-            ipsw class-dump "$D" $P/SpotlightUIInternal.framework/SpotlightUIInternal < /dev/null 2>/dev/null | awk '/^@interface (SPUIUnifiedFieldViewController|SPUISearchHeader|SPUINavigationController) /{p=1} p{print} /^@end/{p=0}' | grep -Ev 'cxx_|debugDescription|superclass' | cut -c1-150
-            echo "=== who creates the field"; awk '/^[^ 0\t#].*:$/ {f=$0} /_OBJC_CLASS_\$_SPUIUnifiedFieldViewController|; SPUIUnifiedFieldViewController|initWithNavigationController:|setUnifiedFieldDelegate:/ {print f " | " $NF}' img.s | sort -u | head -40
-            pick 'SPUIUnifiedFieldViewController ' | clean | head -c 560000
-            pick 'SPUISearchHeader (init|layoutSubviews|intrinsicContentSize|sizeThatFits|topPadding|bottomPadding|showCancelButton|didMoveToWindow|updateConstraints)' | clean | head -c 150000
-            pick 'SPUI(NavigationController|SearchViewController) (viewDidLoad|viewDidAppear|setAdditionalKeyboardHeight|additionalKeyboardHeight|initWithSearchViewController|loadView|viewDidLayoutSubviews|updatePlatterMode)' | clean | head -c 100000
+            for fw in SpotlightUIInternal SpotlightUI; do echo "######## $fw"; ipsw class-dump "$D" $P/$fw.framework/$fw < /dev/null 2>/dev/null | awk '/^@interface SPUI[A-Za-z]*(SearchHeader|SearchBar|NavigationBar|TextField)[A-Za-z]* /{p=1} p{print} /^@end/{p=0}' | grep -Ev 'cxx_|debugDescription|superclass' | cut -c1-150; done
+            pick 'SPUI(SearchHeader|NavigationBar) ' | clean | head -c 400000
+            pick 'SPUI[A-Za-z]*(TextField|SearchViewController) (initWithFrame|intrinsicContentSize|viewDidLoad|viewWillAppear|viewDidLayoutSubviews)' | clean | head -c 150000
             echo '~~~'
           } | head -c 960000 >> "$GITHUB_STEP_SUMMARY"
           true
