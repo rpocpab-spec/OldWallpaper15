@@ -3847,7 +3847,7 @@ jobs:
           } | head -c 600000 >> "$GITHUB_STEP_SUMMARY"
           true
       - name: camera switches
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -3867,4 +3867,23 @@ jobs:
             for m in '-[CAMTopBar layoutSubviews]' '-[CAMFlipButton initWithFrame:]' '-[CAMFlipButton _commonCAMFlipButtonInitialization]' '-[CAMViewfinderViewController _createTopBarIfNecessary]' '-[CAMViewfinderViewController _embedTopBarWithLayoutStyle:]'; do one "$m" 200; done
             echo '~~~'
           } | head -c 600000 >> "$GITHUB_STEP_SUMMARY"
+          true
+      - name: route toggle
+        if: always()
+        run: |
+          set +e; set -u
+          if [ "${{ matrix.ios }}" != "13.4.1" ]; then exit 0; fi
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          : > all.m
+          dump() { ipsw class-dump "$D" "$1" > "$2.h" 2>/dev/null; methods "$2.h" >> all.m; }
+          one() { echo "=== $1"; ipsw dyld disass "$D" --symbol "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev 'objc_(retain|release|autorelease|claim)|stack_chk|adrp|^stp|^ldp' | sed -E 's/\t/ /g' | head -${2:-170} | cut -c1-130; }
+          dump $P/MediaControls.framework/MediaControls MediaControls
+          {
+            echo "### route toggle"; echo '~~~'
+            one '___61-[MRPlatterViewController _setRoutingPickerVisible:animated:]_block_invoke' 200
+            grep -E '^[-+]\[(MediaControlsParentContainerView|MediaControlsHeaderView|MediaControlsContainerView|MRPlatterViewController|MediaControlsRoutingButtonView|MediaControlsTransportButton)[ (].*([sS]electedMode|[rR]outingButton|_glyph|[gG]lyph|[bB]uttonPressed|setButton|_updateButton|currentMode|initWithFrame|_updateStyle|clips)' all.m > r.m; cat r.m
+            while IFS= read -r m; do one "$m" 220; done < r.m
+            echo '~~~'
+          } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
           true
