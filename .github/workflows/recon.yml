@@ -2734,7 +2734,7 @@ jobs:
           rm -rf fs
 
       - name: search flags users
-        if: matrix.ios == '17.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -2749,3 +2749,69 @@ jobs:
             done
             echo '~~~'
           } | head -c 100000 >> "$GITHUB_STEP_SUMMARY"
+
+      - name: dnd notification text and moon, fast search
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          mkdir -p w && cd w
+          URL=$(ipsw download ipsw --device iPhone12,8 --version 13.4.1 --urls | grep -Eo 'https?://[^ "]+\.ipsw' | head -1)
+          case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*|http://updates-http.cdn-apple.com/*|http://*.apple.com/*) ;; *) echo "not an Apple URL: $URL"; exit 1;; esac
+          curl -fsSL --retry 3 -o fw.ipsw "$URL"
+          DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1, $4}' | sort -n | tail -1 | awk '{print $2}')
+          unzip -q fw.ipsw "$DMG" -d fs && rm fw.ipsw
+          mkdir -p mnt
+          hdiutil attach "fs/$DMG" -mountpoint "$PWD/mnt" -nobrowse -readonly || exit 1
+          cat > find.py <<'PY'
+          import os, sys, mmap, plistlib
+          keys = []
+          for top in ('mnt/System/Library', 'mnt/usr'):
+              for d, _, files in os.walk(top):
+                  if not d.endswith(('en.lproj', 'English.lproj', 'Base.lproj')):
+                      continue
+                  for f in files:
+                      p = os.path.join(d, f)
+                      try:
+                          data = plistlib.load(open(p, 'rb'))
+                      except Exception:
+                          continue
+                      if not isinstance(data, dict):
+                          continue
+                      for k, v in data.items():
+                          if isinstance(v, str) and 'silenced while' in v:
+                              print('STRING', p[3:], k, '=', v)
+                              keys.append((d.rsplit('/', 1)[0], k))
+          for k in sorted({k for _, k in keys}):
+              needle = k.encode()
+              hits = 0
+              for top in ('mnt/System/Library', 'mnt/usr'):
+                  for d, _, files in os.walk(top):
+                      if '.lproj' in d or '/Caches' in d:
+                          continue
+                      for f in files:
+                          p = os.path.join(d, f)
+                          try:
+                              if os.path.islink(p) or os.path.getsize(p) < 4 or os.path.getsize(p) > 80000000:
+                                  continue
+                              with open(p, 'rb') as h, mmap.mmap(h.fileno(), 0, access=mmap.ACCESS_READ) as m:
+                                  if m.find(needle) >= 0 and hits < 12:
+                                      hits += 1
+                                      print('REF', k, p[3:])
+                          except Exception:
+                              pass
+          open('bundles.txt', 'w').write('\n'.join(sorted({b for b, _ in keys})))
+          PY
+          {
+            echo "### dndfast-13"; echo '~~~'
+            python3 find.py
+            while IFS= read -r b || [ -n "$b" ]; do
+              echo "== bundle ${b#mnt}"; ls "$b" | grep -v lproj | head -40
+              [ -f "$b/Assets.car" ] && xcrun --sdk iphoneos assetutil --info "$b/Assets.car" | grep -E '"(Name|PixelWidth|PixelHeight|Scale)"' | head -60
+              find "$b" -iname '*.png' | head -30 | while IFS= read -r i; do echo "${i#mnt} $(sips -g pixelWidth -g pixelHeight "$i" | awk '/pixel/ {printf "%s ", $2}')"; done
+            done < bundles.txt
+            echo "== images named like a moon"
+            find mnt/System/Library -iname '*moon*' -o -iname '*DoNotDisturb*.png' | sed 's|^mnt||' | head -40
+            echo '~~~'
+          } | head -c 100000 >> "$GITHUB_STEP_SUMMARY"
+          hdiutil detach "$PWD/mnt" || true
+          rm -rf fs
