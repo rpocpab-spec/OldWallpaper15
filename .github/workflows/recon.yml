@@ -2602,6 +2602,7 @@ jobs:
           } | head -c 260000 >> "$GITHUB_STEP_SUMMARY"
 
       - name: cc17 blocks, system status ui, dnd notification, search layout
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -2670,3 +2671,63 @@ jobs:
             for s in "-[SPUINavigationController updateSearchFieldForViewController:]" "-[SPUISearchHeader init]" "-[SPUISearchHeader topPadding]" "-[SPUISearchHeader bottomPadding]" "-[SPUISearchHeader intrinsicContentSize]" "-[SPUISearchHeader layoutSubviews]" "-[SPUITextField applyMetrics]" "-[SPUITextField textFieldHeight]" "-[SPUIUnifiedFieldViewController initWithNavigationController:]" "-[SPUIUnifiedFieldViewController viewDidLayoutSubviews]" "-[SPUIUnifiedFieldViewController unifiedFieldSize]" "-[SPUINavigationController initWithSearchViewController:]" "-[SPUINavigationController viewDidLayoutSubviews]" "-[SPUINavigationBar header]" "-[SPUINavigationBar setHeader:]" "-[SPUINavigationBar pushNavigationItem:animated:]"; do one "$s" 260; done
             echo '~~~'
           } | head -c 300000 >> "$GITHUB_STEP_SUMMARY"
+
+      - name: dnd notification source, search consistency flag
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          if [ "${{ matrix.ios }}" != "13.4.1" ]; then
+            {
+              echo "### flag-17"; echo '~~~'
+              for fw in SpotlightUIInternal SpotlightUI SearchUI SpotlightFoundation SearchFoundation Search SpotlightServices TemplateKit SpringBoardFoundation; do
+                ipsw class-dump "$D" $P/$fw.framework/$fw < /dev/null 2>/dev/null > h_$fw.h
+                awk -v F=$fw '/^@interface/ {c=$2} /isSearchFieldConsistencyEnabled/ {print F" "c" "$0}' h_$fw.h
+              done
+              for s in "+[SPUIDefaults isSearchFieldConsistencyEnabled]" "+[SPUIDefaults bottomSearchFieldEnabled]" "+[SPUIDefaults enableFloatingWindow]" "-[SPUIDefaults isSearchFieldConsistencyEnabled]" "+[SearchUIUtilities isSearchFieldConsistencyEnabled]" "+[TLKUtilities isSearchFieldConsistencyEnabled]"; do
+                echo "=== $s"; ipsw dyld disass "$D" --symbol "$s" < /dev/null 2>/dev/null | full | head -80
+              done
+              echo '~~~'
+            } | head -c 60000 >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          URL=$(ipsw download ipsw --device iPhone12,8 --version ${{ matrix.ios }} --urls | grep -Eo 'https?://[^ "]+\.ipsw' | head -1)
+          case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*|http://updates-http.cdn-apple.com/*|http://*.apple.com/*) ;; *) echo "not an Apple URL: $URL"; exit 1;; esac
+          curl -fsSL --retry 3 -o fw.ipsw "$URL"
+          DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1, $4}' | sort -n | tail -1 | awk '{print $2}')
+          unzip -q fw.ipsw "$DMG" -d fs && rm fw.ipsw
+          mkdir -p mnt
+          hdiutil attach "fs/$DMG" -mountpoint "$PWD/mnt" -nobrowse -readonly || exit 1
+          {
+            echo "### dndfs-13"; echo '~~~'
+            LC_ALL=C grep -rla -e 'will be silenced' mnt/System/Library mnt/usr 2>/dev/null > f.txt
+            LC_ALL=C grep -rla -e 'will be silenced while your iPhone is locked' mnt/System/Library mnt/usr 2>/dev/null >> f.txt
+            grep -E '/(en|English|en_US)\.lproj/|Base\.lproj' f.txt | sort -u > en.txt
+            grep -vE '\.lproj/' f.txt | sort -u >> en.txt
+            sed 's|^mnt||' en.txt | head -40
+            : > keys.txt
+            while IFS= read -r f; do
+              case "$f" in *.strings|*.stringsdict|*.loctable) echo "== ${f#mnt}"; plutil -p "$f" | grep -i -B1 -A1 'silenced while' | head -30
+                plutil -p "$f" | grep -i 'silenced while' | sed -E 's/^ *"([^"]+)".*/\1/' >> keys.txt;; esac
+            done < en.txt
+            sort -u keys.txt -o keys.txt; cat keys.txt
+            for f in $(grep -E '\.strings$' en.txt | sed -E 's|/[^/]+\.lproj/[^/]+$||' | sort -u); do
+              echo "== bundle ${f#mnt}"; ls "$f" | grep -v lproj | head -60
+              [ -f "$f/Assets.car" ] && xcrun --sdk iphoneos assetutil --info "$f/Assets.car" | grep -E '"(Name|PixelWidth|PixelHeight|Scale|AssetType)"' | head -80
+              find "$f" -iname '*.png' | while IFS= read -r i; do echo "${i#mnt} $(sips -g pixelWidth -g pixelHeight "$i" | awk '/pixel/ {printf "%s ", $2}')"; done | head -40
+            done
+            if [ -s keys.txt ]; then
+              LC_ALL=C grep -rlaF -f keys.txt mnt/System/Library mnt/usr 2>/dev/null | grep -vE '\.lproj/' | head -20 > bin.txt
+              echo "== references"; sed 's|^mnt||' bin.txt
+              while IFS= read -r b; do
+                file "$b" | grep -q Mach-O || continue
+                echo "== binary ${b#mnt}"; strings -a "$b" | grep -iE 'moon|attachment|thumbnail|silenced|DND_|DoNotDisturb.*(png|image|icon)' | sort -u | head -60
+                ipsw macho disass "$b" --section __TEXT.__text < /dev/null 2>/dev/null | awk '/^[^ 0\t].*:$/ {f=$0} /moon|attachment|Attachment|Thumbnail|thumbnail/ {print f " | " $0}' | cut -c1-260 | sort -u | head -80
+              done < bin.txt
+            fi
+            echo "== images named like a moon"
+            find mnt/System/Library -iname '*moon*' -o -iname '*dnd*.png' -o -iname '*DoNotDisturb*.png' | sed 's|^mnt||' | head -60
+            echo '~~~'
+          } | head -c 150000 >> "$GITHUB_STEP_SUMMARY"
+          hdiutil detach "$PWD/mnt" || true
+          rm -rf fs
