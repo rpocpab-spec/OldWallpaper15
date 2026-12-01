@@ -688,6 +688,59 @@ static UIImage *OWMapsIcon(UIImage *mask) {
 - (BOOL)_shouldParallaxInIconLocation:(id)location {
     return NO;
 }
+// в iOS 13 нет виджетов на страницах значков, значит и кнопки «+»
+- (BOOL)showsAddWidgetButtonWhileEditing {
+    return NO;
+}
+%end
+
+%hook SBRootFolderView
+- (BOOL)showsAddWidgetButton {
+    return NO;
+}
+- (void)setShowsAddWidgetButton:(BOOL)shows {
+    %orig(NO);
+}
+- (void)setShowsAddWidgetButton:(BOOL)shows animated:(BOOL)animated {
+    %orig(NO, animated);
+}
+%end
+
+// ---------- Haptic Touch на экране «Домой» выключен ----------
+// Без контекстного меню у значка остаётся системное удержание из iOS 13.4.1:
+// 2 секунды на значке (допуск 20 пт) — и начинается редактирование.
+%hook SBIconView
++ (BOOL)supportsPreviewInteraction {
+    return NO;
+}
+// Значок удаления в режиме редактирования: тип 0 — SBXCloseBoxView (крестик, как у приложений
+// iOS 13), тип 1 — SBMinusCloseBoxView («минус» iOS 17).
+- (long long)_closeBoxType {
+    return 0;
+}
+%end
+
+// удержание пустого места на экране «Домой» редактирование не начинает: его отдельный
+// распознаватель снимается, остаётся удержание самого значка
+%hook SBIconController
+- (void)_configureEditingGestureRecognizers {
+    %orig;
+    Ivar ivar = class_getInstanceVariable(object_getClass(self), "_longPressToEditGestureRecognizer");
+    if (!ivar) return;
+    UIGestureRecognizer *press = object_getIvar(self, ivar);
+    press.enabled = NO;
+    [press.view removeGestureRecognizer:press];
+}
+%end
+
+// сама картинка крестика — из SpringBoardHome iOS 13.4.1
+%hook SBXCloseBoxView
+- (UIImage *)defaultContentImage {
+    UIImage *image = %orig;
+    static UIImage *old;
+    if (!old) old = [UIImage imageWithContentsOfFile:@"/var/jb/Library/OldWallpaper15/Home/IconCloseBoxX@2x.png"];
+    return old ? [old imageWithRenderingMode:image.renderingMode] : image;
+}
 %end
 
 %hook SBFolderView
