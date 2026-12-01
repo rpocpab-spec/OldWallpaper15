@@ -3,126 +3,27 @@
 #import <objc/message.h>
 #import <AVFoundation/AVFoundation.h>
 #import <QuartzCore/QuartzCore.h>
+#import <SpriteKit/SpriteKit.h>
+#import <CoreMotion/CoreMotion.h>
+#import <notify.h>
 
-// ---------- Цвета «пузырей» берутся с миниатюры варианта ----------
-typedef struct { CGFloat r, g, b, light, hue, sat, max; } OWPixel;
+BOOL OWUILocked(void);   // Notifications.x
 
-static int OWByLight(const void *a, const void *b) {
-    CGFloat x = ((const OWPixel *)a)->light, y = ((const OWPixel *)b)->light;
-    return x < y ? -1 : (x > y ? 1 : 0);
-}
-
-static NSArray *OWColor(OWPixel p) { return @[@(p.r), @(p.g), @(p.b)]; }
-
-NSDictionary *OWBubbleSpec(UIImage *thumb) {
-    enum { W = 40, H = 70 };
-    static uint8_t data[W * H * 4];
-    memset(data, 0, sizeof(data));
+// ---------- Динамические обои: какой вариант выбран и запасной цвет фона ----------
+NSDictionary *OWBubbleSpec(UIImage *thumb, NSString *variant) {
+    NSMutableDictionary *spec = [NSMutableDictionary dictionary];
+    if (variant.length) spec[@"variant"] = variant;
+    // обои, выбранные прежней версией, не знают своего варианта: светлый или тёмный — по миниатюре
+    uint8_t pixel[4] = {0};
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGContextRef ctx = CGBitmapContextCreate(data, W, H, 8, W * 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGContextRef ctx = CGBitmapContextCreate(pixel, 1, 1, 8, 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
     CGColorSpaceRelease(space);
-    if (!ctx) return nil;
-    if (thumb.CGImage) CGContextDrawImage(ctx, CGRectMake(0, 0, W, H), thumb.CGImage);
-    CGContextRelease(ctx);
-
-    static OWPixel all[W * H], top[W * H / 4], bottom[W * H / 4];
-    NSInteger nTop = 0, nBottom = 0;
-    for (NSInteger i = 0; i < W * H; i++) {
-        OWPixel p;
-        p.r = data[i * 4] / 255.0;
-        p.g = data[i * 4 + 1] / 255.0;
-        p.b = data[i * 4 + 2] / 255.0;
-        p.light = 0.299 * p.r + 0.587 * p.g + 0.114 * p.b;
-        CGFloat hue = 0, sat = 0, value = 0, alpha = 0;
-        [[UIColor colorWithRed:p.r green:p.g blue:p.b alpha:1] getHue:&hue saturation:&sat brightness:&value alpha:&alpha];
-        p.hue = hue;
-        p.sat = sat;
-        p.max = value;
-        all[i] = p;
-        if (i / W < H / 4 && nTop < W * H / 4) top[nTop++] = p;
-        if (i / W >= H - H / 4 && nBottom < W * H / 4) bottom[nBottom++] = p;
+    if (ctx) {
+        if (thumb.CGImage) CGContextDrawImage(ctx, CGRectMake(0, 0, 1, 1), thumb.CGImage);
+        CGContextRelease(ctx);
     }
-    qsort(all, W * H, sizeof(OWPixel), OWByLight);
-    qsort(top, nTop, sizeof(OWPixel), OWByLight);
-    qsort(bottom, nBottom, sizeof(OWPixel), OWByLight);
-    BOOL dark = all[W * H / 2].light < 0.3;
-
-    NSMutableArray *colors = [NSMutableArray array];
-    if (dark) {
-        // по одному цвету на каждый заметный оттенок
-        CGFloat best[12] = {0};
-        NSInteger count[12] = {0}, total = 0;
-        OWPixel pick[12];
-        memset(pick, 0, sizeof(pick));
-        for (NSInteger i = 0; i < W * H; i++) {
-            OWPixel p = all[i];
-            if (p.max < 0.3 || p.sat < 0.45) continue;
-            NSInteger k = (NSInteger)(p.hue * 12) % 12;
-            count[k]++;
-            total++;
-            if (p.max * p.sat > best[k]) { best[k] = p.max * p.sat; pick[k] = p; }
-        }
-        for (NSInteger k = 0; k < 12; k++)
-            if (count[k] > 0 && count[k] * 14 >= total) [colors addObject:OWColor(pick[k])];
-    } else {
-        [colors addObject:OWColor(all[W * H * 97 / 100])];
-    }
-    if (!colors.count) [colors addObject:@[@0.1, @0.55, @0.95]];
-    return @{@"dark": @(dark), @"colors": colors,
-             @"top": OWColor(top[nTop * 3 / 10]), @"bottom": OWColor(bottom[nBottom * 3 / 10])};
-}
-
-static UIColor *OWUIColor(NSArray *c, CGFloat alpha) {
-    if (![c isKindOfClass:NSArray.class] || c.count < 3) return [UIColor colorWithWhite:0 alpha:alpha];
-    return [UIColor colorWithRed:[c[0] doubleValue] green:[c[1] doubleValue] blue:[c[2] doubleValue] alpha:alpha];
-}
-
-// Один пузырь картинкой. Слой CAGradientLayer здесь не годится: при выводе он подмешивает шум и в
-// прозрачные углы своего квадрата, и на тёмном фоне вокруг кружков видны квадраты и «пиксели».
-// Всё вне круга остаётся полностью прозрачным.
-static UIImage *OWBubbleImage(NSArray *color, CGFloat diameter, CGFloat edge) {
-    static NSCache *cache;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ cache = [NSCache new]; });
-    NSString *key = [NSString stringWithFormat:@"%@ %.1f %.2f", [color componentsJoinedByString:@","], diameter, edge];
-    UIImage *image = [cache objectForKey:key];
-    if (image) return image;
-    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
-    format.opaque = NO;
-    format.preferredRange = UIGraphicsImageRendererFormatRangeStandard;
-    image = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(diameter, diameter) format:format]
-        imageWithActions:^(UIGraphicsImageRendererContext *context) {
-        CGContextRef ctx = context.CGContext;
-        CGContextAddEllipseInRect(ctx, CGRectMake(0, 0, diameter, diameter));
-        CGContextClip(ctx);
-        NSArray *colors = @[(id)OWUIColor(color, 1).CGColor, (id)OWUIColor(color, 0.94).CGColor,
-                            (id)OWUIColor(color, 0).CGColor];
-        CGFloat locations[] = {0, edge, 1};
-        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-        CGGradientRef gradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, locations);
-        CGPoint middle = CGPointMake(diameter / 2, diameter / 2);
-        CGContextDrawRadialGradient(ctx, gradient, middle, 0, middle, diameter / 2, 0);
-        CGGradientRelease(gradient);
-        CGColorSpaceRelease(space);
-    }];
-    [cache setObject:image forKey:key];
-    return image;
-}
-
-// Одинаковая последовательность «случайных» чисел во всех копиях обоев
-static CGFloat OWRandom(uint32_t *state, CGFloat from, CGFloat to) {
-    *state = *state * 1664525u + 1013904223u;
-    return from + (to - from) * ((*state >> 8) / 16777216.0);
-}
-
-// Все копии считают фазу от одной точки во времени, поэтому движутся синхронно
-static void OWLoop(CALayer *layer, CAKeyframeAnimation *a, NSString *key, CFTimeInterval duration, CFTimeInterval shift) {
-    a.duration = duration;
-    a.beginTime = 1.0;
-    a.timeOffset = shift;
-    a.repeatCount = HUGE_VALF;
-    a.removedOnCompletion = NO;
-    [layer addAnimation:a forKey:key];
+    spec[@"dark"] = @(0.299 * pixel[0] + 0.587 * pixel[1] + 0.114 * pixel[2] < 76);
+    return spec;
 }
 
 // ---------- Перспектива по значениям из прошивки iOS 13.4.1 для iPhone SE 2020 ----------
@@ -171,12 +72,318 @@ void OWSetPerspective(UIView *view, BOOL on, BOOL home) {
     [view addMotionEffect:group];
 }
 
+// ---------- Динамические обои iOS 13.4.1 ----------
+// Перенесено из ProceduralWallpapers.bundle прошивки (классы Bokeh, BokehScene, BokehParallaxScene,
+// WKMotionManager): те же формулы и числа. Цвета каждого варианта и картинки кружков берутся из прошивки
+// при сборке (папка Bokeh).
+static NSString *const kOWBokeh = @"/var/jb/Library/OldWallpaper15/Bokeh/";
+
+static double OWRand(void) { return arc4random() / 4294967296.0; }
+
+// WKInfiniteImpulseResponseFilter, «инерционный» фильтр нижних частот с коэффициентом 0,99
+typedef struct { double in[5], out[5]; } OWFilter;
+
+static double OWFiltered(OWFilter *f, double value) {
+    const double c = 0.99;
+    const double forward[5] = {c, -0.3 * c, 0.5 * c, 0.3 * c, 0.15 * c};
+    const double back[5] = {1, c - 1, 0.4 * c, 0.15 * c, 0.1 * c};
+    memmove(f->in + 1, f->in, 4 * sizeof(double));
+    f->in[0] = value;
+    double result = 0;
+    for (int i = 0; i < 5; i++) result += forward[i] * f->in[i];
+    for (int i = 1; i < 5; i++) result -= back[i] * f->out[i - 1];
+    memmove(f->out + 1, f->out, 4 * sizeof(double));
+    f->out[0] = result;
+    return result;
+}
+
+@interface OWBokehNode : SKSpriteNode
+@property (nonatomic) CGFloat depth;      // parallaxMultiplier
+@property (nonatomic) CGPoint place;      // layoutPosition
+@property (nonatomic) CGPoint drift;      // driftSpeed
+@end
+@implementation OWBokehNode
+@end
+
+@interface OWBokehScene : SKScene
+- (instancetype)initWithSize:(CGSize)size data:(NSDictionary *)data;
+- (void)applyHome:(BOOL)home;
+- (void)transitionIn;
+- (void)presimulate;
+- (void)place;
+- (void)restart;
+@property (nonatomic, strong) CMMotionManager *motion;
+@end
+
+@implementation OWBokehScene {
+    NSArray<SKTexture *> *_circles;
+    NSArray *_colors, *_frequency;
+    NSInteger _total;
+    SKBlendMode _blend;
+    SKEffectNode *_world;
+    SKSpriteNode *_picture;
+    NSMutableArray<OWBokehNode *> *_nodes;
+    CGRect _box;                // cameraBox
+    CGPoint _camera;
+    double _filterA, _tiltX, _tiltY;
+    NSTimeInterval _last;
+    OWFilter _fx, _fy, _fz;
+    double _x, _y, _z;
+    double _lastSample;
+}
+
+// размеры считаются от площади экрана
+- (CGFloat)areaScale { return self.size.width * self.size.height * 1.84584e-06 + 0.664501; }
+
+- (instancetype)initWithSize:(CGSize)size data:(NSDictionary *)data {
+    if (!(self = [super initWithSize:size])) return nil;
+    self.scaleMode = SKSceneScaleModeResizeFill;
+    self.anchorPoint = CGPointMake(0.5, 0.5);
+    _last = -1;
+    _nodes = [NSMutableArray array];
+
+    // двенадцать картинок от резкой (ближние) к самой размытой (дальние)
+    NSMutableArray *circles = [NSMutableArray array];
+    for (NSString *name in @[@"", @"", @"_2", @"_2", @"_2", @"_2", @"_4", @"_6", @"_12", @"_15", @"_20", @"_20"]) {
+        UIImage *image = [UIImage imageWithContentsOfFile:
+            [NSString stringWithFormat:@"%@bokehCircle%@.png", kOWBokeh, name]];
+        if (image) [circles addObject:[SKTexture textureWithImage:image]];
+    }
+    _circles = circles.count == 12 ? circles : nil;
+
+    _colors = data[@"_BokehColors"];
+    _frequency = data[@"_BokehColorFrequency"];
+    if (![_colors isKindOfClass:NSArray.class] || !_colors.count)
+        _colors = @[[UIColor colorWithRed:0 green:0.21 blue:0.31 alpha:0.7],
+                    [UIColor colorWithRed:1 green:0.63 blue:0.29 alpha:0.8],
+                    [UIColor colorWithRed:0.98 green:0.99 blue:0.93 alpha:0.6],
+                    [UIColor colorWithRed:0.97 green:0 blue:0 alpha:0.7],
+                    [UIColor colorWithRed:0 green:0.92 blue:0.86 alpha:0.65]];
+    if (![_frequency isKindOfClass:NSArray.class] || _frequency.count != _colors.count) _frequency = nil;
+    for (NSUInteger i = 0; i < _colors.count; i++) _total += _frequency ? [_frequency[i] integerValue] : 1;
+
+    UIColor *back = data[@"_BokehBGColor"];
+    self.backgroundColor = [back isKindOfClass:UIColor.class] ? back : UIColor.blackColor;
+    NSNumber *blend = data[@"_BokehBlendMode"];
+    _blend = blend ? (SKBlendMode)blend.integerValue : SKBlendModeAdd;
+
+    _world = [SKEffectNode node];
+    _world.shouldEnableEffects = [data[@"_BokehTwoPassBlending"] boolValue];
+    _world.blendMode = (SKBlendMode)[data[@"_BokehFinalBlendMode"] integerValue];
+    [self addChild:_world];
+
+    NSString *picture = data[@"_BokehBGImageName"];
+    if ([picture isKindOfClass:NSString.class] && picture.length) {
+        NSString *base = [kOWBokeh stringByAppendingString:picture.stringByDeletingPathExtension];
+        UIImage *image = nil;
+        for (NSString *end in @[@"@2x.png", @".png", @"-667h@2x.png", @".jpg"])
+            if ((image = [UIImage imageWithContentsOfFile:[base stringByAppendingString:end]])) break;
+        if (image) {
+            _picture = [SKSpriteNode spriteNodeWithTexture:[SKTexture textureWithImage:image] size:size];
+            _picture.zPosition = -10;
+            [self addChild:_picture];
+        }
+    }
+
+    _box = CGRectMake(-31.5 * self.areaScale, -22.5 * self.areaScale, 63 * self.areaScale, 45 * self.areaScale);
+    [self applyHome:NO];
+    if (_circles) {
+        NSNumber *count = data[@"_BokehNumCircles"];
+        NSInteger number = (NSInteger)((size.width * size.height * 1.2169e-06 + 0.778816) * (count ? count.intValue : 25));
+        for (NSInteger i = 0; i < number; i++) [self addCircle];
+    }
+    return self;
+}
+
+// экран блокировки и «Домой»: на «Домой» всё медленнее, а наклон двигает меньше
+- (void)applyHome:(BOOL)home {
+    CGFloat scale = self.areaScale;
+    self.speed = home ? 0.4 : 0.75;
+    _filterA = home ? 0.98 : 0.985;
+    if (home) {
+        CGSize size = CGSizeMake(scale * 1.05 * 17.5, scale * 1.05 * 12.5);
+        CGPoint origin = CGPointMake(_camera.x + (_box.origin.x - _camera.x) * size.width / _box.size.width,
+                                     _camera.y + (_box.origin.y - _camera.y) * size.height / _box.size.height);
+        _box = (CGRect){origin, size};
+    } else {
+        _box = CGRectMake(-31.5 * scale, -22.5 * scale, 63 * scale, 45 * scale);
+    }
+}
+
+- (void)relocate:(OWBokehNode *)node {
+    CGRect frame = CGRectMake(-self.size.width / 2, -self.size.height / 2, self.size.width, self.size.height);
+    double z, e = 0.75;
+    if (OWRand() < 0.12) {
+        z = 10 + 2 * OWRand();
+        if (OWRand() >= 0.75) e = OWRand() < 0.65 ? z * 0.125 + 0.875 : z / 3 + 2.0 / 3;
+    } else {
+        z = 0.4 + 5.6 * OWRand();
+        if (OWRand() >= 0.75) e = OWRand() < 0.5 ? z : z / 3 + 2.0 / 3;
+    }
+    CGRect area = CGRectInset(frame, -0.1 * e * _box.size.width, -e * _box.size.height);
+    NSInteger blur = MAX(0, MIN(11, (NSInteger)llround(11 * (1 - z / 12))));
+    NSInteger pick = llround(_total * OWRand());
+    UIColor *color = _colors.firstObject;
+    for (NSUInteger i = 0; i < _colors.count; i++) {
+        pick -= _frequency ? [_frequency[i] integerValue] : 1;
+        if (pick <= 0) { color = _colors[i]; break; }
+    }
+    SKTexture *texture = _circles[blur];
+    node.color = color;
+    node.texture = texture;
+    node.blendMode = _blend;
+    [node setScale:1];
+    node.alpha = 0;
+    node.size = texture.size;
+    node.colorBlendFactor = 1;
+    node.depth = z;
+    [node setScale:(0.25 + z * 0.0916667) * sqrt(0.319149 + self.size.width * 0.00212766)];
+    node.drift = OWRand() < 0.35 ? CGPointMake(24 * OWRand() - 12, 24 * OWRand() - 12) : CGPointZero;
+    CGSize size = node.size;
+    double left = CGRectGetMinX(area) - size.width * 0.25, right = CGRectGetMaxX(area) + size.width * 0.5;
+    double low = CGRectGetMinY(area) - size.height * 0.25, high = CGRectGetMaxY(area) + size.height * 0.5;
+    node.place = CGPointMake(left + OWRand() * (right - left), low + OWRand() * (high - low));
+}
+
+static SKAction *OWPause(NSTimeInterval time) { return [SKAction waitForDuration:time withRange:0.3]; }
+
+- (SKAction *)wobble {
+    SKAction *wide = [SKAction sequence:@[[SKAction scaleXBy:0.985 y:1 duration:0.2], OWPause(0.2),
+                                          [SKAction scaleXBy:1.01523 y:1 duration:0.2], OWPause(0.2)]];
+    SKAction *tall = [SKAction sequence:@[[SKAction scaleXBy:1 y:0.985 duration:0.2], OWPause(0.2),
+                                          [SKAction scaleXBy:1 y:1.01523 duration:0.2], OWPause(0.2)]];
+    return [SKAction group:@[[SKAction repeatActionForever:wide], [SKAction repeatActionForever:tall]]];
+}
+
+- (SKAction *)flicker {
+    double amount = 0.1 + 0.1 * OWRand(), choose = OWRand(), r = OWRand();
+    double time = (choose < 0.15 ? 0.2 + 0.3 * r : 0.5 + 0.5 * r) * 0.5;
+    double other = OWRand(), q = OWRand();
+    double pause = other < 0.15 ? 0.25 + 0.5 * q : 0.25 * q;
+    SKAction *wait = [SKAction waitForDuration:pause withRange:pause * 0.2];
+    return [SKAction repeatActionForever:[SKAction sequence:@[
+        [SKAction fadeAlphaBy:-amount duration:time], wait, [SKAction fadeAlphaBy:amount duration:time], wait]]];
+}
+
+// проступить, мерцать несколько секунд, погаснуть и появиться в другом месте
+- (SKAction *)fading:(OWBokehNode *)node {
+    SKAction *show = [SKAction fadeInWithDuration:3 + 1.5 * OWRand()];
+    SKAction *hide = [SKAction fadeOutWithDuration:3 + 1.5 * OWRand()];
+    show.timingMode = hide.timingMode = SKActionTimingEaseInEaseOut;
+    __weak OWBokehScene *scene = self;
+    __weak OWBokehNode *dot = node;
+    SKAction *start = [SKAction runBlock:^{ [dot runAction:[scene flicker] withKey:@"flicker"]; }];
+    SKAction *stop = [SKAction runBlock:^{ [dot removeActionForKey:@"flicker"]; }];
+    SKAction *move = [SKAction runBlock:^{ if (dot) [scene relocate:dot]; }];
+    return [SKAction repeatActionForever:[SKAction sequence:@[show, start,
+        [SKAction waitForDuration:5 withRange:7], stop, hide, move]]];
+}
+
+- (void)addCircle {
+    OWBokehNode *node = [OWBokehNode new];
+    [self relocate:node];
+    [_nodes addObject:node];
+    [_world addChild:node];
+    if (OWRand() < 0.5) [node runAction:[SKAction repeatActionForever:
+        [SKAction rotateByAngle:(2 * OWRand() - 1) * 25 * M_PI duration:25 + 125 * OWRand()]] withKey:@"spin"];
+    if (OWRand() < 0.5) [node runAction:[self wobble] withKey:@"wobble"];
+}
+
+// появление волнами: сначала дальние, потом всё более близкие
+- (void)transitionIn {
+    SKAction *show = [SKAction fadeAlphaBy:1 duration:1.8];
+    show.timingMode = SKActionTimingEaseIn;
+    for (OWBokehNode *node in _nodes) {
+        double jitter = 0.08 * OWRand();
+        for (NSString *key in @[@"transitionIn", @"fading", @"flicker"]) [node removeActionForKey:key];
+        SKAction *steps = node.alpha > 0
+            ? [SKAction sequence:@[show, [SKAction fadeAlphaTo:1 duration:0], [self fading:node]]]
+            : [SKAction sequence:@[[SKAction waitForDuration:round(node.depth / 3) * 0.55 + jitter],
+                                   [SKAction fadeAlphaTo:0 duration:0], show, [self fading:node]]];
+        [node runAction:steps withKey:@"transitionIn"];
+    }
+}
+
+// неподвижная картинка (энергосбережение, миниатюра): пузыри уже на местах и разной яркости
+- (void)presimulate {
+    for (OWBokehNode *node in _nodes) {
+        [self relocate:node];
+        node.alpha = OWRand();
+    }
+    [self place];
+}
+
+- (void)place {
+    for (OWBokehNode *node in _nodes)
+        node.position = CGPointMake(node.place.x + _camera.x * node.depth, node.place.y + _camera.y * node.depth);
+}
+
+- (void)restart { _last = -1; }
+
+// наклон телефона двигает «камеру», а каждый пузырь смещается тем сильнее, чем он ближе
+- (void)readTilt {
+    CMAccelerometerData *data = self.motion.accelerometerData;
+    if (data && data.timestamp != _lastSample) {
+        _lastSample = data.timestamp;
+        _x = OWFiltered(&_fx, data.acceleration.x);
+        _y = OWFiltered(&_fy, data.acceleration.y);
+        _z = OWFiltered(&_fz, data.acceleration.z);
+    }
+    double length = sqrt(_x * _x + _y * _y + _z * _z);
+    double k = length > 0 ? 70 / length : 70;
+    double u = round(k * _x) / 70, v = round(k * _y) * (1.5 / 70) + 0.75;
+    _tiltX = _tiltX * _filterA + u * (1 - _filterA);
+    _tiltY = _tiltY * _filterA + v * (1 - _filterA);
+    double x = _box.origin.x + _box.size.width * (_tiltX * 0.5 + 0.5);
+    double y = _box.origin.y + _box.size.height * (_tiltY * 0.5 + 0.5);
+    x = round(x * 100) / 100;
+    y = round(y * 100) / 100;
+    _camera = CGPointMake(MIN(MAX(x, CGRectGetMinX(_box)), CGRectGetMaxX(_box)),
+                          MIN(MAX(y, CGRectGetMinY(_box)), CGRectGetMaxY(_box)));
+}
+
+- (void)update:(NSTimeInterval)now {
+    double step = _last < 0 ? 1.0 / 60 : MIN(now - _last, 0.25);
+    _last = now;
+    if (self.motion) [self readTilt];
+    _picture.size = self.size;
+    for (OWBokehNode *node in _nodes)
+        node.place = CGPointMake(node.place.x + step * node.drift.x * self.speed,
+                                 node.place.y + step * node.drift.y * self.speed);
+    [self place];
+}
+@end
+
+static NSDictionary *OWBokehData(NSString *variant) {
+    NSData *data = [NSData dataWithContentsOfFile:
+        [NSString stringWithFormat:@"%@%@.bokehScene", kOWBokeh, variant]];
+    if (!data) return nil;
+    NSSet *classes = [NSSet setWithArray:@[NSMutableDictionary.class, NSDictionary.class, NSMutableArray.class,
+        NSArray.class, NSNumber.class, NSString.class, UIColor.class]];
+    id result = [NSKeyedUnarchiver unarchivedObjectOfClasses:classes fromData:data error:nil];
+    return [result isKindOfClass:NSDictionary.class] ? result : nil;
+}
+
+// не виден ли сейчас рабочий стол SpringBoard: погас экран или поверх открыто приложение
+static BOOL OWWallpaperCovered(void) {
+    static int token = NOTIFY_TOKEN_INVALID;
+    if (token == NOTIFY_TOKEN_INVALID) notify_register_check("com.apple.springboard.hasBlankedScreen", &token);
+    uint64_t blank = 0;
+    if (token != NOTIFY_TOKEN_INVALID && notify_get_state(token, &blank) == NOTIFY_STATUS_OK && blank) return YES;
+    id app = UIApplication.sharedApplication;
+    SEL front = NSSelectorFromString(@"_accessibilityFrontMostApplication");
+    if (![app respondsToSelector:front] || OWUILocked()) return NO;
+    return ((id (*)(id, SEL))objc_msgSend)(app, front) != nil;
+}
+
 @implementation OWBubblesView {
     NSDictionary *_spec;
     CGSize _built;
+    SKView *_stage;
+    OWBokehScene *_scene;
+    CMMotionManager *_motion;
+    NSTimer *_watch;
 }
-
-+ (Class)layerClass { return CAGradientLayer.class; }
 
 - (instancetype)initWithFrame:(CGRect)frame spec:(NSDictionary *)spec {
     if ((self = [super initWithFrame:frame])) {
@@ -185,13 +392,15 @@ void OWSetPerspective(UIView *view, BOOL on, BOOL home) {
         self.userInteractionEnabled = NO;
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(powerChanged)
                                                    name:NSProcessInfoPowerStateDidChangeNotification object:nil];
-        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(powerChanged)
-                                                   name:UIApplicationDidBecomeActiveNotification object:nil];
     }
     return self;
 }
 
-- (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
+- (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+    [_watch invalidate];
+    [_motion stopAccelerometerUpdates];
+}
 
 - (void)powerChanged {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -200,10 +409,47 @@ void OWSetPerspective(UIView *view, BOOL on, BOOL home) {
     });
 }
 
+- (void)setHome:(BOOL)home {
+    if (_home == home) return;
+    _home = home;
+    [_scene applyHome:home];
+}
+
 - (void)didMoveToWindow {
     [super didMoveToWindow];
-    _built = CGSizeZero;
-    [self setNeedsLayout];
+    [_watch invalidate];
+    _watch = nil;
+    if (self.window) {
+        __weak OWBubblesView *weakSelf = self;
+        _watch = [NSTimer timerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *timer) { [weakSelf watch]; }];
+        [NSRunLoop.mainRunLoop addTimer:_watch forMode:NSRunLoopCommonModes];
+        [self setNeedsLayout];
+    }
+    [self watch];
+}
+
+// пузыри и датчик работают, только пока обои видны
+- (void)watch {
+    BOOL seen = _scene != nil && self.window != nil && !NSProcessInfo.processInfo.lowPowerModeEnabled;
+    for (UIView *view = self; seen && view; view = view.superview)
+        if (view.hidden || view.alpha < 0.01) seen = NO;
+    if (seen && [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"])
+        seen = !OWWallpaperCovered();
+    if (seen) {
+        if (!_motion) _motion = [CMMotionManager new];
+        if (!_motion.accelerometerActive && _motion.accelerometerAvailable) {
+            _motion.accelerometerUpdateInterval = 1.0 / 60;
+            [_motion startAccelerometerUpdates];
+        }
+        _scene.motion = _motion;
+        if (_stage.paused) {
+            [_scene restart];
+            _stage.paused = NO;
+        }
+    } else {
+        [_motion stopAccelerometerUpdates];
+        if (_scene && !NSProcessInfo.processInfo.lowPowerModeEnabled) _stage.paused = YES;
+    }
 }
 
 - (void)layoutSubviews {
@@ -211,106 +457,26 @@ void OWSetPerspective(UIView *view, BOOL on, BOOL home) {
     CGSize size = self.bounds.size;
     if (size.width < 1 || CGSizeEqualToSize(size, _built)) return;
     _built = size;
-    [[self.subviews copy] makeObjectsPerformSelector:@selector(removeFromSuperview)];
-
-    CAGradientLayer *back = (CAGradientLayer *)self.layer;
-    back.colors = @[(id)OWUIColor(_spec[@"top"], 1).CGColor, (id)OWUIColor(_spec[@"top"], 1).CGColor,
-                    (id)OWUIColor(_spec[@"bottom"], 1).CGColor];
-    back.locations = @[@0, @0.3, @1];
-
-    BOOL dark = [_spec[@"dark"] boolValue];
-    NSArray *colors = _spec[@"colors"];
-    if (![colors isKindOfClass:NSArray.class] || !colors.count) return;
+    [_stage removeFromSuperview];
+    NSString *variant = _spec[@"variant"] ?: ([_spec[@"dark"] boolValue] ? @"newmixedcolors" : @"BokehGradient");
+    NSDictionary *data = OWBokehData(variant);
+    if (!data) { _scene = nil; _stage = nil; return; }
+    _stage = [[SKView alloc] initWithFrame:self.bounds];
+    _stage.userInteractionEnabled = NO;
+    [self addSubview:_stage];
+    _scene = [[OWBokehScene alloc] initWithSize:size data:data];
+    [_scene applyHome:_home];
     BOOL still = NSProcessInfo.processInfo.lowPowerModeEnabled;
-    uint32_t seed = 2166136261u;
-    CFTimeInterval born = CACurrentMediaTime();
-    for (NSArray *c in colors) seed = (seed ^ (uint32_t)([c.firstObject doubleValue] * 997)) * 16777619u;
-
-    // Пузыри держатся группами, как на iOS 12–13
-    CGPoint groups[5];
-    for (NSInteger g = 0; g < 5; g++)
-        groups[g] = CGPointMake(OWRandom(&seed, 0.1, 0.95) * size.width, (g + OWRandom(&seed, 0.1, 0.9)) / 5 * size.height);
-
-    // три слоя глубины: мелкие, средние и крупные; чем ближе, тем сильнее смещение при наклоне
-    for (NSInteger depth = 0; depth < 3; depth++) {
-        UIView *plane = [[UIView alloc] initWithFrame:self.bounds];
-        CGFloat shift = 6 + depth * 7;
-        NSMutableArray *effects = [NSMutableArray array];
-        for (NSInteger axis = 0; axis < 2; axis++) {
-            UIInterpolatingMotionEffect *m = [[UIInterpolatingMotionEffect alloc] initWithKeyPath:axis ? @"center.y" : @"center.x"
-                type:axis ? UIInterpolatingMotionEffectTypeTiltAlongVerticalAxis : UIInterpolatingMotionEffectTypeTiltAlongHorizontalAxis];
-            m.minimumRelativeValue = @(-shift);
-            m.maximumRelativeValue = @(shift);
-            [effects addObject:m];
-        }
-        UIMotionEffectGroup *group = [UIMotionEffectGroup new];
-        group.motionEffects = effects;
-        if (!still) [plane addMotionEffect:group];
-        [self addSubview:plane];
-
-        NSInteger number = depth == 0 ? 10 : (depth == 1 ? 13 : 3);
-        for (NSInteger i = 0; i < number; i++) {
-            CGFloat d = size.width * (depth == 0 ? OWRandom(&seed, 0.06, 0.13)
-                : (depth == 1 ? OWRandom(&seed, 0.17, 0.28) : OWRandom(&seed, 0.38, 0.52)));
-            NSArray *color = colors[(NSUInteger)OWRandom(&seed, 0, colors.count - 0.001)];
-            CGFloat alpha = dark ? OWRandom(&seed, 0.35, 0.85) : OWRandom(&seed, 0.28, 0.55);
-            CGPoint home = groups[(i + depth * 2) % 5];
-            CGFloat spread = size.width * 0.24;
-            CGPoint start = CGPointMake(home.x + OWRandom(&seed, -spread, spread), home.y + OWRandom(&seed, -spread, spread));
-            if (depth == 2) start = CGPointMake(i % 2 ? size.width * 0.96 : size.width * 0.04, OWRandom(&seed, 0.05, 0.95) * size.height);
-
-            // картинка общая для пузырей одного цвета и слоя: берётся наибольший размер и уменьшается
-            CGFloat widest = size.width * (depth == 0 ? 0.13 : (depth == 1 ? 0.28 : 0.52));
-            CALayer *dot = [CALayer layer];
-            dot.contents = (id)OWBubbleImage(color, widest,
-                depth == 0 ? 0.62 : (depth == 1 ? 0.88 : 0.95)).CGImage;
-            dot.minificationFilter = kCAFilterTrilinear;
-            dot.opacity = alpha;
-            dot.bounds = CGRectMake(0, 0, d, d);
-            dot.position = start;
-            CALayer *holder = [CALayer layer];
-            holder.frame = plane.bounds;
-            [holder addSublayer:dot];
-            [plane.layer addSublayer:holder];
-
-            // Медленное кружение около своего места: несколько точек в секунду
-            CGFloat reach = size.width * (depth == 0 ? 0.06 : (depth == 1 ? 0.04 : 0.03));
-            CGFloat turn = OWRandom(&seed, 0, 2 * M_PI), way = OWRandom(&seed, 0, 1) > 0.5 ? 1 : -1;
-            NSMutableArray *path = [NSMutableArray array];
-            for (NSInteger step = 0; step <= 4; step++) {
-                CGFloat angle = turn + way * (step % 4) * M_PI_2;
-                CGFloat r = reach * (step % 2 ? 0.7 : 1);
-                [path addObject:[NSValue valueWithCGPoint:CGPointMake(start.x + r * cos(angle), start.y + r * sin(angle))]];
-            }
-            CFTimeInterval moveTime = OWRandom(&seed, 12, 22);
-            CFTimeInterval lifeTime = OWRandom(&seed, 18, 34), growTime = OWRandom(&seed, 9, 17);
-            CFTimeInterval phase = OWRandom(&seed, 0, 60);
-            CFTimeInterval delay = OWRandom(&seed, 0.5, 2.8);
-            if (still) continue;
-            // Плавное появление при открытии: пузыри проступают по очереди
-            if (self.window && !self.settled) {
-                CABasicAnimation *appear = [CABasicAnimation animationWithKeyPath:@"opacity"];
-                appear.fromValue = @0;
-                appear.toValue = @1;
-                appear.beginTime = born + delay;
-                appear.duration = 1.6;
-                appear.fillMode = kCAFillModeBackwards;
-                appear.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-                [holder addAnimation:appear forKey:@"appear"];
-            }
-            CAKeyframeAnimation *move = [CAKeyframeAnimation animationWithKeyPath:@"position"];
-            move.values = path;
-            move.calculationMode = kCAAnimationCubicPaced;
-            OWLoop(dot, move, @"move", moveTime, fmod(phase, moveTime));
-            // пузырь долго горит, гаснет и снова проступает
-            CAKeyframeAnimation *life = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
-            life.values = @[@0, @(alpha), @(alpha), @0, @0];
-            life.keyTimes = @[@0, @0.12, @0.82, @0.94, @1];
-            OWLoop(dot, life, @"life", lifeTime, fmod(phase, lifeTime));
-            CAKeyframeAnimation *grow = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
-            grow.values = @[@1, @1.07, @0.95, @1];
-            OWLoop(dot, grow, @"grow", growTime, fmod(phase, growTime));
-        }
+    if (still || self.settled) [_scene presimulate];
+    [_stage presentScene:_scene];
+    if (still) {
+        SKView *stage = _stage;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            stage.paused = YES;
+        });
+    } else {
+        [_scene transitionIn];
+        [self watch];
     }
 }
 @end
