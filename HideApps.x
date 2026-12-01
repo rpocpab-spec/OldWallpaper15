@@ -265,8 +265,8 @@ static UIImage *OWHideSmall(UIImage *image) {
 
 @end
 
-// ---------- Строка «Hidden Apps» в главном списке настроек ----------
-@interface PSUIPrefsListController : UIViewController
+// ---------- Строка «Hidden Apps»: Настройки → Универсальный доступ → раздел «General» ----------
+@interface AccessibilitySettingsController : UIViewController
 - (id)specifierAtIndexPath:(NSIndexPath *)path;
 @end
 
@@ -278,18 +278,39 @@ static id OWHideProperty(id specifier, NSString *key) {
     return ((id (*)(id, SEL, id))objc_msgSend)(specifier, get, key);
 }
 
-// строка встаёт сразу после «Wallpaper»
-static void OWHideInsert(NSMutableArray *list, id target) {
-    NSUInteger after = NSNotFound;
+static BOOL OWHideIsGroup(id specifier) {
+    SEL type = NSSelectorFromString(@"cellType");
+    return [specifier respondsToSelector:type] && ((NSInteger (*)(id, SEL))objc_msgSend)(specifier, type) == 0;
+}
+
+// строка встаёт последней в разделе «General» (там же «Guided Access»)
+static NSUInteger OWHidePlace(NSArray *list) {
+    NSUInteger inside = NSNotFound;
     for (NSUInteger i = 0; i < list.count; i++) {
         id specifier = list[i];
-        if ([OWHideProperty(specifier, @"id") isEqual:kOWHideRow]) return;
         id name = OWHideAsk(specifier, @"name");
-        if ([name isEqual:@"Wallpaper"] || [name isEqual:@"Обои"]) after = i;
+        if (![name isKindOfClass:NSString.class]) continue;
+        if (OWHideIsGroup(specifier)) {
+            if ([name caseInsensitiveCompare:@"General"] == NSOrderedSame
+                || [name caseInsensitiveCompare:@"Основные"] == NSOrderedSame) { inside = i; break; }
+        } else if ([OWHideProperty(specifier, @"id") isEqual:@"GUIDED_ACCESS_TITLE"]
+                   || [name isEqualToString:@"Guided Access"] || [name isEqualToString:@"Гид-доступ"]) {
+            inside = i;
+            break;
+        }
     }
+    if (inside == NSNotFound) return NSNotFound;
+    for (NSUInteger i = inside + 1; i < list.count; i++)
+        if (OWHideIsGroup(list[i])) return i;
+    return list.count;
+}
+
+static void OWHideInsert(NSMutableArray *list, id target) {
+    for (id specifier in list)
+        if ([OWHideProperty(specifier, @"id") isEqual:kOWHideRow]) return;
     Class cls = NSClassFromString(@"PSSpecifier");
     SEL make = NSSelectorFromString(@"preferenceSpecifierNamed:target:set:get:detail:cell:edit:");
-    if (after == NSNotFound || ![cls respondsToSelector:make]) return;
+    if (!list.count || ![cls respondsToSelector:make]) return;
     id row = ((id (*)(id, SEL, id, id, SEL, SEL, Class, NSInteger, Class))objc_msgSend)(cls, make,
         @"Hidden Apps", target, NULL, NULL, Nil, 1, Nil);
     SEL put = NSSelectorFromString(@"setProperty:forKey:");
@@ -304,12 +325,14 @@ static void OWHideInsert(NSMutableArray *list, id target) {
             [eye drawInRect:CGRectMake(4.5, 6.5, 20, 16)];
         }];
     ((void (*)(id, SEL, id, id))objc_msgSend)(row, put, icon, @"iconImage");
-    [list insertObject:row atIndex:after + 1];
+    NSUInteger place = OWHidePlace(list);
+    // раздел не найден (другой язык системы) — строка добавляется в самый конец
+    [list insertObject:row atIndex:place == NSNotFound ? list.count : place];
 }
 
 %group OWHideSettings
 
-%hook PSUIPrefsListController
+%hook AccessibilitySettingsController
 - (id)specifiers {
     id list = %orig;
     if ([list isKindOfClass:NSMutableArray.class]) OWHideInsert(list, self);
@@ -339,8 +362,8 @@ static void OWHideInsert(NSMutableArray *list, id target) {
                 (__bridge CFStringRef)[@"com.local.oldwallpaper15/" stringByAppendingString:name], NULL,
                 CFNotificationSuspensionBehaviorDeliverImmediately);
     } else if ([bundle isEqualToString:@"com.apple.Preferences"]) {
-        dlopen("/System/Library/PrivateFrameworks/PreferencesUI.framework/PreferencesUI", RTLD_NOW);
-        if (NSClassFromString(@"PSUIPrefsListController")) {
+        dlopen("/System/Library/PreferenceBundles/AccessibilitySettings.bundle/AccessibilitySettings", RTLD_NOW);
+        if (NSClassFromString(@"AccessibilitySettingsController")) {
             %init(OWHideSettings);
         }
     }
