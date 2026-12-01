@@ -10,7 +10,7 @@
 #import <notify.h>
 
 // страховка: если поле на экране так и не появилось, твик отступает до следующей версии
-static NSString *const kOWSearchBroken = @"OWSearchTopFailed178";
+static NSString *const kOWSearchBroken = @"OWSearchTopFailed181";
 
 // Из Spotlight буфер обмена недоступен, поэтому сведения идут в отчёт из настроек твика:
 // отметки — через состояние уведомления, подробности — через настройки Spotlight.
@@ -28,8 +28,8 @@ enum {
 // След по шагам и защита от падения: отметки пишутся в настройки Spotlight и переживают его
 // гибель. Если дважды после установки поля Spotlight не прожил и пяти секунд, при следующем
 // запуске остаётся стандартный поиск.
-static CFStringRef const kOWSearchTrail = CFSTR("OWSearchTrail178");
-static NSString *const kOWSearchPending = @"OWSearchPending178";
+static CFStringRef const kOWSearchTrail = CFSTR("OWSearchTrail181");
+static NSString *const kOWSearchPending = @"OWSearchPending181";
 
 static void OWSearchStep(NSString *step) {
     static NSMutableSet *done;
@@ -137,6 +137,20 @@ static BOOL OWSearchLandscape(id header) {
 // поле переехало наверх: только тогда меняются отступы и фон
 static BOOL sSearchTop;
 
+// поле как в iOS 13.4.1: высота 36, скругление 10, обычный шрифт Body, тёмная клавиатура
+static void OWSearchStyle(UIView *header) {
+    id field = OWSearchGet(header, @"searchField");
+    if (![field isKindOfClass:UITextField.class]) return;
+    ((UITextField *)field).keyboardAppearance = UIKeyboardAppearanceDark;
+    SEL metrics = NSSelectorFromString(@"applyMetrics");
+    if ([field respondsToSelector:metrics]) ((void (*)(id, SEL))objc_msgSend)(field, metrics);
+}
+
+static void OWSearchRound(UIView *view) {
+    SEL selector = NSSelectorFromString(@"_setContinuousCornerRadius:");
+    if ([view respondsToSelector:selector]) ((void (*)(id, SEL, CGFloat))objc_msgSend)(view, selector, 10);
+}
+
 static void OWSearchMove(UIViewController *controller) {
     UIView *header = OWSearchView(controller, @"searchHeader");
     UIView *root = controller.viewIfLoaded;
@@ -156,6 +170,7 @@ static void OWSearchMove(UIViewController *controller) {
     toKeyboard.active = NO;
     [header.topAnchor constraintEqualToAnchor:root.safeAreaLayoutGuide.topAnchor].active = YES;
     sSearchTop = YES;
+    OWSearchStyle(header);
     OWSearchMark(OWSearchMoved);
     OWSearchStep(@"moved");
 }
@@ -181,10 +196,8 @@ static void OWSearchMove(UIViewController *controller) {
     UIView *root = controller.view;
     UIView *header = OWSearchView(controller, @"searchHeader");
     if (header.superview != root) return;
-    // подложка клавиатуры тянулась от поля вниз и накрыла бы весь экран
-    UIView *keyboard = OWSearchView(controller, @"keyboardVisualEffectView");
-    CGFloat top = CGRectGetMinY(root.keyboardLayoutGuide.layoutFrame);
-    keyboard.frame = CGRectMake(0, top, root.bounds.size.width, MAX(root.bounds.size.height - top, 0));
+    // светлая подложка под клавиатурой iOS 17 не нужна: у тёмной клавиатуры 13.4.1 свой фон
+    OWSearchView(controller, @"keyboardVisualEffectView").hidden = YES;
     // размытие под строкой состояния продлевается под поле
     UIView *blur = OWSearchView(controller, @"topBlur");
     blur.frame = CGRectMake(0, 0, root.bounds.size.width, CGRectGetMaxY(header.frame));
@@ -228,6 +241,39 @@ static void OWSearchMove(UIViewController *controller) {
 }
 %end
 
+// метрики поля сверху; без клавиатуры iOS 17 центрирует подсказку, в 13.4.1 она слева
+%hook SPUITextField
+- (void)keyboardFrameChanged:(id)note {
+    if (!sSearchTop) %orig;
+}
+- (void)setKeyboardAppearance:(UIKeyboardAppearance)appearance {
+    %orig(sSearchTop ? UIKeyboardAppearanceDark : appearance);
+}
+- (double)backgroundCornerRadius {
+    return sSearchTop ? 10 : %orig;
+}
+- (double)textFieldHeight {
+    return sSearchTop ? 36 : %orig;
+}
+- (CGSize)intrinsicContentSize {
+    CGSize size = %orig;
+    if (!sSearchTop) return size;
+    CGSize screen = UIScreen.mainScreen.bounds.size;
+    return CGSizeMake(MIN(size.width, MIN(screen.width, screen.height) - 16), 36);
+}
+- (void)applyMetrics {
+    %orig;
+    if (!sSearchTop) return;
+    UITextField *field = (UITextField *)(id)self;
+    field.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    OWSearchRound(OWSearchView(self, @"tintView"));
+    UIView *blur = OWSearchView(self, @"blurView");
+    OWSearchRound(blur);
+    OWSearchRound(OWSearchView(blur, @"contentView"));
+    [field invalidateIntrinsicContentSize];
+}
+%end
+
 // отступы и «Cancel» — как в SPUISearchHeader iOS 13.4.1 на телефоне
 %hook SPUISearchHeader
 - (double)topPadding {
@@ -254,7 +300,26 @@ static void OWSearchMove(UIViewController *controller) {
 
 %end
 
+// Пока поиск открывается и закрывается, SpringBoard прячет настоящее поле и показывает его
+// копию (портал) над клавиатурой — из-за этого поле «прыгало» снизу вверх. Когда поле стоит
+// сверху, копия не нужна.
+%group OWSearchSpringBoard
+%hook SBSpotlightPresentableViewController
+- (void)_beginRequiringSearchBarPortalViewForReason:(id)reason {
+    static int token = NOTIFY_TOKEN_INVALID;
+    if (token == NOTIFY_TOKEN_INVALID) notify_register_check(kOWSearchState, &token);
+    uint64_t state = 0;
+    if (token != NOTIFY_TOKEN_INVALID) notify_get_state(token, &state);
+    if (!(state & OWSearchMoved) || (state & OWSearchGaveUp)) %orig;
+}
+%end
+%end
+
 %ctor {
+    if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) {
+        %init(OWSearchSpringBoard);
+        return;
+    }
     if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.Spotlight"]) return;
     notify_register_check(kOWSearchState, &sSearchToken);
     if ([NSUserDefaults.standardUserDefaults boolForKey:kOWSearchBroken]) {
@@ -276,7 +341,8 @@ static void OWSearchMove(UIViewController *controller) {
         dlopen(path.fileSystemRepresentation, RTLD_NOW);
     }
     if (!NSClassFromString(@"SPUIUnifiedFieldViewController") || !NSClassFromString(@"SPUISearchHeader")
-        || !NSClassFromString(@"SPUINavigationController") || !NSClassFromString(@"SPUISearchViewController")) return;
+        || !NSClassFromString(@"SPUINavigationController") || !NSClassFromString(@"SPUISearchViewController")
+        || !NSClassFromString(@"SPUITextField")) return;
     OWSearchMark(OWSearchFieldClass | OWSearchHooked);
     %init(OWSearch);
 }
