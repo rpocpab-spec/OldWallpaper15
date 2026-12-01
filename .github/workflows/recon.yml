@@ -2981,6 +2981,7 @@ jobs:
           fi
 
       - name: icon group order and list layout strategy
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -3005,3 +3006,14 @@ jobs:
               echo '~~~'
             } | head -c 200000 >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      - name: legacy reorder comparator
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          {
+            echo "### comparator ${{ matrix.ios }}"; echo '~~~'
+            for s in __reorderedPlacementsFromGroupForLegacyLayout ____reorderedPlacementsFromGroupForLegacyLayout_block_invoke; do echo "=== $s"; ipsw dyld disass "$D" --symbol "$s" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | head -150 | cut -c1-130; done
+            echo '~~~'
+          } | head -c 60000 >> "$GITHUB_STEP_SUMMARY"
+          true
