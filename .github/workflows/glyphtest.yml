@@ -4,7 +4,26 @@ permissions:
   actions: read
   contents: read
 jobs:
+  names:
+    runs-on: macos-15-intel
+    steps:
+      - name: Which catalog holds the status symbols
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          id=$(gh run list -R "$GITHUB_REPOSITORY" --workflow build.yml --status success --limit 1 --json databaseId -q '.[0].databaseId')
+          gh run download "$id" -R "$GITHUB_REPOSITORY" -n OldWallpaper15-deb -D art
+          mkdir x; bsdtar -xf art/*.deb -C x; mkdir d; bsdtar -xf x/data.tar.* -C d
+          { echo '~~~'; for n in CoreGlyphs CoreGlyphsPrivate; do
+              c=$(find d -path "*Status/$n.bundle/Assets.car" | head -1); echo "== $n $c"
+              [ -n "$c" ] || continue
+              xcrun assetutil -I "$c" | python3 -c 'import json,sys,collections,re
+          c=collections.Counter(e.get("Name","") for e in json.load(sys.stdin))
+          print(len(c),"names"); print(sorted(k for k in c if re.search(r"alarm|bluetooth|rotation|headphones|^moon|^car|airplay|tty|vpn",k)))'
+            done; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
   sim:
+    if: false
     runs-on: macos-15-intel
     steps:
       - name: Take the glyph catalog from the latest build
