@@ -3751,7 +3751,7 @@ jobs:
           } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
           true
       - name: picker contents
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -3769,6 +3769,25 @@ jobs:
             for m in _updateStyle viewDidLayoutSubviews setStyle: _setRoutingPickerVisible:animated:; do one "-[MRPlatterViewController $m]" 330; done
             one '-[MediaControlsParentContainerView layoutSubviews]' 220
             one '-[MediaControlsHeaderView layoutSubviews]' 400
+            echo '~~~'
+          } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
+          true
+      - name: picker card background
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          : > all.m
+          for n in MediaControls MediaPlayer MaterialKit; do
+            f=$P/$n.framework/$n; [ $n = MediaPlayer ] && f=/System/Library/Frameworks/$n.framework/$n
+            ipsw class-dump "$D" $f > $n.h 2>/dev/null; methods $n.h >> all.m
+          done
+          one() { echo "=== $1"; ipsw dyld disass "$D" --symbol "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev 'objc_(retain|release|autorelease|claim)|stack_chk|adrp|^stp|^ldp' | sed -E 's/\t/ /g' | head -${2:-170} | cut -c1-130; }
+          {
+            echo "### background"; echo '~~~'
+            grep -E '^[-+]\[(MediaControlsCollectionViewController|MediaControlsEndpointsViewController|MRPlatterViewController|MediaControlsRoutingViewController)[ (].*([bB]ackground|[mM]aterial|viewDidLoad|_commonInit|viewDidLayoutSubviews)' all.m > b.m; cat b.m
+            while IFS= read -r m; do one "$m" 230; done < b.m
             echo '~~~'
           } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
           true
