@@ -417,6 +417,36 @@ static BOOL OWActive(id state) {
     return ((BOOL (*)(id, SEL))[state methodForSelector:active])(state, active);
 }
 
+// Пока телефон заблокирован, список сам не перечитывает состояние: если изменение прошло мимо него или
+// прежнюю карточку система переложила к старым, новая появлялась только после разблокировки. Поэтому
+// при блокировке и при включении и выключении экрана состояние спрашивается у службы заново.
+static void OWQuietWake(void) {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        Class cls = NSClassFromString(@"DNDStateService");
+        SEL make = NSSelectorFromString(@"serviceForClientIdentifier:");
+        SEL query = NSSelectorFromString(@"queryCurrentStateWithError:");
+        id state = nil;
+        if ([cls respondsToSelector:make]) {
+            id service = ((id (*)(id, SEL, id))[cls methodForSelector:make])(cls, make,
+                @"com.apple.donotdisturb.control-center.module");
+            if ([service respondsToSelector:query])
+                state = ((id (*)(id, SEL, id __autoreleasing *))[service methodForSelector:query])(service, query, NULL);
+        }
+        BOOL known = state != nil, quiet = known && OWActive(state);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (known) OWQuietState(quiet);
+            OWQuietSync(YES);
+        });
+    });
+}
+
+static void OWQuietScreen(CFNotificationCenterRef center, void *observer, CFStringRef name,
+                          const void *object, CFDictionaryRef userInfo) {
+    OWQuietWake();
+    // список меняется чуть позже самого уведомления
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ OWQuietSync(YES); });
+}
+
 // смахнутую карточку убираем из списка сами: приложения, которое отозвало бы её, нет
 static void OWQuietCleared(id requests) {
     if (![requests conformsToProtocol:@protocol(NSFastEnumeration)]) return;
@@ -925,4 +955,7 @@ static NSInteger sOWRemoving;
     if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) return;
     dlopen("/System/Library/PrivateFrameworks/DoNotDisturb.framework/DoNotDisturb", RTLD_NOW);
     %init(OWShade);
+    for (NSString *name in @[@"com.apple.springboard.lockstate", @"com.apple.springboard.hasBlankedScreen"])
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, OWQuietScreen,
+            (__bridge CFStringRef)name, NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
 }
