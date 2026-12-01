@@ -8,9 +8,45 @@
 #import <UIKit/UIKit.h>
 #import <objc/message.h>
 #import <dlfcn.h>
+#import <notify.h>
 
 // страховка: если поле на экране так и не появилось, твик отступает до следующей версии
-static NSString *const kOWSearchBroken = @"OWSearchTopFailed174";
+static NSString *const kOWSearchBroken = @"OWSearchTopFailed175";
+
+// Из Spotlight буфер обмена недоступен, поэтому сведения идут в отчёт из настроек твика:
+// отметки — через состояние уведомления, подробности — через настройки Spotlight.
+static const char *kOWSearchState = "com.local.oldwallpaper15.search";
+static CFStringRef const kOWSearchText = CFSTR("OWSearchReport");
+static int sSearchToken = NOTIFY_TOKEN_INVALID;
+static uint64_t sSearchFlags;
+
+enum {
+    OWSearchLoaded = 1, OWSearchGaveUp = 2, OWSearchDefaults = 4, OWSearchUtilities = 8,
+    OWSearchController = 16, OWSearchBarClass = 32, OWSearchHooked = 64, OWSearchAppeared = 128,
+    OWSearchHeaderSet = 256, OWSearchAskedBottom = 512, OWSearchAskedSame = 1024,
+    OWSearchHasHeader = 2048, OWSearchHasField = 4096, OWSearchFieldInWindow = 8192,
+    OWSearchFieldVisible = 16384, OWSearchForced = 32768, OWSearchBarInWindow = 65536,
+};
+
+static void OWSearchMark(uint64_t flag) {
+    if ((sSearchFlags & flag) == flag) return;
+    sSearchFlags |= flag;
+    if (sSearchToken != NOTIFY_TOKEN_INVALID) notify_set_state(sSearchToken, sSearchFlags);
+}
+
+// часть отчёта SpringBoard
+NSString *OWSearchSummary(void) {
+    uint64_t state = 0;
+    int token = NOTIFY_TOKEN_INVALID;
+    if (notify_register_check(kOWSearchState, &token) == NOTIFY_STATUS_OK) {
+        notify_get_state(token, &state);
+        notify_cancel(token);
+    }
+    CFPreferencesAppSynchronize(CFSTR("com.apple.Spotlight"));
+    id text = CFBridgingRelease(CFPreferencesCopyAppValue(kOWSearchText, CFSTR("com.apple.Spotlight")));
+    return [NSString stringWithFormat:@"search: flags=%llu\n%@\n", state,
+        [text isKindOfClass:NSString.class] ? text : @"search: no details"];
+}
 
 static id OWSearchGet(id target, NSString *name) {
     SEL selector = NSSelectorFromString(name);
@@ -22,6 +58,7 @@ static BOOL OWSearchFieldSeen(UIViewController *controller) {
     id field = OWSearchGet(OWSearchGet(controller, @"headerView"), @"searchField");
     if (![field isKindOfClass:UIView.class]) return NO;
     UIView *view = field;
+    OWSearchMark(OWSearchHasField | (view.window ? OWSearchFieldInWindow : 0));
     if (!view.window || view.bounds.size.height < 10 || view.bounds.size.width < 100) return NO;
     for (UIView *up = view; up; up = up.superview)
         if (up.hidden || up.alpha < 0.05) return NO;
@@ -35,6 +72,7 @@ static void OWSearchPlace(id bar) {
     id header = OWSearchGet(bar, @"header");
     if (![header isKindOfClass:UIView.class] || ![bar isKindOfClass:UINavigationBar.class]) return;
     UINavigationItem *item = ((UINavigationBar *)bar).items.firstObject;
+    if (((UIView *)bar).window) OWSearchMark(OWSearchBarInWindow);
     if (!item || item.titleView == header) return;
     item.titleView = header;
     item.title = nil;
@@ -78,7 +116,8 @@ static void OWSearchReport(UIViewController *controller, NSString *note) {
     [out appendFormat:@"field=%@\n", OWSearchBrief(OWSearchGet(header, @"searchField"))];
     OWSearchTree(controller.view.window.rootViewController ?: controller, 0, out);
     OWSearchDump(controller.view.window ?: controller.view, 0, out);
-    UIPasteboard.generalPasteboard.string = out;
+    CFPreferencesSetAppValue(kOWSearchText, (__bridge CFStringRef)out, CFSTR("com.apple.Spotlight"));
+    CFPreferencesAppSynchronize(CFSTR("com.apple.Spotlight"));
 }
 
 static UINavigationBar *OWSearchBar(UIView *view, NSInteger depth) {
@@ -94,6 +133,7 @@ static UINavigationBar *OWSearchBar(UIView *view, NSInteger depth) {
 static void OWSearchForce(UIViewController *controller) {
     UIView *header = OWSearchGet(controller, @"headerView");
     if (![header isKindOfClass:UIView.class] || !controller.viewIfLoaded.window) return;
+    OWSearchMark(OWSearchForced);
     UINavigationBar *bar = OWSearchBar(controller.view.window, 8);
     UINavigationItem *item = bar.items.firstObject ?: controller.navigationItem;
     if (item.titleView != header) item.titleView = header;
@@ -105,6 +145,7 @@ static void OWSearchForce(UIViewController *controller) {
 
 %hook SPUINavigationBar
 - (void)setHeader:(id)header {
+    OWSearchMark(OWSearchHeaderSet);
     %orig;
     OWSearchPlace((id)self);
 }
@@ -124,12 +165,14 @@ static void OWSearchForce(UIViewController *controller) {
 
 %hook SPUIDefaults
 + (BOOL)bottomSearchFieldEnabled {
+    OWSearchMark(OWSearchAskedBottom);
     return NO;
 }
 %end
 
 %hook SUIUtilities
 + (BOOL)isSearchFieldConsistencyEnabled {
+    OWSearchMark(OWSearchAskedSame);
     return NO;
 }
 %end
@@ -137,6 +180,7 @@ static void OWSearchForce(UIViewController *controller) {
 %hook SPUISearchViewController
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
+    OWSearchMark(OWSearchAppeared);
     __weak UIViewController *weakSelf = (UIViewController *)(id)self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4), dispatch_get_main_queue(), ^{
         UIViewController *controller = weakSelf;
@@ -144,15 +188,18 @@ static void OWSearchForce(UIViewController *controller) {
     });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         UIViewController *controller = weakSelf;
-        // поиск уже закрыт — проверять нечего
-        if (!controller.viewIfLoaded.window || controller.view.window.hidden) return;
+        if (!controller) return;
+        if (OWSearchGet(controller, @"headerView")) OWSearchMark(OWSearchHasHeader);
+        BOOL seen = OWSearchFieldSeen(controller);
+        if (seen) OWSearchMark(OWSearchFieldVisible);
         static NSInteger misses;
-        if (OWSearchFieldSeen(controller)) {
-            misses = 0;
-            return;
-        }
-        ++misses;
-        OWSearchReport(controller, [NSString stringWithFormat:@"field not seen %ld", (long)misses]);
+        // поиск уже закрыт — неудачу не считаем
+        BOOL closed = !controller.viewIfLoaded.window || controller.view.window.hidden;
+        if (seen) misses = 0;
+        else if (!closed) ++misses;
+        // подробности пишутся при каждом открытии: поле может считаться видимым и не быть им
+        OWSearchReport(controller, [NSString stringWithFormat:@"seen=%d closed=%d misses=%ld", seen, closed, (long)misses]);
+        if (seen || closed) return;
         // отступаем только после трёх неудач подряд: поиск могли закрыть во время проверки
         if (misses < 3) return;
         [NSUserDefaults.standardUserDefaults setBool:YES forKey:kOWSearchBroken];
@@ -166,12 +213,27 @@ static void OWSearchForce(UIViewController *controller) {
 
 %ctor {
     if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.Spotlight"]) return;
-    if ([NSUserDefaults.standardUserDefaults boolForKey:kOWSearchBroken]) return;
+    notify_register_check(kOWSearchState, &sSearchToken);
+    if ([NSUserDefaults.standardUserDefaults boolForKey:kOWSearchBroken]) {
+        OWSearchMark(OWSearchLoaded | OWSearchGaveUp);
+        return;
+    }
+    OWSearchMark(OWSearchLoaded);
+    // после отступления подробности последней неудачи остаются, поэтому заглушка пишется только здесь
+    CFPreferencesSetAppValue(kOWSearchText, CFSTR("search: loaded, not opened yet"), CFSTR("com.apple.Spotlight"));
+    CFPreferencesAppSynchronize(CFSTR("com.apple.Spotlight"));
     for (NSString *name in @[@"SpotlightUIShared", @"SpotlightUI", @"SpotlightUIInternal"]) {
         NSString *path = [NSString stringWithFormat:@"/System/Library/PrivateFrameworks/%@.framework/%@", name, name];
         dlopen(path.fileSystemRepresentation, RTLD_NOW);
     }
+    if (NSClassFromString(@"SPUIDefaults")) OWSearchMark(OWSearchDefaults);
+    if (NSClassFromString(@"SUIUtilities")) OWSearchMark(OWSearchUtilities);
+    if (NSClassFromString(@"SPUISearchViewController")) OWSearchMark(OWSearchController);
+    if (NSClassFromString(@"SPUINavigationBar")) OWSearchMark(OWSearchBarClass);
     // выключать только вместе: по одному переключатели дают пустой экран поиска
     if (NSClassFromString(@"SPUIDefaults") && NSClassFromString(@"SUIUtilities")
-        && NSClassFromString(@"SPUISearchViewController") && NSClassFromString(@"SPUINavigationBar")) %init(OWSearch);
+        && NSClassFromString(@"SPUISearchViewController") && NSClassFromString(@"SPUINavigationBar")) {
+        OWSearchMark(OWSearchHooked);
+        %init(OWSearch);
+    }
 }
