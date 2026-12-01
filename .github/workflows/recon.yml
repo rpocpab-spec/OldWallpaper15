@@ -3869,7 +3869,7 @@ jobs:
           } | head -c 600000 >> "$GITHUB_STEP_SUMMARY"
           true
       - name: route toggle
-        if: always()
+        if: false
         run: |
           set +e; set -u
           if [ "${{ matrix.ios }}" != "13.4.1" ]; then exit 0; fi
@@ -3886,4 +3886,28 @@ jobs:
             while IFS= read -r m; do one "$m" 220; done < r.m
             echo '~~~'
           } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
+          true
+      - name: airplay package
+        if: always()
+        run: |
+          set +e; set -u
+          if [ "${{ matrix.ios }}" != "13.4.1" ]; then exit 0; fi
+          cd w
+          URL=https://updates.cdn-apple.com/2020SpringFCS/fullrestores/061-95978/54ED926A-AF63-4377-BEC4-F371ADA9D816/iPhone12,8_13.4.1_17E8258_Restore.ipsw
+          curl -fsSL --retry 3 -o fw.ipsw "$URL"
+          DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1, $4}' | sort -n | tail -1 | awk '{print $2}')
+          rm -rf fs; unzip -q fw.ipsw "$DMG" -d fs && rm fw.ipsw
+          mkdir -p mnt
+          hdiutil attach "fs/$DMG" -mountpoint "$PWD/mnt" -nobrowse -readonly || exit 1
+          C=mnt/System/Library/PrivateFrameworks/MediaControls.framework/AudioRoutingControl-Dark.ca
+          {
+            echo "### airplay package"; echo '~~~'
+            ls -lR "$C"
+            wc -c "$C/main.caml"; cat "$C/index.xml"
+            sed -E 's/(d|path)="[^"]{200,}"/\1="..."/g' "$C/main.caml" | cut -c1-260 | head -c 60000
+            for f in "$C"/assets/*.png; do echo "$f"; sips -g pixelWidth -g pixelHeight "$f" | tail -2; done
+            echo '~~~'
+          } | head -c 90000 >> "$GITHUB_STEP_SUMMARY"
+          hdiutil detach "$PWD/mnt" || true
+          rm -rf fs
           true
