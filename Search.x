@@ -1,17 +1,16 @@
-// iOS 13: поле Search стоит сверху. В iOS 17 его место выбирают два переключателя внутри Spotlight:
-// +[SPUIDefaults bottomSearchFieldEnabled] (на телефонах «да») и системная функция
-// +[SUIUtilities isSearchFieldConsistencyEnabled]. Нижнее «объединённое» поле строится, если включён
-// хотя бы один, поэтому в 1.6.8, где выключался только первый, поле пропадало. С обоими выключенными
-// Spotlight идёт по ветке с верхней панелью. Но в этой ветке iOS 17 поле создаёт и никуда не ставит:
-// -[SPUINavigationBar setHeader:] и pushNavigationItem:animated: вызывают setTitleView: только при
-// включённой единой схеме, поэтому в 1.7.2 был виден один блюр. Ставим поле в панель сами.
+// iOS 13: поле Search стоит сверху. В iOS 17 на телефоне его показывает
+// SPUIUnifiedFieldViewController (SpotlightUIInternal): берёт headerView у поиска и привязывает
+// низ поля к верху клавиатуры (keyboardLayoutGuide, приоритет 999; ещё ниже 16 pt от края не
+// опускается). Версии до 1.7.7 переключали Spotlight на ветку с верхней панелью, которой на
+// телефонах Apple не пользуется, и поиск оставался одним блюром. Теперь системный поиск работает
+// как есть, меняется только привязка поля, фон под ним, «Cancel» и отступы результатов.
 #import <UIKit/UIKit.h>
 #import <objc/message.h>
 #import <dlfcn.h>
 #import <notify.h>
 
 // страховка: если поле на экране так и не появилось, твик отступает до следующей версии
-static NSString *const kOWSearchBroken = @"OWSearchTopFailed177";
+static NSString *const kOWSearchBroken = @"OWSearchTopFailed178";
 
 // Из Spotlight буфер обмена недоступен, поэтому сведения идут в отчёт из настроек твика:
 // отметки — через состояние уведомления, подробности — через настройки Spotlight.
@@ -21,18 +20,16 @@ static int sSearchToken = NOTIFY_TOKEN_INVALID;
 static uint64_t sSearchFlags;
 
 enum {
-    OWSearchLoaded = 1, OWSearchGaveUp = 2, OWSearchDefaults = 4, OWSearchUtilities = 8,
-    OWSearchController = 16, OWSearchBarClass = 32, OWSearchHooked = 64, OWSearchAppeared = 128,
-    OWSearchHeaderSet = 256, OWSearchAskedBottom = 512, OWSearchAskedSame = 1024,
-    OWSearchHasHeader = 2048, OWSearchHasField = 4096, OWSearchFieldInWindow = 8192,
-    OWSearchFieldVisible = 16384, OWSearchForced = 32768, OWSearchBarInWindow = 65536,
+    OWSearchLoaded = 1, OWSearchGaveUp = 2, OWSearchFieldClass = 4, OWSearchHooked = 8,
+    OWSearchInit = 16, OWSearchMoved = 32, OWSearchNoConstraint = 64, OWSearchAppeared = 128,
+    OWSearchFieldVisible = 256,
 };
 
 // След по шагам и защита от падения: отметки пишутся в настройки Spotlight и переживают его
 // гибель. Если дважды после установки поля Spotlight не прожил и пяти секунд, при следующем
 // запуске остаётся стандартный поиск.
-static CFStringRef const kOWSearchTrail = CFSTR("OWSearchTrail177");
-static NSString *const kOWSearchPending = @"OWSearchPending177";
+static CFStringRef const kOWSearchTrail = CFSTR("OWSearchTrail178");
+static NSString *const kOWSearchPending = @"OWSearchPending178";
 
 static void OWSearchStep(NSString *step) {
     static NSMutableSet *done;
@@ -89,34 +86,6 @@ static id OWSearchGet(id target, NSString *name) {
     return ((id (*)(id, SEL))objc_msgSend)(target, selector);
 }
 
-static BOOL OWSearchFieldSeen(UIViewController *controller) {
-    id field = OWSearchGet(OWSearchGet(controller, @"headerView"), @"searchField");
-    if (![field isKindOfClass:UIView.class]) return NO;
-    UIView *view = field;
-    OWSearchMark(OWSearchHasField | (view.window ? OWSearchFieldInWindow : 0));
-    if (!view.window || view.bounds.size.height < 10 || view.bounds.size.width < 100) return NO;
-    for (UIView *up = view; up; up = up.superview)
-        if (up.hidden || up.alpha < 0.05) return NO;
-    CGRect frame = [view convertRect:view.bounds toView:nil];
-    return CGRectIntersectsRect(frame, view.window.bounds);
-}
-
-// поле ставится в первый (корневой, поисковый) элемент панели: на открытых из поиска карточках
-// остаются обычные заголовок и кнопка «Назад»
-static void OWSearchPlace(id bar) {
-    id header = OWSearchGet(bar, @"header");
-    if (![header isKindOfClass:UIView.class] || ![bar isKindOfClass:UINavigationBar.class]) return;
-    UINavigationItem *item = ((UINavigationBar *)bar).items.firstObject;
-    if (((UIView *)bar).window) OWSearchMark(OWSearchBarInWindow);
-    if (!item || item.titleView == header) return;
-    OWSearchArm();
-    OWSearchStep(@"place");
-    item.titleView = header;
-    OWSearchStep(@"placed");
-    item.title = nil;
-    item.hidesBackButton = YES;
-}
-
 static NSString *OWSearchBrief(id object) {
     if (!object) return @"-";
     if (![object isKindOfClass:UIView.class]) return NSStringFromClass([object class]);
@@ -137,122 +106,149 @@ static void OWSearchDump(UIView *view, NSInteger depth, NSMutableString *out) {
     for (UIView *sub in view.subviews) OWSearchDump(sub, depth + 1, out);
 }
 
-static void OWSearchTree(UIViewController *controller, NSInteger depth, NSMutableString *out) {
-    [out appendFormat:@"%*sVC %@ nav=%@\n", (int)depth, "", NSStringFromClass([controller class]),
-        OWSearchBrief(controller.navigationController)];
-    if (depth >= 6) return;
-    for (UIViewController *child in controller.childViewControllers) OWSearchTree(child, depth + 1, out);
-}
-
-// отчёт без текста запросов и результатов: только названия видов и их размеры
-static void OWSearchReport(UIViewController *controller, NSString *note) {
-    UIView *header = OWSearchGet(controller, @"headerView");
-    NSMutableString *out = [NSMutableString stringWithFormat:@"OW15 search, iOS %@, %@\n",
-        UIDevice.currentDevice.systemVersion, note];
-    [out appendFormat:@"headerView=%@ in=%@\n", OWSearchBrief(header),
-        [header isKindOfClass:UIView.class] ? OWSearchBrief(((UIView *)header).superview) : @"-"];
-    [out appendFormat:@"field=%@\n", OWSearchBrief(OWSearchGet(header, @"searchField"))];
-    OWSearchTree(controller.view.window.rootViewController ?: controller, 0, out);
-    OWSearchDump(controller.view.window ?: controller.view, 0, out);
-    CFPreferencesSetAppValue(kOWSearchText, (__bridge CFStringRef)out, CFSTR("com.apple.Spotlight"));
+static void OWSearchWrite(NSString *text) {
+    CFPreferencesSetAppValue(kOWSearchText, (__bridge CFStringRef)text, CFSTR("com.apple.Spotlight"));
     CFPreferencesAppSynchronize(CFSTR("com.apple.Spotlight"));
 }
 
-static UINavigationBar *OWSearchBar(UIView *view, NSInteger depth) {
-    if ([view isKindOfClass:UINavigationBar.class]) return (UINavigationBar *)view;
-    if (depth > 0) for (UIView *sub in view.subviews) {
-        UINavigationBar *found = OWSearchBar(sub, depth - 1);
-        if (found) return found;
-    }
-    return nil;
+static UIView *OWSearchView(id target, NSString *name) {
+    id view = OWSearchGet(target, name);
+    return [view isKindOfClass:UIView.class] ? view : nil;
 }
 
-// запасной путь: система панели поле не отдала — берём его у самого поиска
-static void OWSearchForce(UIViewController *controller) {
-    UIView *header = OWSearchGet(controller, @"headerView");
-    if (![header isKindOfClass:UIView.class] || !controller.viewIfLoaded.window) return;
-    OWSearchMark(OWSearchForced);
-    UINavigationBar *bar = OWSearchBar(controller.view.window, 8);
-    UINavigationItem *item = bar.items.firstObject ?: controller.navigationItem;
-    if (item.titleView != header) item.titleView = header;
-    if (bar.hidden) bar.hidden = NO;
-    [bar setNeedsLayout];
+// отчёт без текста запросов и результатов: только названия видов и их размеры
+static void OWSearchReport(UIViewController *controller) {
+    UIView *header = OWSearchView(controller, @"searchHeader");
+    NSMutableString *out = [NSMutableString stringWithFormat:@"OW15 search, iOS %@\n",
+        UIDevice.currentDevice.systemVersion];
+    [out appendFormat:@"header=%@\n", OWSearchBrief(header)];
+    [out appendFormat:@"field=%@\n", OWSearchBrief(OWSearchGet(header, @"searchField"))];
+    OWSearchDump(controller.view.window ?: controller.view, 0, out);
+    OWSearchWrite(out);
+}
+
+static BOOL OWSearchLandscape(id header) {
+    id field = OWSearchGet(header, @"searchField");
+    SEL selector = NSSelectorFromString(@"needsLandscapeHeight");
+    if (![field respondsToSelector:selector]) return NO;
+    return ((BOOL (*)(id, SEL))objc_msgSend)(field, selector);
+}
+
+// поле переехало наверх: только тогда меняются отступы и фон
+static BOOL sSearchTop;
+
+static void OWSearchMove(UIViewController *controller) {
+    UIView *header = OWSearchView(controller, @"searchHeader");
+    UIView *root = controller.viewIfLoaded;
+    if (!root || header.superview != root) return;
+    NSLayoutConstraint *toKeyboard = nil;
+    for (NSLayoutConstraint *c in root.constraints) {
+        id other = c.firstItem == header ? c.secondItem : (c.secondItem == header ? c.firstItem : nil);
+        if (!c.active || c.firstAttribute != NSLayoutAttributeBottom || ![other isKindOfClass:UILayoutGuide.class]) continue;
+        if (other == root.keyboardLayoutGuide) toKeyboard = c;
+    }
+    if (!toKeyboard) {
+        // привязка не нашлась — поле остаётся внизу, как в системе
+        OWSearchMark(OWSearchNoConstraint);
+        return;
+    }
+    OWSearchStep(@"move");
+    toKeyboard.active = NO;
+    [header.topAnchor constraintEqualToAnchor:root.safeAreaLayoutGuide.topAnchor].active = YES;
+    sSearchTop = YES;
+    OWSearchMark(OWSearchMoved);
+    OWSearchStep(@"moved");
 }
 
 %group OWSearch
 
-%hook SPUINavigationBar
-- (void)setHeader:(id)header {
-    OWSearchMark(OWSearchHeaderSet);
-    OWSearchStep(@"setHeader");
-    %orig;
-    OWSearchStep(@"setHeaderDone");
-    OWSearchPlace((id)self);
+%hook SPUIUnifiedFieldViewController
+
+- (id)initWithNavigationController:(id)navigation {
+    OWSearchStep(@"init");
+    OWSearchArm();
+    id controller = %orig;
+    OWSearchMark(OWSearchInit);
+    OWSearchStep(@"initDone");
+    OWSearchMove(controller);
+    return controller;
 }
-- (void)pushNavigationItem:(id)item animated:(BOOL)animated {
+
+- (void)viewDidLayoutSubviews {
     %orig;
-    OWSearchPlace((id)self);
+    if (!sSearchTop) return;
+    UIViewController *controller = (UIViewController *)(id)self;
+    UIView *root = controller.view;
+    UIView *header = OWSearchView(controller, @"searchHeader");
+    if (header.superview != root) return;
+    // подложка клавиатуры тянулась от поля вниз и накрыла бы весь экран
+    UIView *keyboard = OWSearchView(controller, @"keyboardVisualEffectView");
+    CGFloat top = CGRectGetMinY(root.keyboardLayoutGuide.layoutFrame);
+    keyboard.frame = CGRectMake(0, top, root.bounds.size.width, MAX(root.bounds.size.height - top, 0));
+    // размытие под строкой состояния продлевается под поле
+    UIView *blur = OWSearchView(controller, @"topBlur");
+    blur.frame = CGRectMake(0, 0, root.bounds.size.width, CGRectGetMaxY(header.frame));
+    if (root.subviews.lastObject != header) [root bringSubviewToFront:header];
 }
-- (void)didMoveToWindow {
+
+- (void)viewDidAppear:(BOOL)animated {
     %orig;
-    OWSearchPlace((id)self);
+    OWSearchStep(@"didAppear");
+    OWSearchMark(OWSearchAppeared);
+    UIView *shown = OWSearchView(self, @"searchHeader");
+    SEL cancel = NSSelectorFromString(@"showCancelButton:animated:");
+    if (sSearchTop && [shown respondsToSelector:cancel])
+        ((void (*)(id, SEL, BOOL, BOOL))objc_msgSend)(shown, cancel, YES, NO);
+    __weak UIViewController *weakSelf = (UIViewController *)(id)self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        UIViewController *controller = weakSelf;
+        if (!controller.viewIfLoaded.window) return;
+        UIView *header = OWSearchView(controller, @"searchHeader");
+        if (header.window && header.bounds.size.height > 10) OWSearchMark(OWSearchFieldVisible);
+        OWSearchReport(controller);
+    });
 }
-- (void)layoutSubviews {
-    OWSearchPlace((id)self);
-    %orig;
-}
+
 %end
 
-%hook SPUIDefaults
-+ (BOOL)bottomSearchFieldEnabled {
-    OWSearchMark(OWSearchAskedBottom);
-    return NO;
-}
-%end
-
-%hook SUIUtilities
-+ (BOOL)isSearchFieldConsistencyEnabled {
-    OWSearchMark(OWSearchAskedSame);
-    return NO;
+// системный отступ вниз на высоту поля становится отступом сверху
+%hook SPUINavigationController
+- (void)setAdditionalSafeAreaInsets:(UIEdgeInsets)insets {
+    if (sSearchTop && insets.bottom > 0 && insets.top == 0) {
+        insets.top = insets.bottom;
+        insets.bottom = 0;
+    }
+    %orig(insets);
 }
 %end
 
 %hook SPUISearchViewController
-- (void)viewWillAppear:(BOOL)animated {
-    OWSearchStep(@"willAppear");
-    OWSearchArm();
-    %orig;
-    OWSearchStep(@"willAppearDone");
+- (void)setAdditionalKeyboardHeight:(double)height {
+    %orig(sSearchTop ? 0 : height);
 }
-- (void)viewDidAppear:(BOOL)animated {
-    OWSearchStep(@"didAppear");
+%end
+
+// отступы и «Cancel» — как в SPUISearchHeader iOS 13.4.1 на телефоне
+%hook SPUISearchHeader
+- (double)topPadding {
+    return OWSearchLandscape(self) ? 7 : 4;
+}
+- (double)bottomPadding {
+    return OWSearchLandscape(self) ? 7 : 8;
+}
+// при нижнем поле iOS 17 кнопку не показывает; в 13.4.1 она следует за аргументом
+- (void)showCancelButton:(BOOL)show animated:(BOOL)animated {
     %orig;
-    OWSearchMark(OWSearchAppeared);
-    __weak UIViewController *weakSelf = (UIViewController *)(id)self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4), dispatch_get_main_queue(), ^{
-        UIViewController *controller = weakSelf;
-        if (controller && !OWSearchFieldSeen(controller)) OWSearchForce(controller);
-    });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        UIViewController *controller = weakSelf;
-        if (!controller) return;
-        if (OWSearchGet(controller, @"headerView")) OWSearchMark(OWSearchHasHeader);
-        BOOL seen = OWSearchFieldSeen(controller);
-        if (seen) OWSearchMark(OWSearchFieldVisible);
-        static NSInteger misses;
-        // поиск уже закрыт — неудачу не считаем
-        BOOL closed = !controller.viewIfLoaded.window || controller.view.window.hidden;
-        if (seen) misses = 0;
-        else if (!closed) ++misses;
-        // подробности пишутся при каждом открытии: поле может считаться видимым и не быть им
-        OWSearchReport(controller, [NSString stringWithFormat:@"seen=%d closed=%d misses=%ld", seen, closed, (long)misses]);
-        if (seen || closed) return;
-        // отступаем только после трёх неудач подряд: поиск могли закрыть во время проверки
-        if (misses < 3) return;
-        [NSUserDefaults.standardUserDefaults setBool:YES forKey:kOWSearchBroken];
-        [NSUserDefaults.standardUserDefaults synchronize];
-        exit(0);   // Spotlight запустится заново уже со стандартным поиском
-    });
+    if (!sSearchTop) return;
+    id field = OWSearchGet(self, @"searchFieldTrailingConstraint");
+    id cancel = OWSearchGet(self, @"cancelButtonTrailingConstraint");
+    UIView *button = OWSearchView(self, @"cancelButton");
+    if (![field isKindOfClass:NSLayoutConstraint.class] || ![cancel isKindOfClass:NSLayoutConstraint.class] || !button) return;
+    NSLayoutConstraint *off = show ? field : cancel, *on = show ? cancel : field;
+    off.active = NO;
+    on.active = YES;
+    button.alpha = show ? 1 : 0;
+    [(UIView *)(id)self layoutIfNeeded];
 }
 %end
 
@@ -274,21 +270,13 @@ static void OWSearchForce(UIViewController *controller) {
         return;
     }
     OWSearchStep(@"launch");
-    // после отступления подробности последней неудачи остаются, поэтому заглушка пишется только здесь
-    CFPreferencesSetAppValue(kOWSearchText, CFSTR("search: loaded, not opened yet"), CFSTR("com.apple.Spotlight"));
-    CFPreferencesAppSynchronize(CFSTR("com.apple.Spotlight"));
+    OWSearchWrite(@"search: loaded, not opened yet");
     for (NSString *name in @[@"SpotlightUIShared", @"SpotlightUI", @"SpotlightUIInternal"]) {
         NSString *path = [NSString stringWithFormat:@"/System/Library/PrivateFrameworks/%@.framework/%@", name, name];
         dlopen(path.fileSystemRepresentation, RTLD_NOW);
     }
-    if (NSClassFromString(@"SPUIDefaults")) OWSearchMark(OWSearchDefaults);
-    if (NSClassFromString(@"SUIUtilities")) OWSearchMark(OWSearchUtilities);
-    if (NSClassFromString(@"SPUISearchViewController")) OWSearchMark(OWSearchController);
-    if (NSClassFromString(@"SPUINavigationBar")) OWSearchMark(OWSearchBarClass);
-    // выключать только вместе: по одному переключатели дают пустой экран поиска
-    if (NSClassFromString(@"SPUIDefaults") && NSClassFromString(@"SUIUtilities")
-        && NSClassFromString(@"SPUISearchViewController") && NSClassFromString(@"SPUINavigationBar")) {
-        OWSearchMark(OWSearchHooked);
-        %init(OWSearch);
-    }
+    if (!NSClassFromString(@"SPUIUnifiedFieldViewController") || !NSClassFromString(@"SPUISearchHeader")
+        || !NSClassFromString(@"SPUINavigationController") || !NSClassFromString(@"SPUISearchViewController")) return;
+    OWSearchMark(OWSearchFieldClass | OWSearchHooked);
+    %init(OWSearch);
 }
