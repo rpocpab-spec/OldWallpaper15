@@ -26,12 +26,12 @@ jobs:
           cat > t.m <<'M'
           #import <UIKit/UIKit.h>
           #include <dlfcn.h>
+          #import <objc/message.h>
           @interface NSObject (OWCatalog)
           - (instancetype)initWithURL:(NSURL *)url error:(NSError **)error;
           - (id)namedVectorGlyphWithName:(NSString *)name scaleFactor:(double)scale deviceIdiom:(long long)idiom
                          layoutDirection:(long long)direction glyphSize:(long long)size glyphWeight:(long long)weight
                           glyphPointSize:(double)points appearanceName:(NSString *)appearance;
-          - (CGImageRef)image;
           @end
           static NSData *mask(CGImageRef image) {
               if (!image) return nil;
@@ -78,7 +78,7 @@ jobs:
                   for (long long size = 2; size >= 0 && !old; size--) {
                       id glyph = [car namedVectorGlyphWithName:name scaleFactor:2 deviceIdiom:0 layoutDirection:0
                                                      glyphSize:size glyphWeight:4 glyphPointSize:60 appearanceName:nil];
-                      old = [glyph image];
+                      if (glyph) old = ((CGImageRef (*)(id, SEL))objc_msgSend)(glyph, sel_registerName("image"));
                   }
                   NSData *truth = mask(old), *system = mask(draw([UIImage systemImageNamed:name withConfiguration:k]));
                   printf("\n== %s: catalog13-vs-system %.3f\n", name.UTF8String, diff(truth, system));
