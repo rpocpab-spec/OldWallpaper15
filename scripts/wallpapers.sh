@@ -111,16 +111,10 @@ cp "$WORK/mnt/System/Library/PrivateFrameworks/Preferences.framework/iconCache@2
 # плитка «Dynamic» в выборе обоев, вариант для экрана 4,7 дюйма
 mkdir -p "$OUT/Dynamic"
 cp "$WORK/mnt/System/Library/ProceduralWallpaper/ProceduralWallpapers.bundle/NewBokeh-Dark-Mixed_thumb-667h.png" "$OUT/Dynamic/tile.png"
-# динамические обои iOS 13: цвета каждого варианта (*.bokehScene), картинки кружков и фонов
+# динамические обои iOS 13: картинки кружков (файлов с цветами вариантов в прошивке нет)
 mkdir -p "$OUT/Bokeh"
-PROC="$WORK/mnt/System/Library/ProceduralWallpaper/ProceduralWallpapers.bundle"
-find "$WORK/mnt/System/Library" -type f \( -name '*.bokehScene' -o -name 'bokehCircle*.png' \) -exec cp {} "$OUT/Bokeh/" \;
-find "$PROC" -type f \( -name '*.png' -o -name '*.jpg' \) ! -name '*_thumb*' -exec cp {} "$OUT/Bokeh/" \;
-# в журнал сборки: что есть в наборе динамических обоев и что взято
-find "$PROC" ! -path '*.lproj*' | sed "s|$PROC|bundle|" | head -80
-ls -l "$OUT/Bokeh"
-find "$WORK/mnt" -iname '*bokeh*' 2>/dev/null | sed "s|$WORK/mnt||" | head -80
-for f in bokehCircle.png bokehCircle_20.png; do
+find "$WORK/mnt/System/Library" -type f -name 'bokehCircle*.png' -exec cp {} "$OUT/Bokeh/" \;
+for f in bokehCircle{,_2,_4,_6,_12,_15,_20}.png; do
     [ -f "$OUT/Bokeh/$f" ] || { echo "missing $f" >&2; exit 1; }
 done
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
