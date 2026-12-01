@@ -3330,6 +3330,7 @@ jobs:
           true
 
       - name: camera, phone and control center survey
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -3379,4 +3380,51 @@ jobs:
           } | head -c 90000 >> "$GITHUB_STEP_SUMMARY"
           hdiutil detach "$PWD/mnt" || true
           rm -rf fs
+          true
+
+      - name: who presents media controls in 13.4.1
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          cat > who.py <<'PY'
+          import mmap, struct, sys, bisect
+          f = open(sys.argv[1], 'rb')
+          m = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+          mo, mc, io, ic = struct.unpack_from('<IIII', m, 16)
+          maps = [struct.unpack_from('<QQQ', m, mo + 32 * i) for i in range(mc)]
+          imgs = []
+          for i in range(ic):
+              a = struct.unpack_from('<Q', m, io + 32 * i)[0]
+              po = struct.unpack_from('<I', m, io + 32 * i + 24)[0]
+              imgs.append((a, m[po:m.find(b'\0', po)].decode()))
+          imgs.sort()
+          starts = [a for a, _ in imgs]
+          seen = set()
+          for needle in (b'PresentMediaControls', b'MediaRemoteUI', b'MRPlatterViewController', b'RemoteMediaControls', b'MediaControlsViewService', b'RoutePickerViewService'):
+              at = m.find(needle)
+              n = 0
+              while at >= 0 and n < 400:
+                  for a, size, fo in maps:
+                      if fo <= at < fo + size:
+                          va = a + at - fo
+                          name = imgs[bisect.bisect_right(starts, va) - 1][1]
+                          b = m.rfind(b'\0', 0, at) + 1
+                          e = m.find(b'\0', at)
+                          row = (name.split('/')[-1], m[b:e][:110].decode('latin1'))
+                          if row not in seen:
+                              seen.add(row)
+                              print(*row)
+                  n += 1
+                  at = m.find(needle, at + 1)
+          PY
+          {
+            echo "### who presents"; echo '~~~'
+            python3 who.py "$D" | head -150
+            for n in SpringBoard SpringBoardUIServices MediaRemote MediaControls; do
+              ipsw class-dump "$D" /System/Library/PrivateFrameworks/$n.framework/$n > $n.h 2>/dev/null
+              echo "== $n"; grep -E '^@interface [A-Za-z0-9_]*(MediaControls|Rout|NowPlaying)[A-Za-z0-9_]*' $n.h | sed -E 's/<.*//' | cut -c1-120 | head -50
+            done
+            echo '~~~'
+          } | head -c 100000 >> "$GITHUB_STEP_SUMMARY"
           true
