@@ -2817,7 +2817,7 @@ jobs:
           rm -rf fs
 
       - name: dnd notification bundle code
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           mkdir -p w && cd w
@@ -2840,3 +2840,52 @@ jobs:
           } | head -c 90000 >> "$GITHUB_STEP_SUMMARY"
           hdiutil detach "$PWD/mnt" || true
           rm -rf fs
+
+      - name: who builds the dnd notification
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          cat > who.py <<'PY'
+          import mmap, struct, sys, bisect
+          f = open(sys.argv[1], 'rb')
+          m = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+          mo, mc, io, ic = struct.unpack_from('<IIII', m, 16)
+          maps = [struct.unpack_from('<QQQ', m, mo + 32 * i) for i in range(mc)]
+          imgs = []
+          for i in range(ic):
+              a = struct.unpack_from('<Q', m, io + 32 * i)[0]
+              po = struct.unpack_from('<I', m, io + 32 * i + 24)[0]
+              imgs.append((a, m[po:m.find(b'\0', po)].decode()))
+          imgs.sort()
+          starts = [a for a, _ in imgs]
+          found = []
+          for needle in (b'DND_NOTIFICATION', b'com.apple.donotdisturb.basic'):
+              at = m.find(needle)
+              n = 0
+              while at >= 0 and n < 80:
+                  for a, size, fo in maps:
+                      if fo <= at < fo + size:
+                          va = a + at - fo
+                          name = imgs[bisect.bisect_right(starts, va) - 1][1]
+                          b = m.rfind(b'\0', 0, at) + 1
+                          e = m.find(b'\0', at)
+                          print(hex(va), name, m[b:e][:90].decode('latin1'), file=sys.stderr)
+                          if name not in found:
+                              found.append(name)
+                  n += 1
+                  at = m.find(needle, at + 1)
+          print('\n'.join(found))
+          PY
+          {
+            echo "### dndwho-13"; echo '~~~'
+            python3 who.py "$D" 2>&1 > imgs.txt | head -170
+            echo "== images"; cat imgs.txt
+            for B in $(grep -vE 'CoverSheet|UserNotificationsUIKit' imgs.txt | head -4); do
+              echo "== code of $B"
+              ipsw dyld disass "$D" --image "$B" < /dev/null 2>/dev/null > img.s
+              wc -l img.s
+              awk '/^[^ 0\t].*:$/ { if (hit) printf "%s", buf; buf = $0 "\n"; hit = 0; next } { if (/;/) buf = buf $0 "\n"; if (/DND_NOTIFICATION|donotdisturb\.basic|[Aa]ttachment|setIcon|iconNamed|moon|imageNamed|[Tt]humbnail/) hit = 1 } END { if (hit) printf "%s", buf }' img.s | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | cut -c1-150 | head -700
+            done
+            echo '~~~'
+          } | head -c 300000 >> "$GITHUB_STEP_SUMMARY"
