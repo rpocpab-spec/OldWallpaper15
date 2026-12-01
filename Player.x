@@ -898,6 +898,8 @@ static void OWRound(UIView *view) {
 %end
 
 %ctor {
+    // в Spotlight твик нужен только для поля поиска
+    if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.Spotlight"]) return;
     notify_register_check("com.local.oldwallpaper15.player", &sPlayerToken);
     if (NSClassFromString(@"CSAdjunctItemView")) %init(OWPlatter);
     if (!NSClassFromString(@"MRULockscreenViewController")) return;
