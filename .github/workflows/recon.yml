@@ -4995,7 +4995,7 @@ jobs:
           rm -rf fs
           true
       - name: phone symbol names
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -5042,7 +5042,7 @@ jobs:
           } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
           true
       - name: wallpaper plate
-        if: always()
+        if: false
         run: |
           set +e; set -u
           [ "${{ matrix.ios }}" = "13.4.1" ] || exit 0
@@ -5120,4 +5120,49 @@ jobs:
           } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
           hdiutil detach "$PWD/mnt" || true
           rm -rf fs
+          true
+      - name: banner grabber
+        if: always()
+        run: |
+          set +e; set -u
+          [ "${{ matrix.ios }}" = "13.4.1" ] || exit 0
+          cd w; . ./lib.sh
+          python3 - <<'PY'
+          s = open('annotate.py').read()
+          a = s.index("f = open(sys.argv[1], 'rb')")
+          b = s.index("def sext")
+          new = """import glob
+          maps = []
+          for path in sorted(glob.glob(sys.argv[1] + '*')):
+              if path.endswith(('.map', '.symbols', '.atlas')):
+                  continue
+              h = open(path, 'rb')
+              head = h.read(32)
+              if not head.startswith(b'dyld_v1'):
+                  continue
+              off, count = struct.unpack_from('<II', head, 16)
+              h.seek(off)
+              for _ in range(count):
+                  a, size, fo = struct.unpack('<QQQ', h.read(24))
+                  h.read(8)
+                  maps.append((a, size, fo, h))
+          def read(addr, n):
+              for a, size, fo, h in maps:
+                  if a <= addr and addr + n <= a + size:
+                      h.seek(fo + addr - a)
+                      return h.read(n)
+          """
+          open('annotate.py', 'w').write(s[:a] + new + s[b:])
+          PY
+          P=/System/Library/PrivateFrameworks
+          : > all.h
+          for fw in $P/UserNotificationsUIKit.framework/UserNotificationsUIKit $P/PlatterKit.framework/PlatterKit; do
+            ipsw class-dump "$D" $fw < /dev/null 2>/dev/null >> all.h
+          done
+          {
+            echo "### banner grabber ${{ matrix.ios }}"; echo '~~~'
+            methods all.h | grep -i grabber > u.txt; cat u.txt
+            while IFS= read -r s; do echo "=== $s"; dis13 "$s" < /dev/null | head -260; done < u.txt | head -c 200000
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
           true
