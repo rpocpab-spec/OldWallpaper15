@@ -135,7 +135,7 @@ jobs:
           SH
 
       - name: Mount iOS 13 filesystem
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set -u
           cd w
@@ -1217,7 +1217,7 @@ jobs:
 
 
       - name: iOS 13 dynamic wallpaper variants
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -1243,3 +1243,33 @@ jobs:
           print('~~~')
           PY
           python3 pick.py | head -c 990000 >> "$GITHUB_STEP_SUMMARY"
+
+      - name: home screen, search and editing classes
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          for f in SpringBoardHome SpotlightUI; do ipsw class-dump "$D" $P/$f.framework/$f > h_$f.h 2>h_$f.err; wc -l h_$f.h; done
+          ipsw class-dump "$D" /System/Library/CoreServices/SpringBoard.app/SpringBoard > h_sbapp.h 2>/dev/null
+          methods h_SpringBoardHome.h h_SpotlightUI.h > hm.all
+          {
+            echo "### classes"; echo '~~~'
+            grep -hE '^@interface [A-Za-z_]*(IconListLayout|GridLayout|Spotlight|Search|Widget[A-Za-z]*(Gallery|Add|Editing)|AddWidget|IconEditing|EditingButton|ContextMenu|PullDown)[A-Za-z_]*' h_SpringBoardHome.h h_SpotlightUI.h | cut -c1-150
+            echo '~~~'
+            echo "### layout"; echo '~~~'
+            grep -E '^[-+]\[(SBHDefaultIconListLayoutProvider|SBIconListGridLayoutConfiguration) ' hm.all
+            echo '~~~'
+            echo "### editing"; echo '~~~'
+            grep -E '^[-+]\[(SBIconView|SBHIconManager|SBRootFolderController|SBHRootFolderViewController|SBRootFolderView|SBFolderController|SBFolderView) ' hm.all | grep -iE 'longPress|contextMenu|editing|widget|addButton|gallery|doneButton|editButton|touchDown|_handle|Gesture' 
+            echo '~~~'
+            echo "### search"; echo '~~~'
+            grep -E '^[-+]\[' hm.all | grep -iE 'spotlight|searchbar|searchfield|searchheader|pulldown|todayViewSearch|searchGesture' | head -220
+            grep -E '^[-+]\[(SPUI[A-Za-z]*(ViewController|Header|SearchBar)) ' hm.all | grep -iE 'bottom|keyboard|layout|frame|position|header|searchbar|textfield' | head -150
+            echo '~~~'
+            if [ "${{ matrix.ios }}" != "13.4.1" ]; then
+              echo "### camera indicator"; echo '~~~'
+              for m in _cameraIndicator _rebuildIndicators _currentPageIndicatorColor _pageIndicatorColor _updateForLegibility; do echo "=== $m"; dis "-[CSPageControl $m]" < /dev/null | head -120; done
+              echo '~~~'
+            fi
+          } | head -c 990000 >> "$GITHUB_STEP_SUMMARY"
+
