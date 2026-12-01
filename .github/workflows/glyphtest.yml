@@ -1,0 +1,106 @@
+name: glyphtest
+on: workflow_dispatch
+permissions:
+  actions: read
+  contents: read
+jobs:
+  sim:
+    runs-on: macos-15-intel
+    steps:
+      - name: Take the glyph catalog from the latest build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          id=$(gh run list -R "$GITHUB_REPOSITORY" --workflow build.yml --status success --limit 1 --json databaseId -q '.[0].databaseId')
+          gh run download "$id" -R "$GITHUB_REPOSITORY" -n OldWallpaper15-deb -D art
+          mkdir x; bsdtar -xf art/*.deb -C x; mkdir d; bsdtar -xf x/data.tar.* -C d
+          G=$(find d -type d -path '*Status/CoreGlyphs.bundle' | head -1)
+          cp -R "$G" same.bundle; mkdir CoreGlyphs; cp -R "$G" CoreGlyphs/CoreGlyphs.bundle
+          cp -R "$G" Renamed13.bundle
+          plutil -replace CFBundleIdentifier -string com.local.oldwallpaper15.glyphs13 Renamed13.bundle/Info.plist
+          plutil -p "$G/Info.plist"
+      - name: Compare in the iOS simulator
+        run: |
+          set -eu
+          cat > t.m <<'M'
+          #import <UIKit/UIKit.h>
+          #include <dlfcn.h>
+          @interface NSObject (OWCatalog)
+          - (instancetype)initWithURL:(NSURL *)url error:(NSError **)error;
+          - (id)namedVectorGlyphWithName:(NSString *)name scaleFactor:(double)scale deviceIdiom:(long long)idiom
+                         layoutDirection:(long long)direction glyphSize:(long long)size glyphWeight:(long long)weight
+                          glyphPointSize:(double)points appearanceName:(NSString *)appearance;
+          - (CGImageRef)image;
+          @end
+          static NSData *mask(CGImageRef image) {
+              if (!image) return nil;
+              size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+              NSMutableData *p = [NSMutableData dataWithLength:w * h * 4];
+              CGColorSpaceRef s = CGColorSpaceCreateDeviceRGB();
+              CGContextRef c = CGBitmapContextCreate(p.mutableBytes, w, h, 8, w * 4, s, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+              CGContextDrawImage(c, CGRectMake(0, 0, w, h), image);
+              CGContextRelease(c);
+              const uint8_t *d = p.bytes; size_t l = w, r = 0, t = h, b = 0;
+              for (size_t y = 0; y < h; y++) for (size_t x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > 20) {
+                  l = MIN(l, x); r = MAX(r, x); t = MIN(t, y); b = MAX(b, y); }
+              if (r <= l || b <= t) { CGColorSpaceRelease(s); return nil; }
+              CGImageRef cut = CGImageCreateWithImageInRect(image, CGRectMake(l, t, r - l + 1, b - t + 1));
+              NSMutableData *q = [NSMutableData dataWithLength:64 * 64 * 4];
+              c = CGBitmapContextCreate(q.mutableBytes, 64, 64, 8, 256, s, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+              CGContextDrawImage(c, CGRectMake(0, 0, 64, 64), cut);
+              CGContextRelease(c); CGColorSpaceRelease(s); CGImageRelease(cut);
+              return q;
+          }
+          static CGImageRef draw(UIImage *image) {
+              if (!image) return NULL;
+              UIGraphicsImageRendererFormat *f = [UIGraphicsImageRendererFormat preferredFormat]; f.scale = 2; f.opaque = NO;
+              UIImage *out = [[[UIGraphicsImageRenderer alloc] initWithSize:image.size format:f] imageWithActions:^(UIGraphicsImageRendererContext *x) {
+                  [[image imageWithTintColor:UIColor.blackColor renderingMode:UIImageRenderingModeAlwaysOriginal] drawAtPoint:CGPointZero]; }];
+              return CGImageRetain(out.CGImage);
+          }
+          static double diff(NSData *a, NSData *b) {
+              if (!a || !b) return -1;
+              const uint8_t *x = a.bytes, *y = b.bytes; double sum = 0, ink = 0;
+              for (int i = 3; i < 64 * 64 * 4; i += 4) { sum += abs(x[i] - y[i]); ink += MAX(x[i], y[i]); }
+              return ink ? sum / ink : -1;
+          }
+          int main(int argc, char **argv) { @autoreleasepool {
+              NSString *root = @(argv[1]);
+              dlopen("/System/Library/PrivateFrameworks/CoreUI.framework/CoreUI", RTLD_NOW);
+              NSError *error = nil;
+              NSObject *car = [[NSClassFromString(@"CUICatalog") alloc] initWithURL:
+                  [NSURL fileURLWithPath:[root stringByAppendingString:@"/same.bundle/Assets.car"]] error:&error];
+              printf("iOS %s, catalog %s %s\n", UIDevice.currentDevice.systemVersion.UTF8String, car ? "open" : "closed", error.description.UTF8String ?: "");
+              UIImageSymbolConfiguration *k = [UIImageSymbolConfiguration configurationWithPointSize:60];
+              for (NSString *name in @[@"alarm.fill", @"moon.fill", @"lock.rotation", @"headphones", @"bolt.fill", @"location.fill"]) {
+                  CGImageRef old = NULL;
+                  for (long long size = 2; size >= 0 && !old; size--) {
+                      id glyph = [car namedVectorGlyphWithName:name scaleFactor:2 deviceIdiom:0 layoutDirection:0
+                                                     glyphSize:size glyphWeight:4 glyphPointSize:60 appearanceName:nil];
+                      old = [glyph image];
+                  }
+                  NSData *truth = mask(old), *system = mask(draw([UIImage systemImageNamed:name withConfiguration:k]));
+                  printf("\n== %s: catalog13-vs-system %.3f\n", name.UTF8String, diff(truth, system));
+                  for (NSString *path in @[@"same.bundle", @"CoreGlyphs/CoreGlyphs.bundle", @"Renamed13.bundle"]) {
+                      NSBundle *bundle = [NSBundle bundleWithPath:[root stringByAppendingPathComponent:path]];
+                      UIImage *plain = [UIImage imageNamed:name inBundle:bundle withConfiguration:nil];
+                      UIImage *sized = [plain imageByApplyingSymbolConfiguration:k];
+                      NSData *got = mask(draw(sized));
+                      printf("%s: vs13 %.3f vsSystem %.3f %s\n", path.UTF8String, diff(got, truth), diff(got, system),
+                             plain.description.UTF8String ?: "nil");
+                  }
+              }
+          } return 0; }
+          M
+          xcrun --sdk iphonesimulator clang -arch "$(uname -m)" -mios-simulator-version-min=15.0 -fobjc-arc \
+              -framework UIKit -framework Foundation -framework CoreGraphics t.m -o t
+          xcrun simctl list runtimes
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys
+          d=json.load(sys.stdin)["devices"]
+          r=sorted([k for k in d if ".iOS-" in k and d[k]], key=lambda k:[int(x) for x in k.split(".iOS-")[1].split("-")])
+          best=([k for k in r if ".iOS-17" in k] or r)[-1]
+          print([x for x in d[best] if "iPhone" in x["name"]][0]["udid"])')
+          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl spawn "$UDID" "$PWD/t" "$PWD" 2>&1 | tee out.txt
+          { echo '~~~'; cut -c1-220 out.txt; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
