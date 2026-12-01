@@ -64,7 +64,7 @@ static const CGFloat kLine = 19;           // шаг строк
 static const CGFloat kFooterLine = 24;     // до строки «3 more messages»
 static const CGFloat kBottom = 15;         // 5 + 10 под последней строкой
 static const CGFloat kThumb = 35;
-static char kCardKey, kLineKey;
+static char kCardKey;
 
 static id OWGet(id target, NSString *name) {
     SEL selector = NSSelectorFromString(name);
@@ -109,6 +109,19 @@ static NSAttributedString *OWText(NSString *text, UIFont *font, UIColor *color) 
         NSFontAttributeName: font, NSForegroundColorAttributeName: color, NSParagraphStyleAttributeName: style}];
 }
 
+// 13.4.1, PLPlatterView и кнопки при смахивании: подложка по рецепту 1 — «platters» в светлой теме и
+// «plattersDark» в тёмной. В CoreMaterial iOS 17.4.1 оба рецепта совпадают с 13.4.1, поэтому берутся оттуда.
+static NSString *OWRecipe(BOOL dark) { return dark ? @"plattersDark" : @"platters"; }
+
+static UIView *OWPlatterMaterial(BOOL dark) {
+    Class cls = NSClassFromString(@"MTMaterialView");
+    SEL make = NSSelectorFromString(@"materialViewWithRecipeNamed:");
+    if (![cls respondsToSelector:make]) return nil;
+    UIView *view = ((id (*)(id, SEL, id))[cls methodForSelector:make])(cls, make, OWRecipe(dark));
+    view.userInteractionEnabled = NO;
+    return view;
+}
+
 @interface OW13Card : UIView
 @property (nonatomic, weak) NCNotificationShortLookView *look;
 - (void)refresh;
@@ -124,6 +137,8 @@ static NSHashTable *sCards;
     UIView *_shade, *_grabber;
     UIImageView *_moon;
     BOOL _dark;
+    UIView *_material;
+    BOOL _materialDark;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -132,8 +147,8 @@ static NSHashTable *sCards;
         self.clipsToBounds = YES;
         self.layer.cornerRadius = kRadius;
         self.layer.cornerCurve = kCACornerCurveContinuous;
-        _blur = [[UIVisualEffectView alloc] initWithEffect:
-            [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial]];
+        // эффекта у самого контейнера нет: фон рисует системный материал под ним
+        _blur = [[UIVisualEffectView alloc] initWithEffect:nil];
         [self addSubview:_blur];
         _icon = [UIImageView new];
         _icon.contentMode = UIViewContentModeScaleAspectFit;
@@ -252,18 +267,23 @@ static NSHashTable *sCards;
     // у карточек, лежащих под верхней в стопке, текста не видно
     _blur.contentView.alpha = look.isNotificationContentViewHidden ? 0 : 1;
     BOOL quiet = [self isQuiet];
-    // Тёмная карточка рисуется той же подложкой, что и кнопки при смахивании (системной,
-    // в тёмном стиле), поэтому прозрачность у них одинаковая
-    UIView *platter = OWGet(look, @"backgroundMaterialView");
-    BOOL own = !quiet || !platter;
+    // «Do Not Disturb» тёмная всегда, остальные карточки следуют теме
     if (quiet != _dark) {
         _dark = quiet;
-        platter.overrideUserInterfaceStyle = quiet ? UIUserInterfaceStyleDark : UIUserInterfaceStyleUnspecified;
+        self.overrideUserInterfaceStyle = quiet ? UIUserInterfaceStyleDark : UIUserInterfaceStyleUnspecified;
     }
-    platter.alpha = own ? 0 : 1;
-    UIVisualEffect *wanted = own ? [UIBlurEffect effectWithStyle:
-        quiet ? UIBlurEffectStyleSystemThinMaterialDark : UIBlurEffectStyleSystemThinMaterial] : nil;
-    if ((_blur.effect == nil) != (wanted == nil)) _blur.effect = wanted;
+    BOOL dark = quiet || look.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    if (!_material || dark != _materialDark) {
+        [_material removeFromSuperview];
+        _material = OWPlatterMaterial(dark);
+        _materialDark = dark;
+        if (_material) [self insertSubview:_material atIndex:0];
+        _material.frame = self.bounds;
+    }
+    ((UIView *)OWGet(look, @"backgroundMaterialView")).alpha = 0;
+    if (!_material && !_blur.effect)
+        _blur.effect = [UIBlurEffect effectWithStyle:dark ? UIBlurEffectStyleSystemThinMaterialDark
+            : UIBlurEffectStyleSystemThinMaterial];
     _moon.hidden = !quiet;
     _icon.hidden = quiet;
     _when.hidden = quiet;
@@ -274,6 +294,11 @@ static NSHashTable *sCards;
         _body.attributedText = OWText(OWQuietText, [UIFont systemFontOfSize:15], UIColor.whiteColor);
     }
     [self setNeedsLayout];
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (previous.userInterfaceStyle != self.traitCollection.userInterfaceStyle) [self refresh];
 }
 
 - (void)didMoveToWindow {
@@ -292,6 +317,7 @@ static void OWPlace(UILabel *label, CGFloat baseline, CGFloat width, NSInteger l
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat width = self.bounds.size.width, height = self.bounds.size.height;
+    _material.frame = self.bounds;
     _blur.frame = self.bounds;
     _shade.frame = self.bounds;
     _grabber.hidden = ![NSStringFromClass([self.window class]) containsString:@"Banner"];
@@ -419,7 +445,7 @@ static void OWCellGone(UIView *cell);
 - (void)_setContinuousCornerRadius:(CGFloat)radius { %orig(kRadius); }
 %end
 
-// ---------- Кнопки при смахивании: общий блок с разделителями ----------
+// ---------- Кнопки при смахивании: общий блок с зазорами ----------
 // у тёмной карточки «Do Not Disturb» кнопки тоже тёмные
 static void OWCellStyle(UIView *cell) {
     id request = OWGet(OWGet(cell, @"contentViewController"), @"notificationRequest");
@@ -447,31 +473,15 @@ static void OWCellStyle(UIView *cell) {
     UIView *cell = self.superview;
     while (cell && ![NSStringFromClass([cell class]) isEqualToString:@"NCNotificationListCell"]) cell = cell.superview;
     if (cell) OWCellStyle(cell);
-    if (stack.spacing != 0) {
-        stack.spacing = 0;
+    // 13.4.1 (NCNotificationListCellActionButtonsView): между кнопками не линия, а пустой зазор в 1 pt
+    if (stack.spacing != 1) {
+        stack.spacing = 1;
         [stack layoutIfNeeded];
     }
     UIView *clip = self.clippingView ?: stack;
     clip.layer.cornerRadius = kRadius;
     clip.layer.cornerCurve = kCACornerCurveContinuous;
     clip.layer.masksToBounds = YES;
-    BOOL vertical = stack.axis == UILayoutConstraintAxisVertical;
-    NSUInteger index = 0;
-    for (UIView *button in stack.arrangedSubviews) {
-        UIView *line = objc_getAssociatedObject(button, &kLineKey);
-        if (!line) {
-            line = [UIView new];
-            line.userInteractionEnabled = NO;
-            line.backgroundColor = [UIColor.labelColor colorWithAlphaComponent:0.25];
-            line.layer.zPosition = 100;
-            objc_setAssociatedObject(button, &kLineKey, line, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            [button addSubview:line];
-        }
-        CGFloat pixel = 1 / UIScreen.mainScreen.scale;
-        line.frame = vertical ? CGRectMake(0, 0, button.bounds.size.width, pixel)
-            : CGRectMake(0, 0, pixel, button.bounds.size.height);
-        line.hidden = index++ == 0;
-    }
 }
 %end
 
@@ -486,6 +496,13 @@ static void OWCellStyle(UIView *cell) {
     %orig;
     UIFont *font = [UIFont systemFontOfSize:15];
     if (![self.titleLabel.font isEqual:font]) self.titleLabel.font = font;
+    // та же подложка, что у самих уведомлений (13.4.1, NCNotificationListCellActionButton)
+    UIView *back = OWGet(self, @"backgroundView");
+    SEL name = NSSelectorFromString(@"recipeName"), set = NSSelectorFromString(@"setRecipeName:");
+    if (![back respondsToSelector:name] || ![back respondsToSelector:set]) return;
+    NSString *wanted = OWRecipe(self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+    if (![((id (*)(id, SEL))[back methodForSelector:name])(back, name) isEqual:wanted])
+        ((void (*)(id, SEL, id))[back methodForSelector:set])(back, set, wanted);
 }
 %end
 
