@@ -3888,7 +3888,7 @@ jobs:
           } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
           true
       - name: airplay package
-        if: always()
+        if: false
         run: |
           set +e; set -u
           if [ "${{ matrix.ios }}" != "13.4.1" ]; then exit 0; fi
@@ -3910,4 +3910,24 @@ jobs:
           } | head -c 90000 >> "$GITHUB_STEP_SUMMARY"
           hdiutil detach "$PWD/mnt" || true
           rm -rf fs
+          true
+      - name: camera drawer decision
+        if: always()
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          : > all.m
+          dump() { ipsw class-dump "$D" "$1" > "$2.h" 2>/dev/null; methods "$2.h" >> all.m; }
+          one() { echo "=== $1"; ipsw dyld disass "$D" --symbol "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev 'objc_(retain|release|autorelease|claim)|stack_chk|adrp|^stp|^ldp' | sed -E 's/\t/ /g' | head -${2:-170} | cut -c1-130; }
+          dump $P/CameraUI.framework/CameraUI CameraUI
+          {
+            echo "### drawer decision"; echo '~~~'
+            awk '/^@interface CAMCaptureCapabilities /{p=1} p{print} /^@end/{p=0}' CameraUI.h | head -330
+            grep -E '^[-+]\[CAMCaptureCapabilities[ (]' all.m | grep -E 'allowControlDrawer|CTM|init|[sS]quareMode|useCTM' > c.m; cat c.m
+            while IFS= read -r m; do one "$m" 700; done < c.m
+            grep -E '^[-+]\[CAM(ViewfinderViewController|FullscreenViewfinder|DynamicShutterControl|BottomBar|TopBar|ModeDial)[ (]' all.m | grep -E '_createControlStatusBar|_createControlDrawer|_createTopBar|_createFlipButton|_createShutterButton|_createDynamicShutter|_createBottomBar|_createModeDial|_createImageWell|_supportedModes|_createFilterButton|_createTimerButton|_createLivePhotoButton|_createHDRButton|_createFlashButton' > v.m; cat v.m
+            while IFS= read -r m; do one "$m" 140; done < v.m
+            echo '~~~'
+          } | head -c 900000 >> "$GITHUB_STEP_SUMMARY"
           true
