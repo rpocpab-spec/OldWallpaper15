@@ -144,6 +144,18 @@ mkdir -p "$OUT/Home"
 # крестик удаления значка из режима редактирования iOS 13.4.1
 "$WORK/carpng" "$WORK/mnt/System/Library/PrivateFrameworks/SpringBoardHome.framework/Assets.car" "$OUT/Home" named IconCloseBoxX
 test -f "$OUT/Home/IconCloseBoxX@2x.png"
+# значки статус-бара iOS 13.4.1: набор системных символов и картинки геопозиции и VPN
+mkdir -p "$OUT/Status"
+for glyphs in CoreGlyphs CoreGlyphsPrivate; do
+    from="$WORK/mnt/System/Library/CoreServices/$glyphs.bundle"
+    [ -f "$from/Assets.car" ] || { echo "no $glyphs" >&2; continue; }
+    mkdir -p "$OUT/Status/$glyphs.bundle"
+    cp "$from/Assets.car" "$from/Info.plist" "$OUT/Status/$glyphs.bundle/"
+done
+test -f "$OUT/Status/CoreGlyphs.bundle/Assets.car"
+du -sh "$OUT"/Status/*
+"$WORK/carpng" "$WORK/mnt/System/Library/PrivateFrameworks/UIKitCore.framework/Artwork.bundle/Assets.car" "$OUT/Status" named Black_Location Black_Geofence Black_VPN
+test -f "$OUT/Status/Black_Location@2x.png"
 # «Карты» — удаляемое приложение, поэтому может лежать не в /Applications
 MAPS=$(find "$WORK/mnt/Applications" "$WORK/mnt/private/var" -type d -name Maps.app 2>/dev/null | head -1)
 [ -n "$MAPS" ] || { echo "missing Maps.app" >&2; exit 1; }
