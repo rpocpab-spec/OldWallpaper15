@@ -1515,7 +1515,7 @@ static void OWRound(UIView *view) {
 
 %ctor {
     // в Spotlight твик нужен только для поиска, в «Камере» и «Телефоне» — только для их файлов
-    if ([@[@"com.apple.Spotlight", @"com.apple.camera", @"com.apple.mobilephone"] containsObject:NSBundle.mainBundle.bundleIdentifier ?: @""]) return;
+    if ([@[@"com.apple.Spotlight", @"com.apple.camera", @"com.apple.mobilephone", @"com.apple.InCallService"] containsObject:NSBundle.mainBundle.bundleIdentifier ?: @""]) return;
     notify_register_check("com.local.oldwallpaper15.player", &sPlayerToken);
     notify_register_check(kOWPickerSeen, &sPickerSeen);
     if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) {
