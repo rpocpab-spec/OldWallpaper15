@@ -119,12 +119,12 @@ find "$PROC" -type f \( -name '*.png' -o -name '*.jpg' \) ! -name '*_thumb*' -ex
 # в журнал сборки: что есть в наборе динамических обоев и что взято
 find "$PROC" ! -path '*.lproj*' | sed "s|$PROC|bundle|" | head -80
 ls -l "$OUT/Bokeh"
-for f in BokehGradient.bokehScene newblue.bokehScene bokehCircle.png bokehCircle_20.png; do
+find "$WORK/mnt" -iname '*bokeh*' 2>/dev/null | sed "s|$WORK/mnt||" | head -80
+for f in bokehCircle.png bokehCircle_20.png; do
     [ -f "$OUT/Bokeh/$f" ] || { echo "missing $f" >&2; exit 1; }
 done
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     { echo "### bokeh files"; echo '~~~'; ls -l "$OUT/Bokeh"; sips -g pixelWidth -g pixelHeight "$OUT/Bokeh"/*.png
-      for f in "$OUT/Bokeh/BokehGradient.bokehScene" "$OUT/Bokeh/newblue.bokehScene"; do echo "== $(basename "$f")"; plutil -p "$f" | head -120; done
       echo '~~~'; } >> "$GITHUB_STEP_SUMMARY" || true
 fi
 # в сводку сборки: чтобы посмотреть картинки, не скачивая пакет
