@@ -2,13 +2,15 @@
 // +[SPUIDefaults bottomSearchFieldEnabled] (на телефонах «да») и системная функция
 // +[SUIUtilities isSearchFieldConsistencyEnabled]. Нижнее «объединённое» поле строится, если включён
 // хотя бы один, поэтому в 1.6.8, где выключался только первый, поле пропадало. С обоими выключенными
-// Spotlight идёт по обычной ветке с полем в верхней панели.
+// Spotlight идёт по ветке с верхней панелью. Но в этой ветке iOS 17 поле создаёт и никуда не ставит:
+// -[SPUINavigationBar setHeader:] и pushNavigationItem:animated: вызывают setTitleView: только при
+// включённой единой схеме, поэтому в 1.7.2 был виден один блюр. Ставим поле в панель сами.
 #import <UIKit/UIKit.h>
 #import <objc/message.h>
 #import <dlfcn.h>
 
 // страховка: если поле на экране так и не появилось, твик отступает до следующей версии
-static NSString *const kOWSearchBroken = @"OWSearchTopFailed172";
+static NSString *const kOWSearchBroken = @"OWSearchTopFailed173";
 
 static id OWSearchGet(id target, NSString *name) {
     SEL selector = NSSelectorFromString(name);
@@ -27,7 +29,34 @@ static BOOL OWSearchFieldSeen(UIViewController *controller) {
     return CGRectIntersectsRect(frame, view.window.bounds);
 }
 
+// поле ставится в первый (корневой, поисковый) элемент панели: на открытых из поиска карточках
+// остаются обычные заголовок и кнопка «Назад»
+static void OWSearchPlace(id bar) {
+    id header = OWSearchGet(bar, @"header");
+    if (![header isKindOfClass:UIView.class] || ![bar isKindOfClass:UINavigationBar.class]) return;
+    UINavigationItem *item = ((UINavigationBar *)bar).items.firstObject;
+    if (!item || item.titleView == header) return;
+    item.titleView = header;
+    item.title = nil;
+    item.hidesBackButton = YES;
+}
+
 %group OWSearch
+
+%hook SPUINavigationBar
+- (void)setHeader:(id)header {
+    %orig;
+    OWSearchPlace((id)self);
+}
+- (void)pushNavigationItem:(id)item animated:(BOOL)animated {
+    %orig;
+    OWSearchPlace((id)self);
+}
+- (void)didMoveToWindow {
+    %orig;
+    OWSearchPlace((id)self);
+}
+%end
 
 %hook SPUIDefaults
 + (BOOL)bottomSearchFieldEnabled {
@@ -74,5 +103,5 @@ static BOOL OWSearchFieldSeen(UIViewController *controller) {
     }
     // выключать только вместе: по одному переключатели дают пустой экран поиска
     if (NSClassFromString(@"SPUIDefaults") && NSClassFromString(@"SUIUtilities")
-        && NSClassFromString(@"SPUISearchViewController")) %init(OWSearch);
+        && NSClassFromString(@"SPUISearchViewController") && NSClassFromString(@"SPUINavigationBar")) %init(OWSearch);
 }
