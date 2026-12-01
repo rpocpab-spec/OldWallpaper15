@@ -3827,7 +3827,7 @@ jobs:
           } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
           true
       - name: icon long press
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -3843,6 +3843,28 @@ jobs:
             grep -E '^[-+]\[(_UILongPressClickInteractionDriver|_UIClickPresentationInteraction|_UIClickInteraction|_UILongPressClickInteraction|_UIPreviewInteractionTouchForceProvider|_UIPreviewInteractionHighlighter|UIPreviewInteraction|_UIDragLiftGestureRecognizer)[ (].*([dD]uration|[dD]elay|initWith|_prepare|commonInit)' all.m > u.m
             cat a.m u.m
             while IFS= read -r m; do one "$m" 120; done < <(grep -E 'ditingMode|LongPress|LiftDelay|setDefaultValues|setupGesture|GestureRecognizers|ContextMenuInteraction\]|configurationForMenuAtLocation|_commonInit|initWithConfiguration' a.m | head -45; head -30 u.m)
+            echo '~~~'
+          } | head -c 600000 >> "$GITHUB_STEP_SUMMARY"
+          true
+      - name: camera switches
+        if: always()
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          : > all.m
+          dump() { ipsw class-dump "$D" "$1" > "$2.h" 2>/dev/null; methods "$2.h" >> all.m; }
+          one() { echo "=== $1"; ipsw dyld disass "$D" --symbol "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev 'objc_(retain|release|autorelease|claim)|stack_chk|adrp|^stp|^ldp' | sed -E 's/\t/ /g' | head -${2:-170} | cut -c1-130; }
+          dump $P/CameraUI.framework/CameraUI CameraUI
+          dump $P/CameraEditKit.framework/CameraEditKit CameraEditKit
+          grep -E '^[-+]\[CAM' all.m > cam.m
+          {
+            echo "### camera switches"; echo '~~~'
+            grep -E '^@interface CAM' CameraUI.h | sed -E 's/^@interface ([A-Za-z0-9_]+).*/\1/' | sort -u | tr '\n' ' '; echo
+            echo "=== method names"
+            grep -E 'ControlDrawer|CTM|[cC]ontrolStatus|[Dd]rawerSupport|[sS]upportedModes|isSquare|SquareMode|FlipButtonStyle|[sS]houldUse[A-Z]' cam.m | grep -E '^[-+]\[CAM(CaptureCapabilities|ViewfinderViewController|CameraViewController|UserPreferences|FlipButton|BottomBar|TopBar|ModeDial)[ (]' | head -150
+            while IFS= read -r m; do one "$m" 90; done < <(grep -E '^[-+]\[CAM(CaptureCapabilities|ViewfinderViewController) ' cam.m | grep -E ' (is|_is|should|_should|supports|_supports|_wants|wants)[A-Za-z]*(CTM|Drawer|ControlStatus|Square|AspectRatio)[A-Za-z]*(:[A-Za-z]*:?)*\]$|_supportedModes|supportedModes\]' | head -40)
+            for m in '-[CAMTopBar layoutSubviews]' '-[CAMFlipButton initWithFrame:]' '-[CAMFlipButton _commonCAMFlipButtonInitialization]' '-[CAMViewfinderViewController _createTopBarIfNecessary]' '-[CAMViewfinderViewController _embedTopBarWithLayoutStyle:]'; do one "$m" 200; done
             echo '~~~'
           } | head -c 600000 >> "$GITHUB_STEP_SUMMARY"
           true
