@@ -587,6 +587,16 @@ static AVPlayerItem *OWSilentItem(NSURL *url) {
     return [AVPlayerItem playerItemWithURL:url];
 }
 
+// Плеер всё равно включает звуковой сеанс своего процесса, а обычный сеанс прерывает чужую музыку.
+// Фоновый сеанс со смешиванием её не трогает.
+static void OWKeepMusic(void) {
+    AVAudioSession *session = AVAudioSession.sharedInstance;
+    if ([session.category isEqualToString:AVAudioSessionCategoryAmbient] &&
+        (session.categoryOptions & AVAudioSessionCategoryOptionMixWithOthers)) return;
+    [session setCategory:AVAudioSessionCategoryAmbient
+             withOptions:AVAudioSessionCategoryOptionMixWithOthers error:nil];
+}
+
 @implementation OWMovieView {
     AVPlayer *_player;
     NSInteger _turn;
@@ -600,6 +610,7 @@ static AVPlayerItem *OWSilentItem(NSURL *url) {
         if (!sOWMovies) sOWMovies = [NSHashTable weakObjectsHashTable];
         [sOWMovies addObject:self];
         self.userInteractionEnabled = NO;
+        OWKeepMusic();
         _player = [AVPlayer playerWithPlayerItem:OWSilentItem([NSURL fileURLWithPath:path])];
         _player.muted = YES;
         _player.preventsDisplaySleepDuringVideoPlayback = NO;
@@ -616,6 +627,7 @@ static AVPlayerItem *OWSilentItem(NSURL *url) {
 - (void)start {
     _turn++;
     _busy = YES;
+    OWKeepMusic();
     [_player play];
 }
 
