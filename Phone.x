@@ -10,12 +10,12 @@ static int sPhoneToken = NOTIFY_TOKEN_INVALID;
 static uint64_t sPhoneFlags;
 
 enum { OWPhoneLoaded = 1, OWPhoneTable = 2, OWPhoneList = 4, OWPhoneCard = 8, OWPhoneCardOff = 16,
-       OWPhoneButtons = 32, OWPhoneLines = 64 };
+       OWPhoneButtons = 32, OWPhoneLines = 64, OWPhoneRecents = 128, OWPhoneRecentsOff = 256 };
 
 // экран вызова живёт в отдельной программе, у него своё состояние
 static const char *kOWCallState = "com.local.oldwallpaper15.incall";
 static int sCallToken = NOTIFY_TOKEN_INVALID;
-enum { OWCallLoaded = 1, OWCallClass = 2, OWCallAsked = 4, OWCallOff = 8 };
+enum { OWCallLoaded = 1, OWCallClass = 2, OWCallAsked = 4, OWCallOff = 8, OWCallGlyphs = 16 };
 static uint64_t sCallFlags;
 static NSString *const kOWCallPending = @"OWCallPending190";
 
@@ -178,6 +178,95 @@ static long long OWRoundStyle(long long style) {
 %end
 %end
 
+// Значки кнопок вызова. Имена символов в 13.4.1 и 17.4.1 совпадают, но рисунок и размер другие: берётся
+// рисунок из набора символов самой iOS 13.4.1, стиль LargeTitle (34 pt) и средний масштаб
+static NSString *const kOWGlyphs13 = @"/var/jb/Library/OldWallpaper15/Status/Glyphs13.bundle";
+static int sCallGlyphDepth;
+
+@interface UIImage (OWTelephony)
++ (NSString *)systemImageNameForSymbolType:(long long)type;
+@end
+
+static UIImage *OWCallGlyph(long long type) {
+    if (sCallGlyphDepth <= 0 || ![UIImage respondsToSelector:@selector(systemImageNameForSymbolType:)]) return nil;
+    NSString *name = [UIImage systemImageNameForSymbolType:type];
+    NSBundle *bundle = [NSBundle bundleWithPath:kOWGlyphs13];
+    if (!name.length || !bundle) return nil;
+    UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:34
+        weight:UIImageSymbolWeightRegular scale:UIImageSymbolScaleMedium];
+    UIImage *image = [UIImage imageNamed:name inBundle:bundle withConfiguration:config];
+    if (image) OWCallMark(OWCallGlyphs);
+    return [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+}
+
+%group OWCallGlyphImages
+
+%hook PHAudioCallControlsViewController
+- (id)imageForControlType:(unsigned long long)type {
+    sCallGlyphDepth++;
+    id image = %orig;
+    sCallGlyphDepth--;
+    return image;
+}
+%end
+
+%hook UIImage
++ (id)tpHierarchicalImageForSymbolType:(long long)type pointSize:(double)size {
+    return OWCallGlyph(type) ?: %orig;
+}
++ (id)tpHierarchicalImageForSymbolType:(long long)type pointSize:(double)size scale:(long long)scale {
+    return OWCallGlyph(type) ?: %orig;
+}
+%end
+
+%end
+
+// Значок вкладки «Клавиши»: в 13.4.1 это своя картинка приложения (tabbar_keypad), в 17 — символ из точек
+static NSString *const kOWTabKeypad = @"/var/jb/Library/OldWallpaper15/Phone/tabbar_keypad@2x.png";
+
+%group OWPhoneKeypadIcon
+%hook DialerController
++ (UIImage *)tabBarIconImage {
+    UIImage *image = [UIImage imageWithContentsOfFile:kOWTabKeypad];
+    return [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] ?: %orig;
+}
+%end
+%end
+
+// «Недавние»: в iOS 17.4.1 оставлены обе версии списка. По этому признаку берётся прежняя ячейка
+// (MPLegacyRecentsTableViewCell) и прежняя сборка данных; значков-аватарок в 13.4.1 не было
+static NSString *const kOWRecentsPending = @"OWRecentsPending190";
+
+%group OWPhoneRecentsStyle
+%hook TUFeatureFlags
+- (BOOL)phoneRecentsEnabled {
+    OWPhoneMark(OWPhoneRecents);
+    return NO;
+}
+- (BOOL)phoneRecentsAvatarsEnabled {
+    return NO;
+}
+%end
+%end
+
+// страховка: три запуска подряд короче десяти секунд — список остаётся системным
+static void OWRecentsStart(void) {
+    if (![NSClassFromString(@"TUFeatureFlags") instancesRespondToSelector:NSSelectorFromString(@"phoneRecentsEnabled")] ||
+        !NSClassFromString(@"MPLegacyRecentsTableViewCell")) return;
+    NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
+    NSInteger pending = [store integerForKey:kOWRecentsPending];
+    if (pending >= 3) {
+        OWPhoneMark(OWPhoneRecentsOff);
+        return;
+    }
+    [store setInteger:pending + 1 forKey:kOWRecentsPending];
+    [store synchronize];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        [NSUserDefaults.standardUserDefaults setInteger:0 forKey:kOWRecentsPending];
+    });
+    %init(OWPhoneRecentsStyle);
+}
+
 static void OWCallStart(void) {
     notify_register_check(kOWCallState, &sCallToken);
     sCallFlags = 0;
@@ -198,6 +287,9 @@ static void OWCallStart(void) {
         [NSUserDefaults.standardUserDefaults setInteger:0 forKey:kOWCallPending];
     });
     %init(OWInCall);
+    if (NSClassFromString(@"PHAudioCallControlsViewController") &&
+        [UIImage respondsToSelector:NSSelectorFromString(@"tpHierarchicalImageForSymbolType:pointSize:")])
+        %init(OWCallGlyphImages);
 }
 
 %ctor {
@@ -211,6 +303,8 @@ static void OWCallStart(void) {
     sPhoneFlags = 0;
     OWPhoneMark(OWPhoneLoaded);
     %init(OWPhone);
+    if (NSClassFromString(@"DialerController")) %init(OWPhoneKeypadIcon);
+    OWRecentsStart();
     if ([NSUserDefaults.standardUserDefaults integerForKey:kOWCardPending] >= 3) {
         OWPhoneMark(OWPhoneCardOff);
         return;
