@@ -4423,7 +4423,7 @@ jobs:
           } | head -c 980000 >> "$GITHUB_STEP_SUMMARY"
           true
       - name: search look and transition
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -4478,4 +4478,131 @@ jobs:
             fi
             echo '~~~'
           } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
+          true
+      - name: contact styles search fields timing
+        if: always()
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          python3 - <<'PY'
+          s = open('annotate.py').read()
+          a = s.index("f = open(sys.argv[1], 'rb')")
+          b = s.index("def sext")
+          new = """import glob
+          maps = []
+          for path in sorted(glob.glob(sys.argv[1] + '*')):
+              if path.endswith(('.map', '.symbols', '.atlas')):
+                  continue
+              h = open(path, 'rb')
+              head = h.read(32)
+              if not head.startswith(b'dyld_v1'):
+                  continue
+              off, count = struct.unpack_from('<II', head, 16)
+              h.seek(off)
+              for _ in range(count):
+                  a, size, fo = struct.unpack('<QQQ', h.read(24))
+                  h.read(8)
+                  maps.append((a, size, fo, h))
+          def read(addr, n):
+              for a, size, fo, h in maps:
+                  if a <= addr and addr + n <= a + size:
+                      h.seek(fo + addr - a)
+                      return h.read(n)
+          """
+          open('annotate.py', 'w').write(s[:a] + new + s[b:])
+          PY
+          P=/System/Library/PrivateFrameworks
+          clean() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -Ev '^ *$|^(stp|ldp|pacibsp|retab|autibsp|nop|brk|eor|tbz +x16)|objc_(retain|release|autorelease|claim|unsafe)|stack_chk' | cut -c1-150; }
+          pick() { awk -v k="$1" '/^[^ 0\t#].*:$/ && $0 !~ /^loc_/ {f=($0 ~ k)} f' img.s; }
+          all() { ipsw dyld disass "$D" --image "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D"; }
+          cls() { ipsw class-dump "$D" "$1" < /dev/null 2>/dev/null; }
+          P=/System/Library/PrivateFrameworks; F=/System/Library/Frameworks
+          {
+            echo "### contact style ${{ matrix.ios }}"; echo '~~~'
+            B=$F/ContactsUI.framework/ContactsUI
+            all $B > img.s; cls $B > cn.h; wc -l img.s cn.h
+            grep -E '^@interface CN[A-Za-z]*(Style|MaskingTableView|HeaderView|HeaderDisplayView|HeaderStaticDisplayView)[ :<(]' cn.h | cut -c1-120
+            echo "=== style numbers"; pick '[[]CN[A-Za-z]*Style[A-Za-z]* .*[Aa]ctions[A-Za-z]*Style' | clean | head -c 20000
+            echo "=== style methods"; pick '[[]CN[A-Za-z]*ContactStyle[A-Za-z]* ' | clean | head -c 90000
+            echo "=== tables"; pick '[[](CNContactContent[A-Za-z]*ViewController) .*(applyContactStyle|loadView|initializeTableViews|updateTableViewMetrics|viewDidLoad|setupTableHeader)' | clean | head -c 90000
+            pick '[[](CNContactView|CNMaskingTableView) ' | clean | head -c 50000
+            echo "=== header"; pick '[[]CNContactHeader(View|DisplayView|StaticDisplayView) .*(updateConstraints|sizeAttributes|ackground|radient|layoutSubviews|applyContactStyle|initWithContact|[Hh]eight)' | clean | head -c 110000
+            echo '~~~'
+            echo "### search fields ${{ matrix.ios }}"; echo '~~~'
+            : > img.s; : > sf.h
+            for fw in SearchUI TemplateKit SpotlightUIInternal SpotlightUI; do all $P/$fw.framework/$fw >> img.s; echo "@@@ $fw" >> sf.h; cls $P/$fw.framework/$fw >> sf.h; done
+            grep -E '^@@@|^@interface [A-Za-z]*(SearchField|SearchBar|SearchTextField|SPUITextField)[A-Za-z]*[ :<(]' sf.h | cut -c1-150
+            awk '/^@interface (SearchUISearchField|TLKSearchField|SearchUITextField|TLKTextField|SPUITextField)[ :<(]/{p=1} p{print} /^@end/{p=0}' sf.h | grep -E '^@interface|^[-+]' | grep -Ev 'cxx_|debugDescription' | cut -c1-150
+            pick '[[](SearchUISearchField|TLKSearchField|SearchUITextField) .*(init|layoutSubviews|[Ff]ont|[Hh]eight|[Ii]nset|[Rr]adius|ContentSize|Rect|[Cc]olor|[Mm]etric|[Aa]ppearance)' | clean | head -c 90000
+            pick '[[]SPUITextField .*(init|[Ff]ont|[Hh]eight|[Rr]adius|ContentSize|[Mm]etric|Rect)' | clean | head -c 60000
+            pick '[[](SearchUI|SearchUIUtilities) idealPlatterWidth|[[](TLKHeaderView|SearchUITableHeaderView) .*(init|[Ff]ont|updateWithSection)' | clean | head -c 90000
+            echo '~~~'
+            if [ "${{ matrix.ios }}" = "13.4.1" ]; then
+              echo "### window animation 13"; echo '~~~'
+              all $P/MediaControls.framework/MediaControls > img.s; all $P/MediaPlayerUI.framework/MediaPlayerUI >> img.s
+              awk '/^[^ 0\t#].*:$/ && $0 !~ /^loc_/ {if (hit) printf "%s", buf; buf=""; hit=0} {buf=buf $0 "\n"} /frameAnimator|CubicSpringTimingParameters|CubicSpringAnimator/ {hit=1} END {if (hit) printf "%s", buf}' img.s | clean | head -c 120000
+              echo '~~~'
+            fi
+          } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
+          true
+      - name: call controls both systems
+        if: always()
+        run: |
+          set +e; set -u
+          cd w
+          curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/.github/workflows/recon.yml" | awk "/cat > macho.py <<'PY'\$/{f=1;next} f && /^          PY\$/{exit} f" | sed 's/^          //' > macho.py
+          python3 -m venv cap && cap/bin/pip install -q capstone
+          C=https://updates.cdn-apple.com
+          if [ "${{ matrix.ios }}" = "13.4.1" ]; then URL=$C/2020SpringFCS/fullrestores/061-95978/54ED926A-AF63-4377-BEC4-F371ADA9D816/iPhone12,8_13.4.1_17E8258_Restore.ipsw
+          else URL=$C/2024WinterFCS/fullrestores/052-72983/8A3E5298-1C90-4505-87A1-2538F017B424/iPhone12,8_17.4.1_21E236_Restore.ipsw; fi
+          curl -fsSL --retry 3 -o fw.ipsw "$URL"
+          DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1, $4}' | sort -n | tail -1 | awk '{print $2}')
+          rm -rf fs; unzip -q fw.ipsw "$DMG" -d fs && rm fw.ipsw
+          mkdir -p mnt
+          hdiutil attach "fs/$DMG" -mountpoint "$PWD/mnt" -nobrowse -readonly || exit 1
+          B=mnt/Applications/InCallService.app/InCallService
+          cap/bin/python macho.py $B > call.s 2>&1
+          ipsw class-dump $B > call.h 2>/dev/null
+          {
+            echo "### call controls ${{ matrix.ios }}"; echo '~~~'
+            wc -l call.s call.h; grep -c '^===' call.s; head -c 1500 call.s
+            awk '/^@interface (PHAudioCall[A-Za-z]*|PHBottomBar|PHCallViewController)[ :<(]/{p=1} p{print} /^@end/{p=0}' call.h | grep -E '^@interface|^[-+]' | grep -Ev 'cxx_|debugDescription' | cut -c1-150 | head -c 30000
+            K='^=== [-+][[](PHAudioCallControlArrangement |PHAudioCallControlsViewController (controlTypeAtRow|imageForControlType|titleForControlType|viewDidLoad|loadView|controlTypeTapped|controlTypeIsEnabled)|PHAudioCallControlsView (init|reloadButtonViews|_|intrinsic|assignControlType)|PHAudioCallViewController (loadView|viewDidLoad|bottomBar|audioCallControls|updateViewConstraints|viewWillLayout|updateBottomBar|setBottomBar|.*BottomBarState)|PHBottomBar (init|setCurrentState|_updateForState|updateCurrentState))'
+            awk -v k="$K" '/^===/{f=($0 ~ k)} f' call.s | grep -E '^===|mov [wx][0-9]|fmov|fadd|fsub|fmul|fdiv|ldr [dqs][0-9]|cmp |cb|tb|^ *b|csel|cset|; ' | grep -Ev '^mov x[0-9]+, x[0-9]+' | head -c 850000
+            echo '~~~'
+          } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
+          hdiutil detach "$PWD/mnt" || true
+          rm -rf fs
+          true
+      - name: phone app both systems
+        if: always()
+        run: |
+          set +e; set -u
+          cd w
+          [ -f macho.py ] || exit 1
+          C=https://updates.cdn-apple.com
+          if [ "${{ matrix.ios }}" = "13.4.1" ]; then URL=$C/2020SpringFCS/fullrestores/061-95978/54ED926A-AF63-4377-BEC4-F371ADA9D816/iPhone12,8_13.4.1_17E8258_Restore.ipsw
+          else URL=$C/2024WinterFCS/fullrestores/052-72983/8A3E5298-1C90-4505-87A1-2538F017B424/iPhone12,8_17.4.1_21E236_Restore.ipsw; fi
+          curl -fsSL --retry 3 -o fw.ipsw "$URL"
+          DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1, $4}' | sort -n | tail -1 | awk '{print $2}')
+          rm -rf fs; unzip -q fw.ipsw "$DMG" -d fs && rm fw.ipsw
+          mkdir -p mnt
+          hdiutil attach "fs/$DMG" -mountpoint "$PWD/mnt" -nobrowse -readonly || exit 1
+          A=mnt/Applications/MobilePhone.app
+          cap/bin/python macho.py $A/MobilePhone > mp.s 2>&1
+          ipsw class-dump $A/MobilePhone > mp.h 2>/dev/null
+          {
+            echo "### phone app ${{ matrix.ios }}"; echo '~~~'
+            wc -l mp.s mp.h; ls $A | head -60; otool -L $A/MobilePhone | cut -c1-120
+            echo "=== assets"
+            for car in $A/Assets.car mnt/Applications/InCallService.app/Assets.car mnt/System/Library/PrivateFrameworks/TelephonyUI.framework/Assets.car; do echo "## ${car#mnt}"; xcrun assetutil --info $car 2>/dev/null | python3 -c 'import sys,json
+          for n in sorted({"%s %sx%s @%s" % (e.get("Name"), e.get("PixelWidth"), e.get("PixelHeight"), e.get("Scale")) for e in json.load(sys.stdin) if e.get("Name") and e.get("Scale") in (2, None)}): print(n)' | head -250; done
+            echo "=== classes"; awk '/^@interface /{p=($2 ~ /Recent|Dialer|TabBar|Favorite|Keypad|Phone|LCD|NumberPad|Voicemail|RootView|Contacts/)} p && /^(@interface|[-+])/{print} /^@end/{p=0}' mp.h | grep -Ev 'cxx_|debugDescription|superclass|accessibility' | cut -c1-140 | head -c 90000
+            echo "=== code"
+            K='^=== [-+][[](PhoneTabBarController|PhoneApplication (_setup|application:didFinish)|[A-Za-z]*Recents?[A-Za-z]*(ViewController|Controller|Cell|CellView)|[A-Za-z]*Dialer[A-Za-z]*(ViewController|Controller|View)|[A-Za-z]*Favorites[A-Za-z]*(ViewController|Controller|Cell)) (init|viewDidLoad|loadView|viewWillAppear|layoutSubviews|updateViewConstraints|tableView:(heightForRow|cellForRow)|.*[Ff]ont|.*[Hh]eight|.*[Tt]abBar|.*[Ss]egment|.*[Ii]mage)'
+            awk -v k="$K" '/^===/{f=($0 ~ k)} f' mp.s | grep -E '^===|mov [wx][0-9]|fmov|fadd|fsub|fmul|fdiv|ldr [dqs][0-9]|cmp |csel|; ' | grep -Ev '^mov x[0-9]+, x[0-9]+' | head -c 750000
+            echo '~~~'
+          } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
+          hdiutil detach "$PWD/mnt" || true
+          rm -rf fs
           true
