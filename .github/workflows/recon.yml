@@ -2891,6 +2891,7 @@ jobs:
           } | head -c 300000 >> "$GITHUB_STEP_SUMMARY"
 
       - name: status icon order, alarm, moon and search field
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -2929,6 +2930,51 @@ jobs:
               methods si.h > si.all
               grep -E '^[-+]\[(SPUINavigationController|SPUISearchViewController|SPUINavigationBar|SPUIUnifiedFieldViewController|SPUISearchHeader)[ (]' si.all | cut -c1-150
               for s in "-[SPUINavigationController updateSearchFieldForViewController:]" "-[SPUINavigationController initWithSearchViewController:]" "-[SPUINavigationController viewDidLoad]" "-[SPUINavigationController viewWillLayoutSubviews]" "-[SPUINavigationController viewDidLayoutSubviews]" "-[SPUINavigationController pushViewController:animated:]" "-[SPUISearchViewController viewDidLoad]" "-[SPUISearchViewController viewWillAppear:]" "-[SPUISearchViewController headerView]" "-[SPUINavigationBar header]" "-[SPUINavigationBar setHeader:]" "-[SPUINavigationBar layoutSubviews]" "-[SPUISearchHeader setSearchField:]" "-[SPUISearchHeader init]"; do one "$s" 200; done
+              echo '~~~'
+            } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: full icon order, quiet alpha, player inset
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P13=/System/Library/PrivateFrameworks
+          one() { echo "=== $1"; dis13 "$1" < /dev/null | grep -vE '^(mov +x0, x|mov +fp, fp|ldp +fp)|adrp +x[0-9]+' | head -${2:-200}; }
+          brief() { echo "=== $1"; dis13 "$1" < /dev/null | grep -E ' ; |mov +w[0-9]+, #|^-|^[+]' | grep -vE 'adrp|loc_' | sed -E 's/add\tx[0-9]+, x[0-9]+, #0x[0-9a-f]+ ; /sel /; s/ldr\tx[0-9]+, \[x[0-9]+, #0x[0-9a-f]+\] ; /ref /' | head -${2:-900}; }
+          if [ "${{ matrix.ios }}" = "13.4.1" ]; then
+            F=$P13/UIKitCore.framework/UIKitCore; P=_UIStatusBar
+          else
+            F=$P13/SystemStatusUI.framework/SystemStatusUI; P=STUIStatusBar
+          fi
+          ipsw class-dump "$D" $F > st.h 2>st.err; methods st.h > st.all
+          {
+            echo "### placements ${{ matrix.ios }}"; echo '~~~'
+            brief "-[${P}VisualProvider_LegacyPhone orderedDisplayItemPlacementsInRegionWithIdentifier:]" 1500
+            echo '~~~'
+          } | head -c 150000 >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### quiet and alarm entries ${{ matrix.ios }}"; echo '~~~'
+            grep -E 'QuietMode|_UIStatusBarDataConverter|IndicatorAlarmItem|IndicatorQuietModeItem' st.all | head -60
+            grep -E 'QuietMode' st.all | head -12 | while IFS= read -r s; do one "$s" 80; done
+            echo '~~~'
+          } | head -c 90000 >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ matrix.ios }}" = "13.4.1" ]; then
+            {
+              echo "### springboard quiet consumers"; echo '~~~'
+              ipsw class-dump "$D" $P13/SpringBoard.framework/SpringBoard > sb.h 2>sb.err; methods sb.h > sb.all
+              grep -E '^[-+]\[SBStatusBarStateAggregator ' sb.all > ag.txt; wc -l < ag.txt
+              while IFS= read -r s; do dis13 "$s" < /dev/null > one.s; if grep -q '#0xb65' one.s; then echo "=== $s"; grep -n -B14 -A14 '#0xb65' one.s | head -90; fi; done < ag.txt
+              ipsw class-dump "$D" $P13/DoNotDisturb.framework/DoNotDisturb > dnd.h 2>dnd.err; methods dnd.h > dnd.all
+              grep -iE 'suppression' dnd.all
+              for s in "-[DNDState suppressionState]" "-[DNDState description]" "-[DNDStateService _resolveState:]"; do one "$s" 90; done
+              echo '~~~'
+            } | head -c 200000 >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo "### player inset 17"; echo '~~~'
+              ipsw class-dump "$D" $P13/CoverSheet.framework/CoverSheet > cs.h 2>cs.err; wc -l < cs.h; head -3 cs.err; methods cs.h > cs.all
+              grep -E '^[-+]\[(CSCoverSheetViewController|CSCombinedListViewController|CSMainPageContentViewController) ' cs.all | grep -iE 'inset|miny|offset|listview|mediacontrol|adjunct|orientation|rotat|transition|layout|dateview' | cut -c1-160 > c.txt; cat c.txt
+              grep -iE 'inset|miny|_updateList|layoutListView|viewWillTransition|viewDidLayout|viewWillLayout' c.txt | head -24 | while IFS= read -r s; do one "$s" 220; done
               echo '~~~'
             } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
           fi
