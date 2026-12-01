@@ -3165,7 +3165,7 @@ jobs:
           true
 
       - name: notification thumbnail position in 13.4.1
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -3183,4 +3183,47 @@ jobs:
             one "___43-[NCNotificationContentView layoutSubviews]_block_invoke" 200
             echo '~~~'
           } | head -c 150000 >> "$GITHUB_STEP_SUMMARY"
+          true
+
+      - name: moon rect and route picker window in 13.4.1
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          Q=/System/Library/PrivateFrameworks
+          for n in PlatterKit UserNotificationsUIKit MediaControls; do
+            ipsw class-dump "$D" $Q/$n.framework/$n > $n.h 2>/dev/null; methods $n.h > $n.m
+          done
+          one() { echo "=== $1"; ipsw dyld disass "$D" --symbol "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev 'objc_(retain|release|autorelease|claim)|stack_chk|adrp' | sed -E 's/\t/ /g' | head -${2:-130} | cut -c1-130; }
+          URL=$(ipsw download ipsw --device iPhone12,8 --version 13.4.1 --urls | grep -Eo 'https?://[^ "]+\.ipsw' | head -1)
+          case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*|http://updates-http.cdn-apple.com/*|http://*.apple.com/*) ;; *) echo "not an Apple URL: $URL"; exit 1;; esac
+          curl -fsSL --retry 3 -o fw.ipsw "$URL"
+          DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1, $4}' | sort -n | tail -1 | awk '{print $2}')
+          unzip -q fw.ipsw "$DMG" -d fs && rm fw.ipsw
+          mkdir -p mnt
+          hdiutil attach "fs/$DMG" -mountpoint "$PWD/mnt" -nobrowse -readonly || exit 1
+          {
+            echo "### moon rect"; echo '~~~'
+            grep -hE '(_iconDimension|_titleLabelFont|TitleLabelBaselineOffset|NCNotificationContentView _layoutSubviews)' PlatterKit.m UserNotificationsUIKit.m
+            one "-[NCNotificationContentView _layoutSubviews]" 260
+            one "+[PLPlatterHeaderContentViewLayoutManager _titleLabelBaselineOffsetWithFont:]" 60
+            one "-[PLPlatterHeaderContentView _titleLabelFont]" 60
+            echo '~~~'
+            echo "### picker app"; echo '~~~'
+            ls -d mnt/Applications/*Media* mnt/System/Library/CoreServices/*Media* 2>/dev/null
+            for A in mnt/Applications/MediaRemoteUI*.app; do
+              ls "$A" | head -60
+              B="$A/$(basename "$A" .app)"
+              ipsw class-dump "$B" > app.h 2>/dev/null; methods app.h > app.m; wc -l app.m
+              head -250 app.m
+              xcrun assetutil --info "$A/Assets.car" 2>/dev/null | grep '"Name"' | sort | uniq -c | head -80
+            done
+            echo '~~~'
+            echo "### routing classes"; echo '~~~'
+            grep -E '^@interface .*(Rout|Platter)' MediaControls.h | head -80
+            grep -E '(Routing[A-Za-z]*(Cell|TableView|ViewController|HeaderView) (layoutSubviews|viewDidLayoutSubviews|initWith)|MRPlatterViewController (viewDidLayoutSubviews|_updateStyle|initWithStyle:))' MediaControls.m | head -60
+            echo '~~~'
+          } | head -c 200000 >> "$GITHUB_STEP_SUMMARY"
+          hdiutil detach "$PWD/mnt" || true
+          rm -rf fs
           true
