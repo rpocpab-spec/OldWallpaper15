@@ -559,7 +559,7 @@ static void OWOlderUpdate(void) {
     if (sOlder.superview != host) [host addSubview:sOlder];
     if (sOlder.hidden) sOlder.hidden = NO;
     // y — под последней карточкой, а в пустом списке сразу под датой; x — вместе со страницей шторки
-    static CGFloat y = 225, base = 0, sBottom = 0;
+    static CGFloat y = 225, base = 0, sBottom = 0, sColumn = 0;
     UIScrollView *pages = OWPages(host);
     CGFloat x;
     if (list.window == host.window) {
@@ -572,6 +572,7 @@ static void OWOlderUpdate(void) {
         // иначе она налезала на уведомления; пока список скрыт и пуст, прежнее место надёжнее нового
         if (bottom > 0 || (point.y > 0 && point.y < host.bounds.size.height)) y = point.y;
         base = x + pages.contentOffset.x;
+        sColumn = list.bounds.size.width;
     } else {
         x = pages ? base - pages.contentOffset.x : 0;
     }
@@ -587,7 +588,10 @@ static void OWOlderUpdate(void) {
         reveal = MAX(0, MIN(1, reveal));
     }
     if (fabs(sOlder.alpha - reveal) > 0.005) sOlder.alpha = reveal;
-    CGRect frame = CGRectMake(x, y + (locked ? 20 * reveal : 0), host.bounds.size.width, 20.5), old = sOlder.frame;
+    // боком список занимает правую колонку, как в 13.4.1, и надпись центруется по ней, а не по экрану
+    BOOL sideways = host.bounds.size.width > host.bounds.size.height;
+    CGFloat width = sideways && sColumn > 0 ? sColumn : host.bounds.size.width;
+    CGRect frame = CGRectMake(x, y + (locked ? 20 * reveal : 0), width, 20.5), old = sOlder.frame;
     if (CGRectEqualToRect(old, frame)) return;
     // смахнули карточку: надпись, как в iOS 13, плавно переезжает на новое место, а не прыгает
     UIScrollView *rows = [list isKindOfClass:UIScrollView.class] ? (UIScrollView *)list : nil;
