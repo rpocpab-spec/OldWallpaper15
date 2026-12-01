@@ -4013,7 +4013,7 @@ jobs:
           } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
           true
       - name: capability getter and in call screen
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w
@@ -4056,4 +4056,36 @@ jobs:
           fi
           hdiutil detach "$PWD/mnt" || true
           rm -rf fs
+          true
+      - name: device tree camera node
+        if: always()
+        run: |
+          set +e; set -u
+          cd w; rm -rf dt; mkdir dt
+          if [ "${{ matrix.ios }}" = "13.4.1" ]; then
+            URL=https://updates.cdn-apple.com/2020SpringFCS/fullrestores/061-95978/54ED926A-AF63-4377-BEC4-F371ADA9D816/iPhone12,8_13.4.1_17E8258_Restore.ipsw
+          else
+            URL=https://updates.cdn-apple.com/2024WinterFCS/fullrestores/052-72983/8A3E5298-1C90-4505-87A1-2538F017B424/iPhone12,8_17.4.1_21E236_Restore.ipsw
+          fi
+          ipsw extract --pattern 'DeviceTree\.d79' --remote "$URL" -o dt
+          F=$(find dt -type f -name 'DeviceTree*' | head -1)
+          cat > dt.py <<'PY'
+          import struct, sys
+          b = open(sys.argv[1], 'rb').read()
+          for key in sys.argv[2:]:
+              i = b.find(key.encode() + b'\0')
+              if i < 0:
+                  print(key, 'absent')
+              while i >= 0:
+                  n = struct.unpack_from('<I', b, i + 32)[0] & 0x7fffffff
+                  v = b[i + 36:i + 36 + min(n, 64)]
+                  print(key, 'len', n, 'value', v.hex(), repr(v))
+                  i = b.find(key.encode() + b'\0', i + 36)
+          PY
+          {
+            echo "### device tree"; echo '~~~'
+            echo "$F"; head -c 64 "$F" | xxd | head -4
+            python3 -I dt.py "$F" OJTdSHEAfpOvV6m6o+Ou1w DtSpvgyOyNVwNa5W0zigqg
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
           true
