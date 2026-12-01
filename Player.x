@@ -26,6 +26,21 @@ NSString *OWPlayerReport(void) {
     return [NSString stringWithFormat:@"player: flags=%llu height=%llu\n", state >> 16, state & 0xFFFF];
 }
 
+// окно выбора устройства рисует SpringBoard: плеер просит его уведомлением и по этой отметке
+// узнаёт, что оно открылось
+static const char *kOWPickerAsk = "com.local.oldwallpaper15.routepicker";
+static const char *kOWPickerSeen = "com.local.oldwallpaper15.routepicker.shown";
+static int sPickerSeen = NOTIFY_TOKEN_INVALID;
+
+CGFloat OWSheetTurn(void);       // SpringBoard.x
+BOOL OWReallyLocked(void);       // Notifications.x
+
+static uint64_t OWPickerShows(void) {
+    uint64_t count = 0;
+    if (sPickerSeen != NOTIFY_TOKEN_INVALID) notify_get_state(sPickerSeen, &count);
+    return count;
+}
+
 static void *OWRemote(const char *name) {
     static void *library;
     static dispatch_once_t once;
@@ -329,6 +344,20 @@ static UIImage *OWRouteIcon(id route) {
     return [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
 }
 
+// галочка 13.4.1: символ checkmark из прошивки iOS 13, кегль Body, жирный, средний масштаб
+static UIImage *OWCheckmark(void) {
+    static UIImage *ready;
+    if (ready) return ready;
+    UIFont *body = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    UIImageSymbolConfiguration *size = [UIImageSymbolConfiguration
+        configurationWithFont:[UIFont boldSystemFontOfSize:body.pointSize] scale:UIImageSymbolScaleMedium];
+    NSBundle *glyphs = [NSBundle bundleWithPath:@"/var/jb/Library/OldWallpaper15/Status/Glyphs13.bundle"];
+    UIImage *image = glyphs ? [UIImage imageNamed:@"checkmark" inBundle:glyphs withConfiguration:size] : nil;
+    if (!image) image = [UIImage systemImageNamed:@"checkmark" withConfiguration:size];
+    ready = [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    return ready;
+}
+
 @interface OW13RouteCell : UITableViewCell
 @end
 
@@ -346,6 +375,8 @@ static UIImage *OWRouteIcon(id route) {
     } else {
         self.textLabel.frame = CGRectMake(x, 0, width, h);
     }
+    // в 13.4.1 галочка сдвинута на 3 pt от обычного места
+    self.accessoryView.transform = CGAffineTransformMakeTranslation(-3, 0);
 }
 @end
 
@@ -445,7 +476,8 @@ static UIImage *OWRouteIcon(id route) {
     BOOL picked = OWRouteFlag(route, @"isPicked");
     if (_chosen && CACurrentMediaTime() - _chosenAt < 4)
         picked = [_chosen isEqualToString:OWRouteText(route, @"routeUID") ?: @""];
-    cell.accessoryType = picked ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    cell.accessoryView = picked ? [[UIImageView alloc] initWithImage:OWCheckmark()] : nil;
+    cell.accessoryView.tintColor = self.ink;
     return cell;
 }
 
@@ -467,6 +499,9 @@ static UIImage *OWRouteIcon(id route) {
 @interface OW13Player : UIView
 @property (nonatomic, weak) UIView *system;
 @property (nonatomic, weak) UIViewController *owner;
+@property (nonatomic, assign) BOOL panel;      // этот плеер — содержимое окна выбора устройства
+- (void)setPicking:(BOOL)picking animated:(BOOL)animated;
+- (void)systemRoute;
 @end
 
 @implementation OW13Player {
@@ -584,7 +619,7 @@ static UIImage *OWRouteIcon(id route) {
 
 // цвета идут за подложкой: на светлой теме всё тёмное, на тёмной — белое
 - (void)paint {
-    NSInteger style = UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark ? 2 : 1;
+    NSInteger style = self.panel || UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark ? 2 : 1;
     if (style == _style) return;
     _style = style;
     UIColor *ink = style == 2 ? UIColor.whiteColor : UIColor.blackColor;
@@ -621,10 +656,14 @@ static UIImage *OWRouteIcon(id route) {
     // кончается в 68 pt от края карточки и целиком видна до 74 pt
     _title.frame = CGRectMake(textX - kOWMarqueeFade, 55.5 * k - 10.5, textWidth, 21);
     _artist.frame = CGRectMake(textX - kOWMarqueeFade, 75.5 * k - 10.5, textWidth, 21);
-    // список устройств занимает место полосы времени и кнопок управления
-    _lineAbove.frame = CGRectMake(0, 100 * k, width, 0.5);
-    _routes.frame = CGRectMake(0, 100 * k + 0.5, width, 108 * k);
-    _lineBelow.frame = CGRectMake(0, 208 * k + 0.5, width, 0.5);
+    // список устройств занимает место полосы времени и кнопок управления.
+    // Окно выбора 13.4.1: заголовок 84, список 218, громкость 64, снизу 13 (всего 379);
+    // если места меньше, уменьшается только список
+    CGFloat head = self.panel ? 84 : 100 * k;
+    CGFloat foot = self.panel ? self.bounds.size.height - 77 : 208 * k + 0.5;
+    _lineAbove.frame = CGRectMake(0, head, width, 0.5);
+    _routes.frame = CGRectMake(0, head + 0.5, width, foot - head - 0.5);
+    _lineBelow.frame = CGRectMake(0, self.panel ? foot - 0.5 : foot, width, 0.5);
     [self scroll];
     _route.frame = CGRectMake(width - 54, 54 * k - 18, 36, 36);
     _time.frame = CGRectMake(24, 113.5 * k - 14, width - 48, 28);
@@ -636,6 +675,12 @@ static UIImage *OWRouteIcon(id route) {
     _quiet.frame = CGRectMake(25, 231 * k - 14, 28, 28);
     _loud.frame = CGRectMake(width - 46, 231 * k - 14, 28, 28);
     _volume.frame = CGRectMake(70, 231 * k - 18, width - 134, 36);
+    _route.hidden = self.panel;
+    if (!self.panel) return;
+    CGFloat low = self.bounds.size.height - 45;     // середина полосы громкости
+    _quiet.frame = CGRectMake(25, low - 14, 28, 28);
+    _loud.frame = CGRectMake(width - 46, low - 14, 28, 28);
+    _volume.frame = CGRectMake(70, low - 18, width - 134, 36);
 }
 
 // обе строки начинают одновременно и ждут более длинную
@@ -821,9 +866,19 @@ static UIImage *OWRouteIcon(id route) {
 }
 
 // 13.4.1 (-[MRPlatterViewController headerViewButtonPressed:]): на экране блокировки список не
-// раскрывается в плеере, а открывается отдельное системное окно MPMediaControls. В iOS 17 то же
-// окно с теми же настройками открывает сам системный контроллер плеера. Список в плеере — запасной.
+// раскрывается в плеере, а открывается отдельное окно (MusicUIService). Здесь такое же окно
+// показывает SpringBoard; если оно не открылось за полсекунды, открывается системное.
 - (void)route {
+    if (self.panel) return;
+    uint64_t before = OWPickerShows();
+    notify_post(kOWPickerAsk);
+    __weak OW13Player *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (OWPickerShows() == before) [weakSelf systemRoute];
+    });
+}
+
+- (void)systemRoute {
     SEL pick = NSSelectorFromString(@"transportControlsView:didSelectRoutingButton:");
     UIViewController *owner = self.owner;
     if ([owner respondsToSelector:pick]) {
@@ -833,6 +888,183 @@ static UIImage *OWRouteIcon(id route) {
     [self setPicking:!_picking animated:YES];
 }
 @end
+
+// ---------- окно выбора устройства iOS 13.4.1 ----------
+// MusicUIServiceMediaControlsViewController: размытый фон на весь экран (MTMaterialView, рецепт 4),
+// по центру без отдельной карточки — содержимое шириной 321 и высотой 379 pt на экране 375×667.
+// Появляется из масштаба 1,92 пружиной (масса 3, жёсткость 1000, затухание 500) с проявлением,
+// закрывается обратно по нажатию мимо содержимого.
+@interface OW13PickerController : UIViewController <UIGestureRecognizerDelegate>
+- (void)present;
+- (void)dismiss;
+@end
+
+@interface OW13PickerWindow : UIWindow
+@end
+@implementation OW13PickerWindow
+// видно поверх экрана блокировки
+- (BOOL)_isSecure { return YES; }
+- (BOOL)_shouldCreateContextAsSecure { return YES; }
+@end
+
+static OW13PickerWindow *sPicker;
+
+@implementation OW13PickerController {
+    UIView *_stage, *_material;
+    OW13Player *_content;
+    BOOL _leaving, _wasLocked;
+    int _blank;
+    NSTimer *_watch;
+}
+
+- (BOOL)_canShowWhileLocked { return YES; }
+- (BOOL)prefersStatusBarHidden { return YES; }
+- (BOOL)shouldAutorotate { return NO; }
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    _stage = [UIView new];
+    [self.view addSubview:_stage];
+    Class material = NSClassFromString(@"MTMaterialView");
+    SEL make = NSSelectorFromString(@"materialViewWithRecipe:configuration:initialWeighting:");
+    if ([material respondsToSelector:make])
+        _material = ((id (*)(id, SEL, NSInteger, NSInteger, CGFloat))objc_msgSend)(material, make, 4, 1, 0);
+    if (!_material) {
+        _material = [[UIVisualEffectView alloc] initWithEffect:
+            [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark]];
+        _material.alpha = 0;
+    }
+    _material.userInteractionEnabled = NO;
+    [_stage addSubview:_material];
+    _content = [[OW13Player alloc] initWithFrame:CGRectMake(0, 0, 321, 379)];
+    _content.panel = YES;
+    _content.alpha = 0;
+    [_stage addSubview:_content];
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(dismiss)];
+    tap.delegate = self;
+    [_stage addGestureRecognizer:tap];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    // шторка или экран блокировки могут стоять боком
+    CGFloat turn = OWSheetTurn();
+    if (turn != 0) {
+        id<UICoordinateSpace> fixed = UIScreen.mainScreen.fixedCoordinateSpace;
+        CGPoint a = [self.view convertPoint:CGPointZero toCoordinateSpace:fixed];
+        CGPoint b = [self.view convertPoint:CGPointMake(100, 0) toCoordinateSpace:fixed];
+        turn -= round(atan2(b.y - a.y, b.x - a.x) / M_PI_2) * M_PI_2;
+    }
+    CGSize size = self.view.bounds.size;
+    if (fabs(sin(turn)) > 0.5) size = CGSizeMake(size.height, size.width);
+    _stage.bounds = (CGRect){CGPointZero, size};
+    _stage.center = CGPointMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds));
+    _stage.transform = CGAffineTransformMakeRotation(turn);
+    _material.frame = _stage.bounds;
+    // CCUIDefaultExpandedContentModuleWidth: короткая сторона экрана минус 27 pt с каждой стороны
+    CGFloat width = MIN(size.width, size.height) - 54, height = MIN(379, size.height);
+    _content.bounds = CGRectMake(0, 0, width, height);
+    _content.center = CGPointMake(size.width / 2, size.height / 2);
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
+    return !CGRectContainsPoint(_content.bounds, [touch locationInView:_content]);
+}
+
+- (void)animate:(BOOL)shown done:(void (^)(void))done {
+    UISpringTimingParameters *spring = [[UISpringTimingParameters alloc] initWithMass:3 stiffness:1000 damping:500
+        initialVelocity:CGVectorMake(0, 0)];
+    UIViewPropertyAnimator *move = [[UIViewPropertyAnimator alloc] initWithDuration:0 timingParameters:spring];
+    UIView *material = _material;
+    OW13Player *content = _content;
+    SEL weigh = NSSelectorFromString(@"setWeighting:");
+    [move addAnimations:^{
+        if ([material respondsToSelector:weigh])
+            ((void (*)(id, SEL, CGFloat))objc_msgSend)(material, weigh, shown ? 1 : 0);
+        else
+            material.alpha = shown ? 1 : 0;
+        content.transform = shown ? CGAffineTransformIdentity : CGAffineTransformMakeScale(1.92, 1.92);
+    }];
+    UIViewPropertyAnimator *fade = [[UIViewPropertyAnimator alloc] initWithDuration:0.4
+        controlPoint1:CGPointMake(0.25, 0.1) controlPoint2:CGPointMake(0.25, 1) animations:^{
+        content.alpha = shown ? 1 : 0;
+    }];
+    if (done) [move addCompletion:^(UIViewAnimatingPosition position) { done(); }];
+    [move startAnimation];
+    [fade startAnimation];
+}
+
+- (void)present {
+    [self.view layoutIfNeeded];
+    [_content layoutIfNeeded];
+    [_content setPicking:YES animated:NO];
+    _content.transform = CGAffineTransformMakeScale(1.92, 1.92);
+    [self animate:YES done:nil];
+    _wasLocked = OWReallyLocked();
+    // окно не должно оставаться после разблокировки и погасшего экрана
+    notify_register_check("com.apple.springboard.hasBlankedScreen", &_blank);
+    __weak OW13PickerController *weakSelf = self;
+    _watch = [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *timer) {
+        [weakSelf watch];
+    }];
+}
+
+- (void)watch {
+    uint64_t blank = 0;
+    notify_get_state(_blank, &blank);
+    if (blank || OWReallyLocked() != _wasLocked) [self dismiss];
+}
+
+- (void)dismiss {
+    if (_leaving) return;
+    _leaving = YES;
+    [_watch invalidate];
+    _watch = nil;
+    notify_cancel(_blank);
+    self.view.userInteractionEnabled = NO;
+    sPicker.userInteractionEnabled = NO;
+    UIWindow *mine = sPicker;
+    [self animate:NO done:^{
+        mine.hidden = YES;
+        if (sPicker == mine) sPicker = nil;
+    }];
+}
+@end
+
+static void OWShowPicker(void) {
+    if (sPicker && sPicker.userInteractionEnabled) return;
+    sPicker.hidden = YES;
+    UIWindowScene *scene = nil;
+    for (UIScene *one in UIApplication.sharedApplication.connectedScenes) {
+        if (![one isKindOfClass:UIWindowScene.class] || ((UIWindowScene *)one).screen != UIScreen.mainScreen) continue;
+        if (!scene || one.activationState == UISceneActivationStateForegroundActive) scene = (UIWindowScene *)one;
+    }
+    if (!scene) return;
+    sPicker = [[OW13PickerWindow alloc] initWithWindowScene:scene];
+    sPicker.frame = UIScreen.mainScreen.bounds;
+    sPicker.windowLevel = 2000;
+    sPicker.backgroundColor = UIColor.clearColor;
+    OW13PickerController *controller = [OW13PickerController new];
+    sPicker.rootViewController = controller;
+    sPicker.hidden = NO;
+    [controller present];
+    notify_set_state(sPickerSeen, OWPickerShows() + 1);
+}
+
+%group OWPickerHome
+
+// «Домой» при открытом окне только закрывает его
+%hook SBHomeHardwareButton
+- (void)singlePressUp:(id)recognizer {
+    if (sPicker && sPicker.userInteractionEnabled) {
+        [(OW13PickerController *)sPicker.rootViewController dismiss];
+        return;
+    }
+    %orig;
+}
+%end
+
+%end
 
 static char kOWPlayerKey;
 
@@ -914,6 +1146,12 @@ static void OWRound(UIView *view) {
     // в Spotlight твик нужен только для поля поиска
     if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.Spotlight"]) return;
     notify_register_check("com.local.oldwallpaper15.player", &sPlayerToken);
+    notify_register_check(kOWPickerSeen, &sPickerSeen);
+    if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) {
+        static int ask;
+        notify_register_dispatch(kOWPickerAsk, &ask, dispatch_get_main_queue(), ^(int token) { OWShowPicker(); });
+        %init(OWPickerHome);
+    }
     if (NSClassFromString(@"CSAdjunctItemView")) %init(OWPlatter);
     if (!NSClassFromString(@"MRULockscreenViewController")) return;
     %init(OWPlayer);
