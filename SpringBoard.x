@@ -146,6 +146,10 @@ static char kOWWindowKey, kOWCoverKey, kOWCaptureKey, kOWPageKey;
 // Как в iOS 13: в альбомной ориентации обои поворачиваются вместе со шторкой
 // (SBWallpaperController берёт ориентацию у SBCoverSheetPresentationManager).
 static BOOL sOWSideways = NO;     // шторка показана боком
+// То же для даты и списка. Не сбрасывается, когда шторку убирают: иначе при следующем открытии
+// на секунду мелькала бы полная дата
+static BOOL sOWDateSideways = NO;
+BOOL OWReallyLocked(void);       // Notifications.x
 static CGFloat sOWSheetAngle = 0; // её поворот относительно корпуса телефона
 static NSHashTable *sOWWallHosts;
 static __weak UIView *sOWSheetView;
@@ -189,6 +193,17 @@ static void OWRefreshDate(UIView *view, NSInteger depth) {
     for (UIView *sub in [view.subviews copy]) OWRefreshDate(sub, depth - 1);
 }
 
+// ориентация, в которой шторка сейчас откроется, ещё до её раскладки
+static BOOL OWSideNow(UIView *sheet) {
+    // у iPhone с кнопкой «Домой» экран блокировки всегда портретный
+    if (OWReallyLocked()) return NO;
+    SEL active = NSSelectorFromString(@"activeInterfaceOrientation");
+    UIApplication *app = UIApplication.sharedApplication;
+    if ([app respondsToSelector:active])
+        return UIInterfaceOrientationIsLandscape(((NSInteger (*)(id, SEL))objc_msgSend)(app, active));
+    return sheet.bounds.size.width > sheet.bounds.size.height;
+}
+
 // sheet == nil: шторка убрана, всё возвращается в портретное положение
 static void OWAim(UIView *sheet) {
     // у убранной шторки окно скрыто: её раскладка не должна поворачивать обои «Домой»
@@ -199,12 +214,27 @@ static void OWAim(UIView *sheet) {
     }
     CGFloat angle = sheet ? OWAngle(sheet) : 0;
     BOOL sideways = sheet && sheet.bounds.size.width > sheet.bounds.size.height;
+    if (sheet && OWSideNow(sheet) != sOWDateSideways) {
+        sOWDateSideways = !sOWDateSideways;
+        OWRefreshDate(sheet.window, 12);
+    }
     if (sideways == sOWSideways && angle == sOWSheetAngle) return;
     sOWSideways = sideways;
     sOWSheetAngle = angle;
     for (UIView *host in sOWWallHosts.allObjects) OWPlace(host, &kOWWindowKey, 0);
-    // дату перерисовываем и при возврате в портрет, иначе она осталась бы сокращённой
-    if (sOWSheetWindow) OWRefreshDate(sOWSheetWindow, 12);
+}
+
+// 13.4.1 (CSCombinedListViewController): отступ списка считается по listMinY, а при новом открытии
+// список стоит наверху
+static void OWList(id sheet, NSString *action) {
+    id target = sheet;
+    for (NSString *step in @[@"mainPageContentViewController", @"combinedListViewController"]) {
+        SEL next = NSSelectorFromString(step);
+        if (![target respondsToSelector:next]) return;
+        target = ((id (*)(id, SEL))objc_msgSend)(target, next);
+    }
+    SEL selector = NSSelectorFromString(action);
+    if ([target respondsToSelector:selector]) ((void (*)(id, SEL))objc_msgSend)(target, selector);
 }
 
 // Переворот с одного бока на другой не меняет размеров, и раскладка шторки не вызывается
@@ -937,12 +967,22 @@ static UIImage *OWMapsIcon(UIImage *mask) {
 %end
 
 %hook CSCoverSheetViewController
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    BOOL sideways = OWSideNow(self.view);
+    if (sideways != sOWDateSideways) {
+        sOWDateSideways = sideways;
+        OWRefreshDate(self.view.window ?: sOWSheetWindow ?: self.view, 12);
+    }
+    OWList(self, @"_updateListViewContentInset");
+}
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
     sOWAppear++;
     OWShow(YES);
     OWAddPress(self.view);
     OWAim(self.view);
+    OWList(self, @"_updateListViewContentInset");
     OWWatchTurns();
 }
 - (void)viewDidLayoutSubviews {
@@ -952,15 +992,15 @@ static UIImage *OWMapsIcon(UIImage *mask) {
 - (void)viewDidDisappear:(BOOL)animated {
     %orig;
     OWAim(nil);
+    OWList(self, @"resetContentOffset");
 }
 // -[CSCoverSheetViewController listMinY] из 13.4.1 для 4,7″ — верх уведомлений и плеера.
 // Портрет: базовая линия часов 140 + до даты 36 + от даты до списка 29. Боком: 71.
 - (double)listMinY {
     if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone) return %orig;
-    CGSize size = ((UIViewController *)self).viewIfLoaded.bounds.size;
-    if (size.width == 667 && size.height == 375) return 71;
-    if (size.width == 375 && size.height == 667) return 140 + 36 + 29;
-    return %orig;
+    CGSize screen = UIScreen.mainScreen.bounds.size;
+    if (MIN(screen.width, screen.height) != 375 || MAX(screen.width, screen.height) != 667) return %orig;
+    return OWSideNow(((UIViewController *)self).viewIfLoaded) ? 71 : 140 + 36 + 29;
 }
 - (void)viewWillDisappear:(BOOL)animated {
     %orig;
@@ -991,7 +1031,7 @@ static void OWCoverPage(UIView *effect) {
     if (![own.dateFormat isEqualToString:@"EEEE, MMMM d"]) return %orig;
     BOOL large = UIContentSizeCategoryCompareToCategory(UIApplication.sharedApplication.preferredContentSizeCategory,
         UIContentSizeCategoryExtraExtraExtraLarge) != NSOrderedAscending;
-    if (!sOWSideways && !large) return %orig;
+    if (!sOWDateSideways && !large) return %orig;
     NSDateFormatter *compact = [NSDateFormatter new];
     compact.locale = own.locale;
     compact.timeZone = own.timeZone;
