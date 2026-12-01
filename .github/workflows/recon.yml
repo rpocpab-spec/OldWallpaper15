@@ -3092,7 +3092,7 @@ jobs:
           true
 
       - name: notification platter header height in 13.4.1
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -3108,4 +3108,38 @@ jobs:
             echo "### platter code"; echo '~~~'
             head -24 p.all | while IFS= read -r m; do one "$m" 140; done
             echo '~~~'; } | head -c 250000 >> "$GITHUB_STEP_SUMMARY"
+          true
+
+      - name: route picker caller and editing gesture
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          Q=/System/Library/PrivateFrameworks
+          for n in MediaControls SpringBoardHome; do
+            ipsw class-dump "$D" $Q/$n.framework/$n > $n.h 2>/dev/null; methods $n.h > $n.all
+          done
+          ipsw class-dump "$D" $Q/SpringBoard.framework/SpringBoard > sb.h 2>/dev/null; methods sb.h > sb.all
+          one() { echo "=== $1"; ipsw dyld disass "$D" --symbol "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev 'objc_(retain|release|autorelease|claim)|stack_chk|adrp|^stp|^ldp' | sed -E 's/\t/ /g' | head -${2:-110} | cut -c1-130; }
+          if [ "${{ matrix.ios }}" = "13.4.1" ]; then
+            {
+              echo "### who presents the cover sheet picker"; echo '~~~'
+              grep -E '^-\[(MRPlatterViewController)[ (]' MediaControls.all > mr.all; wc -l < mr.all
+              while IFS= read -r m; do one "$m" 900 > one.s; if grep -qE '_presentRoutingViewControllerFromCoverSheet|setRoutingCornerViewTappedBlock|_setRoutingPickerVisible|setRoutingPickerVisible' one.s; then head -150 one.s; fi; done < mr.all
+              grep -E '[Rr]outingPickerVisible' MediaControls.all
+              echo '~~~'
+              echo "### home editing"; echo '~~~'
+              grep -E '^-\[(SBIconController|SBHIconManager|SBRootFolderView|SBFolderView|SBRootFolderController|SBHomeScreenViewController)[ (]' SpringBoardHome.all sb.all -h | grep -E 'Editing' 
+              for m in '-[SBIconController _configureEditingGestureRecognizers]' '-[SBFolderView _handleOutsideTap:]'; do one "$m"; done
+              grep -hE '^-\[SBFolderView |^-\[SBRootFolderView ' SpringBoardHome.all | while IFS= read -r m; do one "$m" 600 > one.s; if grep -qE 'ShouldEndEditing|WantsToEndEditing|UITapGestureRecognizer' one.s; then head -60 one.s; fi; done
+              echo '~~~'
+            } | head -c 200000 >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo "### home editing"; echo '~~~'
+              for m in '-[SBIconController _configureEditingGestureRecognizers]' '-[SBIconController _handleEditingGesture:]' '-[SBRootFolderController rootFolderViewWantsToEndEditing:]' '-[SBHIconManager folderControllerShouldEndEditing:]'; do one "$m" 140; done
+              grep -hE '^-\[SBRootFolderView ' SpringBoardHome.all | grep -iE 'tap|gesture|touch|editing' | tee t.all
+              while IFS= read -r m; do one "$m" 90; done < t.all
+              echo '~~~'
+            } | head -c 120000 >> "$GITHUB_STEP_SUMMARY"
+          fi
           true
