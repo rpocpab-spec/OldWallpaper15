@@ -4480,7 +4480,7 @@ jobs:
           } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
           true
       - name: contact styles search fields timing
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -4546,7 +4546,7 @@ jobs:
           } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
           true
       - name: call controls both systems
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w
@@ -4575,7 +4575,7 @@ jobs:
           rm -rf fs
           true
       - name: phone app both systems
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w
@@ -4605,4 +4605,33 @@ jobs:
           } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
           hdiutil detach "$PWD/mnt" || true
           rm -rf fs
+          true
+      - name: field keyboard follow and style table
+        if: always()
+        run: |
+          set +e; set -u
+          [ "${{ matrix.ios }}" = "17.4.1" ] || exit 0
+          cd w
+          ipsw dyld disass "$D" --image /System/Library/PrivateFrameworks/SpotlightUIInternal.framework/SpotlightUIInternal < /dev/null 2>/dev/null > img.s
+          {
+            echo "### follow 17"; echo '~~~'
+            wc -l img.s
+            awk '/^[^ 0\t#].*:$/ && $0 !~ /^loc_/ {f=($0 ~ /SPUITextField (keyboardFrameChanged|didMoveToWindow|layoutSubviews)|[[]SPUITextField keyboard|SPUIDefaults bottomSearchFieldEnabled/)} f' img.s | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | head -c 60000
+            echo "=== table"
+            python3 - "$D" <<'PY'
+          import sys, glob, struct
+          for p in sorted(glob.glob(sys.argv[1] + '*')):
+              if p.endswith(('.map', '.symbols', '.atlas')): continue
+              h = open(p, 'rb'); head = h.read(32)
+              if not head.startswith(b'dyld_v1'): continue
+              off, n = struct.unpack_from('<II', head, 16); h.seek(off)
+              maps = [struct.unpack('<QQQ', h.read(32)[:24]) for _ in range(n)]
+              for a, size, fo in maps:
+                  for name, at, base, count in (('platter', 0x190e3bf04, 0x190e3b9cc, 13), ('background', 0x190e3ca20, 0x190e3c638, 7)):
+                      if a <= at < a + size:
+                          h.seek(fo + at - a)
+                          print(name, ' '.join('%d:%x' % (i, base + v) for i, v in enumerate(struct.unpack('<%di' % count, h.read(4 * count)))))
+          PY
+            echo '~~~'
+          } | head -c 200000 >> "$GITHUB_STEP_SUMMARY"
           true
