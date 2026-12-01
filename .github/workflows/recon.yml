@@ -2318,7 +2318,7 @@ jobs:
           rm -rf fs
 
       - name: iOS 17 swipe actions and View
-        if: matrix.ios == '17.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -2332,3 +2332,34 @@ jobs:
             while IFS= read -r s; do echo "=== $s"; ipsw dyld disass "$D" --symbol "$s" < /dev/null 2>/dev/null | full | head -150; done < s.txt
             echo '~~~'
           } | head -c 600000 >> "$GITHUB_STEP_SUMMARY"
+
+      - name: iOS 17 asset loading and accessibility settings
+        if: matrix.ios == '17.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          U=/System/Library/PrivateFrameworks/UIKitCore.framework/UIKitCore
+          ipsw class-dump "$D" $U < /dev/null > h_uik.h 2>/dev/null
+          methods h_uik.h > uik.all
+          {
+            echo "### assets-17"; echo '~~~'
+            grep -E '^[-+]\[_UIAssetManager |^\+\[UIImage (imageNamed:|_systemImageNamed:|systemImageNamed:|_imageNamed:)' uik.all | sed -E 's/\]($| .*)/]/' | sort -u > am.txt
+            cat am.txt
+            ipsw dyld symaddr "$D" --image UIKitCore < /dev/null 2>/dev/null | grep -iE 'CoreGlyphs|assetManagerFor' | head -60
+            grep -E 'assetManagerForBundle|createAssetManager|\[_UIAssetManager initWith|sharedRuntimeAssetManager|\+\[UIImage (imageNamed:inBundle:|_imageNamed:inBundle)' am.txt > s.txt
+            while IFS= read -r s; do echo "=== $s"; ipsw dyld disass "$D" --symbol "$s" < /dev/null 2>/dev/null | full | head -220; done < s.txt
+            echo '~~~'
+          } | head -c 700000 >> "$GITHUB_STEP_SUMMARY"
+          A=$(ipsw dyld image "$D" < /dev/null 2>/dev/null | grep -oE '/System/Library/PreferenceBundles/AccessibilitySettings\.bundle/AccessibilitySettings' | head -1)
+          A=${A:-/System/Library/PreferenceBundles/AccessibilitySettings.bundle/AccessibilitySettings}
+          ipsw class-dump "$D" $A < /dev/null > h_ax.h 2>h_ax.err
+          methods h_ax.h > ax.all
+          {
+            echo "### axsettings-17"; echo '~~~'
+            echo "image $A"; head -5 h_ax.err
+            grep -E '^@interface AccessibilitySettingsController' h_ax.h
+            grep -E '^-\[AccessibilitySettingsController ' ax.all | sed -E 's/\]($| .*)/]/' | sort -u > c.txt
+            cat c.txt
+            for s in "-[AccessibilitySettingsController specifiers]" "-[AccessibilitySettingsController tableView:didSelectRowAtIndexPath:]"; do echo "=== $s"; ipsw dyld disass "$D" --symbol "$s" < /dev/null 2>/dev/null | full | head -400; done
+            echo '~~~'
+          } | head -c 250000 >> "$GITHUB_STEP_SUMMARY"
