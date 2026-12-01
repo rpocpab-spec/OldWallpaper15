@@ -10,7 +10,7 @@
 #import <dlfcn.h>
 
 // страховка: если поле на экране так и не появилось, твик отступает до следующей версии
-static NSString *const kOWSearchBroken = @"OWSearchTopFailed173";
+static NSString *const kOWSearchBroken = @"OWSearchTopFailed174";
 
 static id OWSearchGet(id target, NSString *name) {
     SEL selector = NSSelectorFromString(name);
@@ -41,6 +41,66 @@ static void OWSearchPlace(id bar) {
     item.hidesBackButton = YES;
 }
 
+static NSString *OWSearchBrief(id object) {
+    if (!object) return @"-";
+    if (![object isKindOfClass:UIView.class]) return NSStringFromClass([object class]);
+    UIView *view = object;
+    return [NSString stringWithFormat:@"%@ %@ hid=%d a=%.2f win=%d", NSStringFromClass([view class]),
+        NSStringFromCGRect(view.frame), view.hidden, view.alpha, view.window != nil];
+}
+
+static void OWSearchDump(UIView *view, NSInteger depth, NSMutableString *out) {
+    if (out.length > 14000) return;
+    [out appendFormat:@"%*s%@\n", (int)depth, "", OWSearchBrief(view)];
+    if ([view isKindOfClass:UINavigationBar.class]) {
+        for (UINavigationItem *item in ((UINavigationBar *)view).items)
+            [out appendFormat:@"%*sitem title=%@ titleView=%@\n", (int)depth + 1, "", item.title, OWSearchBrief(item.titleView)];
+        [out appendFormat:@"%*sheader=%@\n", (int)depth + 1, "", OWSearchBrief(OWSearchGet(view, @"header"))];
+    }
+    if (depth >= 11) return;
+    for (UIView *sub in view.subviews) OWSearchDump(sub, depth + 1, out);
+}
+
+static void OWSearchTree(UIViewController *controller, NSInteger depth, NSMutableString *out) {
+    [out appendFormat:@"%*sVC %@ nav=%@\n", (int)depth, "", NSStringFromClass([controller class]),
+        OWSearchBrief(controller.navigationController)];
+    if (depth >= 6) return;
+    for (UIViewController *child in controller.childViewControllers) OWSearchTree(child, depth + 1, out);
+}
+
+// отчёт без текста запросов и результатов: только названия видов и их размеры
+static void OWSearchReport(UIViewController *controller, NSString *note) {
+    UIView *header = OWSearchGet(controller, @"headerView");
+    NSMutableString *out = [NSMutableString stringWithFormat:@"OW15 search, iOS %@, %@\n",
+        UIDevice.currentDevice.systemVersion, note];
+    [out appendFormat:@"headerView=%@ in=%@\n", OWSearchBrief(header),
+        [header isKindOfClass:UIView.class] ? OWSearchBrief(((UIView *)header).superview) : @"-"];
+    [out appendFormat:@"field=%@\n", OWSearchBrief(OWSearchGet(header, @"searchField"))];
+    OWSearchTree(controller.view.window.rootViewController ?: controller, 0, out);
+    OWSearchDump(controller.view.window ?: controller.view, 0, out);
+    UIPasteboard.generalPasteboard.string = out;
+}
+
+static UINavigationBar *OWSearchBar(UIView *view, NSInteger depth) {
+    if ([view isKindOfClass:UINavigationBar.class]) return (UINavigationBar *)view;
+    if (depth > 0) for (UIView *sub in view.subviews) {
+        UINavigationBar *found = OWSearchBar(sub, depth - 1);
+        if (found) return found;
+    }
+    return nil;
+}
+
+// запасной путь: система панели поле не отдала — берём его у самого поиска
+static void OWSearchForce(UIViewController *controller) {
+    UIView *header = OWSearchGet(controller, @"headerView");
+    if (![header isKindOfClass:UIView.class] || !controller.viewIfLoaded.window) return;
+    UINavigationBar *bar = OWSearchBar(controller.view.window, 8);
+    UINavigationItem *item = bar.items.firstObject ?: controller.navigationItem;
+    if (item.titleView != header) item.titleView = header;
+    if (bar.hidden) bar.hidden = NO;
+    [bar setNeedsLayout];
+}
+
 %group OWSearch
 
 %hook SPUINavigationBar
@@ -55,6 +115,10 @@ static void OWSearchPlace(id bar) {
 - (void)didMoveToWindow {
     %orig;
     OWSearchPlace((id)self);
+}
+- (void)layoutSubviews {
+    OWSearchPlace((id)self);
+    %orig;
 }
 %end
 
@@ -74,6 +138,10 @@ static void OWSearchPlace(id bar) {
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
     __weak UIViewController *weakSelf = (UIViewController *)(id)self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4), dispatch_get_main_queue(), ^{
+        UIViewController *controller = weakSelf;
+        if (controller && !OWSearchFieldSeen(controller)) OWSearchForce(controller);
+    });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         UIViewController *controller = weakSelf;
         // поиск уже закрыт — проверять нечего
@@ -83,8 +151,10 @@ static void OWSearchPlace(id bar) {
             misses = 0;
             return;
         }
+        ++misses;
+        OWSearchReport(controller, [NSString stringWithFormat:@"field not seen %ld", (long)misses]);
         // отступаем только после трёх неудач подряд: поиск могли закрыть во время проверки
-        if (++misses < 3) return;
+        if (misses < 3) return;
         [NSUserDefaults.standardUserDefaults setBool:YES forKey:kOWSearchBroken];
         [NSUserDefaults.standardUserDefaults synchronize];
         exit(0);   // Spotlight запустится заново уже со стандартным поиском
