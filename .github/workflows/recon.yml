@@ -4058,7 +4058,7 @@ jobs:
           rm -rf fs
           true
       - name: device tree camera node
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; rm -rf dt; mkdir dt
@@ -4088,4 +4088,62 @@ jobs:
             python3 -I dt.py "$F" OJTdSHEAfpOvV6m6o+Ou1w DtSpvgyOyNVwNa5W0zigqg
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
+          true
+      - name: drawer list and in call spacing
+        if: always()
+        run: |
+          set +e; set -u
+          cd w
+          if [ "${{ matrix.ios }}" != "13.4.1" ]; then
+            {
+              echo "### drawer list 17"; echo '~~~'
+              ipsw class-dump "$D" /System/Library/PrivateFrameworks/CameraUI.framework/CameraUI 2>/dev/null | awk '/^@interface CAMViewfinderViewController /{p=1} p && /_controlTypesForGraphConfiguration|_shouldShowImageAnalysisButton|_shouldShowDrawerControlOfType|_shouldShowIndicatorOfType|_updateControlStatusBarContents/{print} /^@end/{p=0}'
+              for m in _controlTypesForGraphConfiguration: _shouldShowImageAnalysisButtonForGraphConfiguration: _shouldShowIndicatorOfType:forGraphConfiguration: _updateControlStatusBarContentsVisibilityForGraphConfiguration:animated:; do
+                echo "=== $m"; ipsw dyld disass "$D" --symbol "-[CAMViewfinderViewController $m]" < /dev/null 2>/dev/null | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | head -200 | cut -c1-140
+              done
+              echo '~~~'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/.github/workflows/recon.yml" | awk "/cat > macho.py <<'PY'\$/{f=1;next} f && /^          PY\$/{exit} f" | sed 's/^          //' > macho.py
+          python3 -m venv cap && cap/bin/pip install -q capstone
+          URL=https://updates.cdn-apple.com/2020SpringFCS/fullrestores/061-95978/54ED926A-AF63-4377-BEC4-F371ADA9D816/iPhone12,8_13.4.1_17E8258_Restore.ipsw
+          curl -fsSL --retry 3 -o fw.ipsw "$URL"
+          DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1, $4}' | sort -n | tail -1 | awk '{print $2}')
+          rm -rf fs; unzip -q fw.ipsw "$DMG" -d fs && rm fw.ipsw
+          mkdir -p mnt
+          hdiutil attach "fs/$DMG" -mountpoint "$PWD/mnt" -nobrowse -readonly || exit 1
+          B=mnt/Applications/InCallService.app/InCallService
+          cap/bin/python macho.py $B > call.s 2>&1
+          cat > tab.py <<'PY'
+          import re, struct, sys
+          b = open(sys.argv[1], 'rb').read()
+          base = 0
+          if b[:4] == b'\xca\xfe\xba\xbe':
+              for i in range(struct.unpack('>I', b[4:8])[0]):
+                  cpu, sub, off, size, al = struct.unpack_from('>IIIII', b, 8 + 20 * i)
+                  if cpu == 0x100000c:
+                      base = off
+          page = {}
+          for line in sys.stdin:
+              line = line.rstrip('\n')
+              print(line)
+              m = re.search(r'adrp (x\d+), #0x([0-9a-f]+)', line)
+              if m:
+                  page[m.group(1)] = int(m.group(2), 16)
+              m = re.search(r'add (x\d+), (x\d+), #0x([0-9a-f]+)', line)
+              if m and m.group(2) in page:
+                  a = page[m.group(2)] + int(m.group(3), 16)
+                  page[m.group(1)] = a
+                  o = base + a - 0x100000000
+                  if 0 <= o < len(b) - 64:
+                      print('    ;table %x: %s' % (a, ' '.join('%g' % v for v in struct.unpack_from('<8d', b, o))))
+          PY
+          {
+            echo "### call spacing 13"; echo '~~~'
+            awk '/^===/{f=($0 ~ /^=== [-+][[](PHUIConfiguration|PHAudioCallControlsView (_|intrinsic|reloadButtonViews)|PHBottomBarButton (initWithConfiguration|intrinsic))/)} f' call.s | python3 -I tab.py $B | head -c 700000
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+          hdiutil detach "$PWD/mnt" || true
+          rm -rf fs
           true
