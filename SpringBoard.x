@@ -115,7 +115,7 @@ static char kOWWindowKey, kOWCoverKey, kOWCaptureKey, kOWPageKey;
         [self.bubbles removeFromSuperview];
         self.bubbles = nil;
         self.spec = wanted;
-        if (wanted) {
+        if (wanted && self.role != 2) {
             self.bubbles = [[OWBubblesView alloc] initWithFrame:self.bounds spec:wanted];
             // на экранах пузыри живут непрерывно и не появляются заново
             self.bubbles.settled = YES;
@@ -123,6 +123,7 @@ static char kOWWindowKey, kOWCoverKey, kOWCaptureKey, kOWPageKey;
             [self addSubview:self.bubbles];
         }
     }
+    self.bubbles.home = !lock;
     // Ролик нужен только экрану блокировки; на «Домой» он прячется, но не пересоздаётся
     NSString *clip = (self.role != 2 && sOWLock) ? sOWLockLive : nil;
     if (self.movie && !(clip && [self.movie.path isEqualToString:(NSString *)clip])) {
