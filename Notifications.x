@@ -347,7 +347,21 @@ static OW13Card *OWCard(NCNotificationShortLookView *look, BOOL create) {
     return card;
 }
 
+// 13.4.1, PLPlatterView: радиус платформы 13 pt. Круглее она быть не должна нигде: ни у самой
+// карточки, ни у слоёв вокруг неё, которые iOS 17 скругляет по-своему.
+static void OWClampOne(UIView *view) {
+    if (view.layer.cornerRadius > kRadius + 0.5 && view.bounds.size.width > 250) view.layer.cornerRadius = kRadius;
+}
+static void OWClamp(UIView *view, NSInteger depth) {
+    OWClampOne(view);
+    if (depth <= 0) return;
+    for (UIView *sub in view.subviews) OWClamp(sub, depth - 1);
+}
+
 static void OWDress(NCNotificationShortLookView *look) {
+    OWClamp(look, 6);
+    UIView *up = look.superview;
+    for (NSInteger i = 0; up && i < 6 && ![up isKindOfClass:UIScrollView.class]; up = up.superview, i++) OWClampOne(up);
     OW13Card *card = OWCard(look, YES);
     if (card.superview != look) [look addSubview:card];
     card.frame = look.bounds;
@@ -391,6 +405,17 @@ static void OWCellGone(UIView *cell);
 - (void)setSecondaryText:(NSString *)text { %orig; [self setNeedsLayout]; }
 - (void)setDate:(NSDate *)date { %orig; [self setNeedsLayout]; }
 - (void)_setCornerRadius:(CGFloat)radius { %orig(kRadius); }
+- (void)_setContinuousCornerRadius:(CGFloat)radius { %orig(kRadius); }
+- (CGFloat)_cornerRadius { return kRadius; }
+- (CGFloat)_continuousCornerRadius { return kRadius; }
+%end
+
+// края сложенных в стопку уведомлений и карточки приложений под списком — тот же радиус
+%hook NCNotificationListStackDimmingOverlayView
+- (id)initWithFrame:(CGRect)frame cornerRadius:(CGFloat)radius { return %orig(frame, kRadius); }
+%end
+
+%hook NCNotificationListSupplementaryHostingView
 - (void)_setContinuousCornerRadius:(CGFloat)radius { %orig(kRadius); }
 %end
 
