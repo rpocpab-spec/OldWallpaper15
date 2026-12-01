@@ -1706,6 +1706,7 @@ jobs:
           } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
 
       - name: icon drag and search field
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -1754,6 +1755,55 @@ jobs:
                 echo "--- $fw"
                 timeout 900 ipsw dyld disass "$D" --image /System/Library/PrivateFrameworks/$fw.framework/$fw < /dev/null 2>/dev/null | awk '/^[^ 0\t].*:$/ { f = $0 } /bottomSearchFieldEnabled/ { if (f != last) { print f; last = f } }' | head -80
               done
+              echo '~~~'
+            fi
+          } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
+
+      - name: dock and page dots
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          python3 - <<'PY'
+          s = open('annotate.py').read()
+          a = s.index("f = open(sys.argv[1], 'rb')")
+          b = s.index("def sext")
+          new = """import glob
+          maps = []
+          for path in sorted(glob.glob(sys.argv[1] + '*')):
+              if path.endswith(('.map', '.symbols', '.atlas')):
+                  continue
+              h = open(path, 'rb')
+              head = h.read(32)
+              if not head.startswith(b'dyld_v1'):
+                  continue
+              off, count = struct.unpack_from('<II', head, 16)
+              h.seek(off)
+              for _ in range(count):
+                  a, size, fo = struct.unpack('<QQQ', h.read(24))
+                  h.read(8)
+                  maps.append((a, size, fo, h))
+          def read(addr, n):
+              for a, size, fo, h in maps:
+                  if a <= addr and addr + n <= a + size:
+                      h.seek(fo + addr - a)
+                      return h.read(n)
+          """
+          open('annotate.py', 'w').write(s[:a] + new + s[b:])
+          PY
+          ipsw class-dump "$D" /System/Library/PrivateFrameworks/SpringBoardHome.framework/SpringBoardHome > h_sbh.h 2>/dev/null
+          methods h_sbh.h > sbh.all
+          one() { echo "=== $1"; dis13 "$1" < /dev/null | grep -vE '^(mov +x0, x|mov +fp, fp|ldp +fp)|adrp +x[0-9]+, 0x1[bcdef]|objc_(retain|release)' | sed -E 's/ [⤴⤵].*//' | head -${2:-300}; }
+          each() { while IFS= read -r s; do one "$s" $1; done; }
+          raw() { echo "=== $1"; ipsw dyld disass "$D" --symbol "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^(0x[0-9a-f]+): +([0-9a-f]{2} ){4} */\1 /' | grep -Ev ' (stp|ldp +x|pacibsp|retab)|objc_(retain|release)' | cut -c1-140 | head -${2:-250}; }
+          V=${{ matrix.ios }}; K=-; [ "$V" = "13.4.1" ] && K=+
+          G='-|\+'
+          {
+            if [ "${{ matrix.ios }}" = "13.4.1" ]; then
+              echo "### dock"; echo '~~~'
+              one '-[SBRootFolderView _adjustedPageControlVerticalOffsetForInternalDock:]' 700 | sed -n '90,700p'
+              grep -E '^[-+]\[(SBDockView|SBDockIconListView) ' sbh.all | grep -E ' (layoutSubviews|layoutInsets|iconListViewInsets|_iconListViewFrame|defaultHeight|defaultHeightPadding|dockListOffset|layoutInsetsForOrientation:|iconLocation)\]' | tee d.txt
+              each 500 < d.txt
+              for m in '-[SBDockView layoutSubviews]' '+[SBDockIconListView defaultHeight]' '+[SBDockView defaultHeightPadding]' '-[SBDockView dockListOffset]' '-[SBIconListPageControl sizeThatFits:]' '+[SBIconListPageControl defaultHeight]'; do one "$m" 500; done
               echo '~~~'
             fi
           } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
