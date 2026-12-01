@@ -357,8 +357,9 @@ static void OWPlace(UILabel *label, CGFloat baseline, CGFloat width, NSInteger l
         UIFont *font = _footer.font;
         _footer.frame = CGRectMake(kInset, height - kBottom - font.ascender, textWidth, ceil(font.lineHeight));
     }
-    // место луны снято со снимка 5s: центр в 31.5 pt от правого края, чуть ниже середины
-    if (quiet) _moon.frame = CGRectMake(width - 43, height / 2 - 8.5, 23, 23);
+    // место и размер луны сняты с двух снимков iOS 12 (карточка в две и в три строки): центр на 53.5 pt
+    // ниже верха карточки и в 31 pt от правого края, сам рисунок около 23 pt (рамка 26)
+    if (quiet) _moon.frame = CGRectMake(width - 44, 40.5, 26, 26);
 }
 @end
 
@@ -494,7 +495,9 @@ static void OWCellStyle(UIView *cell) {
 }
 - (void)layoutSubviews {
     %orig;
-    UIFont *font = [UIFont systemFontOfSize:15];
+    // 13.4.1: шрифт подписи — Subheadline, то есть меняется вместе с размером текста в настройках
+    UIFont *font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline
+        compatibleWithTraitCollection:self.traitCollection];
     if (![self.titleLabel.font isEqual:font]) self.titleLabel.font = font;
     // та же подложка, что у самих уведомлений (13.4.1, NCNotificationListCellActionButton)
     UIView *back = OWGet(self, @"backgroundView");
