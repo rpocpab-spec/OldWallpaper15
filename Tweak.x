@@ -272,6 +272,59 @@ static UIImage *OWDynamicTile(void) {
 }
 
 // ---------- Предпросмотр: перемещение, масштаб, «Установить» ----------
+// ---------- Плашка «Установка обоев…», как SBSUIProgressHUD из iOS 13.4.1 ----------
+@interface NSObject (OWBackdrop)
+- (instancetype)initWithPrivateStyle:(long long)style;
+- (void)_setContinuousCornerRadius:(CGFloat)radius;
+@end
+
+static UIView *OWShowSettingHUD(UIView *host) {
+    UIView *hud = [UIView new];
+    BOOL dark = host.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    UIView *backdrop = nil;
+    Class cls = NSClassFromString(@"_UIBackdropView");
+    if ([cls instancesRespondToSelector:@selector(initWithPrivateStyle:)])
+        backdrop = [(id)[cls alloc] initWithPrivateStyle:dark ? 2030 : 2020];
+    if (!backdrop)
+        backdrop = [[UIVisualEffectView alloc]
+            initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial]];
+    if ([backdrop respondsToSelector:@selector(_setContinuousCornerRadius:)]) [(id)backdrop _setContinuousCornerRadius:7];
+    else backdrop.layer.cornerRadius = 7;
+    backdrop.clipsToBounds = YES;
+    UILabel *label = [UILabel new];
+    label.backgroundColor = UIColor.clearColor;
+    label.textColor = UIColor.secondaryLabelColor;
+    label.font = [UIFont boldSystemFontOfSize:16];
+    label.numberOfLines = 0;
+    label.text = L(@"Setting Wallpaper…", @"Установка обоев…");
+    UIActivityIndicatorView *spinner =
+        [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    for (UIView *view in @[hud, backdrop, label, spinner]) view.translatesAutoresizingMaskIntoConstraints = NO;
+    [hud addSubview:backdrop];
+    [hud addSubview:label];
+    [hud addSubview:spinner];
+    [host addSubview:hud];
+    [spinner startAnimating];
+    [NSLayoutConstraint activateConstraints:@[
+        [backdrop.trailingAnchor constraintEqualToAnchor:hud.trailingAnchor],
+        [backdrop.leadingAnchor constraintEqualToAnchor:hud.leadingAnchor],
+        [backdrop.topAnchor constraintEqualToAnchor:hud.topAnchor],
+        [backdrop.bottomAnchor constraintEqualToAnchor:hud.bottomAnchor],
+        [spinner.leadingAnchor constraintEqualToAnchor:hud.leadingAnchor constant:15],
+        [spinner.centerYAnchor constraintEqualToAnchor:hud.centerYAnchor],
+        [label.leadingAnchor constraintEqualToAnchor:spinner.trailingAnchor constant:5],
+        [label.trailingAnchor constraintEqualToAnchor:hud.trailingAnchor constant:-15],
+        [label.centerYAnchor constraintEqualToAnchor:hud.centerYAnchor],
+        [label.topAnchor constraintEqualToAnchor:hud.topAnchor constant:15],
+        [label.bottomAnchor constraintEqualToAnchor:hud.bottomAnchor constant:-15],
+        [hud.centerXAnchor constraintEqualToAnchor:host.centerXAnchor],
+        [hud.centerYAnchor constraintEqualToAnchor:host.centerYAnchor],
+        [hud.leadingAnchor constraintGreaterThanOrEqualToSystemSpacingAfterAnchor:host.leadingAnchor multiplier:1],
+        [host.trailingAnchor constraintGreaterThanOrEqualToSystemSpacingAfterAnchor:hud.trailingAnchor multiplier:1],
+    ]];
+    return hud;
+}
+
 @interface OWPreviewController : UIViewController <UIScrollViewDelegate>
 @property (nonatomic, strong) UIImage *image;
 @property (nonatomic, strong) UIScrollView *scroll;
@@ -297,6 +350,7 @@ static UIImage *OWDynamicTile(void) {
 @property (nonatomic, strong) NSArray<UILabel *> *hints;
 @property (nonatomic, assign) NSInteger hintTurn;
 @property (nonatomic, assign) BOOL hinted;
+@property (nonatomic, strong) UIView *settingHUD;    // плашка на время установки
 @end
 
 @implementation OWPreviewController
@@ -625,6 +679,22 @@ static UIImage *OWDynamicTile(void) {
 
 // 1 = блокировка, 2 = «Домой», 3 = оба. Картинку на экран выводит часть твика в SpringBoard.
 - (void)apply:(NSInteger)locations {
+    if (self.settingHUD) return;
+    self.settingHUD = OWShowSettingHUD(self.view);
+    self.view.userInteractionEnabled = NO;
+    // сохранение начинается, когда плашка уже на экране
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self store:locations];
+    });
+}
+
+- (void)hideSettingHUD {
+    [self.settingHUD removeFromSuperview];
+    self.settingHUD = nil;
+    self.view.userInteractionEnabled = YES;
+}
+
+- (void)store:(NSInteger)locations {
     NSData *jpg = UIImageJPEGRepresentation([self croppedImage:self.image], 0.95);
     NSData *night = self.darkImage ? UIImageJPEGRepresentation([self croppedImage:self.darkImage], 0.95) : nil;
     // большая картинка нужна перспективе, а для обоев из прошивки — и повторному предпросмотру
@@ -637,6 +707,7 @@ static UIImage *OWDynamicTile(void) {
     if (ok && (locations & 1)) ok = [jpg writeToFile:OWPreviewPath(1) options:NSDataWritingAtomic error:&error];
     if (ok && (locations & 2)) ok = [jpg writeToFile:OWPreviewPath(2) options:NSDataWritingAtomic error:&error];
     if (!ok) {
+        [self hideSettingHUD];
         OWAlert(self, L(@"Error", @"Ошибка"), error.localizedDescription ?: @"Не удалось сохранить картинку.");
         return;
     }
