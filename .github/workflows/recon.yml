@@ -3229,7 +3229,7 @@ jobs:
           true
 
       - name: route picker host and layout in 13.4.1
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -3263,6 +3263,39 @@ jobs:
             one "-[MRPlatterViewController _updateStyle]" 150
             echo '~~~'
           } | head -c 220000 >> "$GITHUB_STEP_SUMMARY"
+          hdiutil detach "$PWD/mnt" || true
+          rm -rf fs
+          true
+
+      - name: route picker panel and rows in 13.4.1
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          one() { echo "=== $1"; ipsw dyld disass "$D" --symbol "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev 'objc_(retain|release|autorelease|claim)|stack_chk|adrp|^(stp|ldp) ' | sed -E 's/\t/ /g' | head -${2:-130} | cut -c1-130; }
+          URL=$(ipsw download ipsw --device iPhone12,8 --version 13.4.1 --urls | grep -Eo 'https?://[^ "]+\.ipsw' | head -1)
+          case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*|http://updates-http.cdn-apple.com/*|http://*.apple.com/*) ;; *) echo "not an Apple URL: $URL"; exit 1;; esac
+          curl -fsSL --retry 3 -o fw.ipsw "$URL"
+          DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1, $4}' | sort -n | tail -1 | awk '{print $2}')
+          unzip -q fw.ipsw "$DMG" -d fs && rm fw.ipsw
+          mkdir -p mnt
+          hdiutil attach "fs/$DMG" -mountpoint "$PWD/mnt" -nobrowse -readonly || exit 1
+          {
+            echo "### host app"; echo '~~~'
+            find mnt -iname '*MediaRemoteUI*' 2>/dev/null | sed 's/^mnt//' | head -20
+            find mnt -iname '*MediaRemoteUI*' -maxdepth 6 -type d 2>/dev/null | head -3 | while IFS= read -r A; do
+              B="$A/$(plutil -extract CFBundleExecutable raw "$A/Info.plist" 2>/dev/null)"
+              ipsw class-dump "$B" > app.h 2>/dev/null; methods app.h > app.m; wc -l app.m; head -150 app.m
+              xcrun otool -tvV "$B" 2>/dev/null | grep -E '^[-+]\[|Objc (message|class)|literal pool|fmov' | grep -E -i -A12 '^[-+]\[.*(viewDidLoad|viewDidLayoutSubviews|animat|present|dismiss)' | cut -c1-150 | head -400
+            done
+            echo '~~~'
+            echo "### rows"; echo '~~~'
+            for m in "-[MPAVRoutingTableViewCell initWithStyle:reuseIdentifier:]" "-[MPAVRoutingTableViewCell layoutSubviews]" "-[MPAVRoutingTableViewCell setAccessoryType:]"; do one "$m" 300; done
+            echo '~~~'
+            echo "### panel rest"; echo '~~~'
+            one "-[MRPlatterViewController viewDidLayoutSubviews]" 520 | tail -n +165
+            echo '~~~'
+          } | head -c 240000 >> "$GITHUB_STEP_SUMMARY"
           hdiutil detach "$PWD/mnt" || true
           rm -rf fs
           true
