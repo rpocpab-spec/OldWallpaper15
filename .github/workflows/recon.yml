@@ -3741,10 +3741,11 @@ jobs:
           one() { echo "=== $1"; ipsw dyld disass "$D" --symbol "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev 'objc_(retain|release|autorelease|claim)|stack_chk|adrp|^stp|^ldp' | sed -E 's/\t/ /g' | head -${2:-170} | cut -c1-130; }
           {
             echo "### metrics"; echo '~~~'
-            for f in _CCUIDefaultExpandedContentModuleWidth _CCUIExpandedModuleContinuousCornerRadius _CCUIScreenBounds; do one $f 80; done
+            for f in _CCUIDefaultExpandedContentModuleFullWidth _CCUILayoutEdgeInsetsForcePortrait ___CCUICompactModuleContinuousCornerRadius_block_invoke; do one $f 90; done
             grep -E '^[-+]\[(MediaControlsEndpointsViewController|MediaControlsCollectionViewController)[ (]' all.m > e.m; cat e.m
-            grep -E 'init|viewDidLoad|[Ll]ayout|sizeFor|SizeFor|insetFor|_transitionToVisible|referredContentSize|cellForItem|setScrollViewInsets' e.m | while IFS= read -r m; do one "$m" 200; done
-            for m in '+[MPCubicSpringAnimator standardSpringAnimator]' '+[MTMaterialView materialViewWithRecipe:configuration:initialWeighting:]' '_MTStringFromMaterialRecipe' '_MTCoreMaterialRecipeNames'; do one "$m" 120; done
+            grep -E 'temHeight|_totalHeight|_updateContentSize|ontentInsets|_frameForViewAtIndex|ContentHeight|_backgroundCornerRadius|dpoints.*_transitionToVisible' e.m | while IFS= read -r m; do one "$m" 260; done
+            for k in _2 .414 _2.415 .420 _3; do one "___62-[MediaControlsCollectionViewController _transitionToVisible:]_block_invoke$k" 120; done
+            for m in '+[MPCubicSpringTimingParameters standardTimingParameters]' '-[MPCubicSpringAnimator initWithDuration:timingParameters:]' '+[MediaControlsCollectionViewController frameAnimator]' '+[MediaControlsCollectionViewController alphaAnimatorWithAnimations:]'; do one "$m" 90; done
             grep -E '^\+\[MTMaterialView ' all.m
             echo '~~~'
           } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
