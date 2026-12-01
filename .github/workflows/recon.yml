@@ -2365,7 +2365,7 @@ jobs:
           } | head -c 250000 >> "$GITHUB_STEP_SUMMARY"
 
       - name: iOS 17 symbol lookup in a custom catalog
-        if: matrix.ios == '17.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -2374,3 +2374,81 @@ jobs:
             for s in "-[_UIAssetManager _initWithName:inBundle:idiom:lock:allowMissingCatalog:]" "-[_UIAssetManager imageNamed:configuration:]" "-[_UIAssetManager imageNamed:configuration:cachingOptions:attachCatalogImage:]" "-[_UIAssetManager _managingCoreGlyphs]" "-[_UIAssetManager _imageBelongsToCoreGlyphs:]" "-[_UIAssetManager _isSystemAssetManager]" "+[_UIAssetManager newAssetNamed:fromBundle:]" "+[_UIImageCacheKey keyWithName:configuration:bundle:]" "-[_UIImageCacheKey isEqual:]" "+[UIImage _systemImageNamed:]" "+[UIImage _systemImageNamed:withConfiguration:]" "+[UIImage _systemImageNamed:withConfiguration:allowPrivate:]" "-[_UIStatusBarIndicatorItem applyUpdate:toDisplayItem:]"; do echo "=== $s"; ipsw dyld disass "$D" --symbol "$s" < /dev/null 2>/dev/null | full | head -500; done
             echo '~~~'
           } | head -c 900000 >> "$GITHUB_STEP_SUMMARY"
+
+      - name: control center sizes
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          python3 - <<'PY'
+          s = open('annotate.py').read()
+          a = s.index("f = open(sys.argv[1], 'rb')")
+          b = s.index("def sext")
+          new = """import glob
+          maps = []
+          for path in sorted(glob.glob(sys.argv[1] + '*')):
+              if path.endswith(('.map', '.symbols', '.atlas')):
+                  continue
+              h = open(path, 'rb')
+              head = h.read(32)
+              if not head.startswith(b'dyld_v1'):
+                  continue
+              off, count = struct.unpack_from('<II', head, 16)
+              h.seek(off)
+              for _ in range(count):
+                  a, size, fo = struct.unpack('<QQQ', h.read(24))
+                  h.read(8)
+                  maps.append((a, size, fo, h))
+          def read(addr, n):
+              for a, size, fo, h in maps:
+                  if a <= addr and addr + n <= a + size:
+                      h.seek(fo + addr - a)
+                      return h.read(n)
+          """
+          open('annotate.py', 'w').write(s[:a] + new + s[b:])
+          PY
+          P=/System/Library/PrivateFrameworks
+          : > cc.all; : > cc.sym
+          for fw in ControlCenterUI ControlCenterUIKit MediaControls; do
+            ipsw class-dump "$D" $P/$fw.framework/$fw < /dev/null > h_$fw.h 2>/dev/null
+            methods h_$fw.h >> cc.all
+            ipsw dyld symaddr "$D" --image $fw < /dev/null 2>/dev/null | grep -E '[[:space:]]_{1,2}(CCUI|MR|MediaControls)' >> cc.sym
+          done
+          one() { echo "=== $1"; ipsw dyld disass "$D" --symbol "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" | full | head -${2:-160}; }
+          C='CCUI(ModuleSliderView|BaseSliderView|SliderModuleBackgroundViewController|ModuleCollectionViewController|ModuleCollectionView|LayoutOptions|LayoutView|ContentModuleContainerViewController|ContentModuleContainerView|ContinuousSliderView|DisplayModuleViewController|DisplayBackgroundViewController|MainViewController|OverlayViewController|HeaderPocketView|PagingViewController)|MediaControls(VolumeSliderView|VolumeContainerView|VolumeViewController|ModuleViewController|AudioModuleViewController)|MRU(VolumeViewController|VolumeView|ContinuousSliderView|ControlCenterViewController|ControlCenterView)'
+          K='preferredExpandedContent|[Cc]ornerRadius|_layoutOptions|[Ee]dgeSize|[Ss]pacing|layoutSubviews|_[sS]lider(Size|Frame)|[Ss]ize[Ff]or|_frameFor|[Ii]nset|[Mm]argin|_layoutValueViews|_createStepViews|initWithItemEdgeSize'
+          {
+            echo "### ccsizes-${{ matrix.ios }}"; echo '~~~'
+            echo "## C symbols"; grep -iE 'width|height|edge|spacing|radius|inset|margin|layout|screentype|size' cc.sym | grep -vE 'OBJC|block_invoke|objc_msgSend' | awk '{print $NF" "$(NF-1)}' | head -150
+            grep -E "^[-+]\[($C)[ (]" cc.all | grep -E "$K" | sed -E 's/\]($| .*)/]/' | sort -u > u.txt
+            cat u.txt
+            grep -E '_{1,2}CCUI[A-Za-z]*(Width|Height|EdgeSize|Spacing|Radius|Inset|Margin|LayoutOptions|ScreenType|Size)[A-Za-z]*' cc.sym | grep -vE 'OBJC|block_invoke|objc_msgSend' | grep -oE '_{1,2}CCUI[A-Za-z0-9]+' | sort -u > f.txt
+            while IFS= read -r s; do one "$s" 120; done < f.txt | head -c 150000
+            while IFS= read -r s; do one "$s"; done < u.txt | head -c 650000
+            echo '~~~'
+          } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
+
+      - name: accessibility settings page of iOS 17
+        if: matrix.ios == '17.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          URL=$(ipsw download ipsw --device iPhone12,8 --version ${{ matrix.ios }} --urls | grep -Eo 'https?://[^ "]+\.ipsw' | head -1)
+          case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*|http://updates-http.cdn-apple.com/*|http://*.apple.com/*) ;; *) echo "not an Apple URL: $URL"; exit 1;; esac
+          curl -fsSL --retry 3 -o fw.ipsw "$URL"
+          DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1, $4}' | sort -n | tail -1 | awk '{print $2}')
+          unzip -q fw.ipsw "$DMG" -d fs && rm fw.ipsw
+          mkdir -p mnt
+          hdiutil attach "fs/$DMG" -mountpoint "$PWD/mnt" -nobrowse -readonly || exit 1
+          B=mnt/System/Library/PreferenceBundles/AccessibilitySettings.bundle
+          {
+            echo "### axpage-17"; echo '~~~'
+            ls "$B" | grep -vE 'lproj' | head -60
+            ipsw class-dump "$B/AccessibilitySettings" < /dev/null > h_ax.h 2>&1
+            grep -E '^@interface AccessibilitySettingsController' h_ax.h
+            block h_ax.h AccessibilitySettingsController | grep -E '^[-+]' | head -80
+            for f in "$B/Accessibility.plist" "$B/AccessibilitySettings.plist" "$B/Root.plist"; do [ -f "$f" ] && { echo "== ${f#mnt}"; plutil -p "$f" | head -400; }; done
+            strings -a "$B/AccessibilitySettings" | grep -E '^(GENERAL|General|GUIDED_ACCESS[A-Z_]*|GuidedAccess[A-Za-z]*|SIRI[A-Z_]*|TRIPLE_CLICK[A-Za-z_]*|PER_APP[A-Z_]*)$' | head -60
+            echo '~~~'
+          } | head -c 80000 >> "$GITHUB_STEP_SUMMARY"
+          hdiutil detach "$PWD/mnt" || true
+          rm -rf fs
