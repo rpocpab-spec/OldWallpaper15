@@ -3436,16 +3436,11 @@ jobs:
           one() { echo "=== $1"; ipsw dyld disass "$D" --symbol "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev 'objc_(retain|release|autorelease|claim)|stack_chk|adrp|^stp|^ldp' | sed -E 's/\t/ /g' | head -${2:-220} | cut -c1-130; }
           {
             echo "### camera layout"; echo '~~~'
-            for m in '-[CAMViewfinderViewController _layoutStyle]' '-[CAMViewfinderViewController _embedTopBarWithLayoutStyle:]' '-[CAMViewfinderViewController _embedFlashButtonWithLayoutStyle:]' '-[CAMViewfinderViewController _embedFlipButtonWithLayoutStyle:]' '-[CAMViewfinderViewController _embedShutterButtonWithLayoutStyle:]' '-[CAMViewfinderViewController _embedPhotosButtonWithLayoutStyle:]' '-[CAMViewfinderView layoutSubviews]' '-[CAMTopBar layoutSubviews]' '-[CAMBottomBar layoutSubviews]' '-[CAMModeDial layoutSubviews]'; do one "$m" 330; done
+            for m in '-[CAMViewfinderViewController _layoutTopBarForLayoutStyle:]' '-[CAMViewfinderViewController _layoutBottomBarForLayoutStyle:]' '-[CAMViewfinderViewController _layoutShutterButtonForLayoutStyle:]' '-[CAMViewfinderViewController _layoutFlashButtonForLayoutStyle:]' '-[CAMViewfinderViewController _layoutFlipButtonForLayoutStyle:]' '-[CAMViewfinderViewController _layoutImageWellForLayoutStyle:]' '-[CAMViewfinderViewController _layoutModeDialForLayoutStyle:]' '-[CAMModeDial _layoutHorizontalModeDial]' '-[CAMViewfinderView layoutSubviews]'; do one "$m" 330; done
             echo '~~~'
           } | head -c 110000 >> "$GITHUB_STEP_SUMMARY"
           if [ "${{ matrix.ios }}" != "13.4.1" ]; then exit 0; fi
-          URL=
-          for t in 1 2 3 4 5 6; do
-            URL=$(ipsw download ipsw --device iPhone12,8 --version 13.4.1 --urls | grep -Eo 'https?://[^ "]+\.ipsw' | head -1)
-            [ -n "$URL" ] && break; sleep 60
-          done
-          case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*|http://updates-http.cdn-apple.com/*|http://*.apple.com/*) ;; *) echo "not an Apple URL: $URL"; exit 1;; esac
+          URL=https://updates.cdn-apple.com/2020SpringFCS/fullrestores/061-95978/54ED926A-AF63-4377-BEC4-F371ADA9D816/iPhone12,8_13.4.1_17E8258_Restore.ipsw
           curl -fsSL --retry 3 -o fw.ipsw "$URL"
           DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1, $4}' | sort -n | tail -1 | awk '{print $2}')
           unzip -q fw.ipsw "$DMG" -d fs && rm fw.ipsw
@@ -3456,6 +3451,14 @@ jobs:
             echo "### picker host on disk"; echo '~~~'
             find mnt/System mnt/Applications mnt/usr -type f -perm +111 -size -80M -not -path '*/Caches/*' -print0 2>/dev/null | xargs -0 grep -lE 'MediaControlsStandaloneEndpointController|MRPlatterViewController|MPMediaControlsConfiguration|com\.apple\.MediaRemoteUI' 2>/dev/null | head -30
             ls -d mnt/Applications/*Media* mnt/System/Library/CoreServices/*Media* 2>/dev/null
+            echo '~~~'
+            echo "### picker host code"; echo '~~~'
+            find mnt/System mnt/Applications mnt/usr -type f -perm +111 -size -2M -not -path '*/Caches/*' -print0 2>/dev/null | xargs -0 grep -lE 'MediaControlsStandaloneEndpointController|MRPlatterViewController|MPMediaControlsConfiguration' 2>/dev/null | head -4 > hosts.txt
+            while IFS= read -r f; do
+              echo "######## $f $(stat -f %z "$f")"; plutil -p "$(dirname "$f")/Info.plist" 2>/dev/null | grep -iE 'identifier|class|extension' 
+              ipsw class-dump "$f" 2>/dev/null | grep -vE '^$|^//' | cut -c1-120 | head -150
+              otool -tV "$f" | grep -E '^[-+]\[|^_|Objc|literal pool|fmov|fadd|fsub|fmul|bl\t' | grep -vE 'objc_(retain|release|autorelease)|stack_chk' | sed -E 's/^[0-9a-f]{16}\t//' | cut -c1-120 | head -1400
+            done < hosts.txt
             echo '~~~'
             echo "### apps on disk"; echo '~~~'
             for a in Camera MobilePhone InCallService; do
@@ -3471,7 +3474,7 @@ jobs:
             done
             ls -d mnt/System/Library/PrivateFrameworks/MediaControls.framework/*.ca
             echo '~~~'
-          } | head -c 90000 >> "$GITHUB_STEP_SUMMARY"
+          } | head -c 200000 >> "$GITHUB_STEP_SUMMARY"
           hdiutil detach "$PWD/mnt" || true
           rm -rf fs
           true
