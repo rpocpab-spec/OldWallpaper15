@@ -3912,7 +3912,7 @@ jobs:
           rm -rf fs
           true
       - name: camera drawer decision
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -3930,4 +3930,85 @@ jobs:
             while IFS= read -r m; do one "$m" 140; done < v.m
             echo '~~~'
           } | head -c 900000 >> "$GITHUB_STEP_SUMMARY"
+          true
+      - name: camera capability and drawer
+        if: always()
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          P=/System/Library/PrivateFrameworks
+          : > all.m
+          ipsw class-dump "$D" $P/CameraUI.framework/CameraUI > CameraUI.h 2>/dev/null; methods CameraUI.h >> all.m
+          one() { echo "=== $1"; ipsw dyld disass "$D" --symbol "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev 'objc_(retain|release|autorelease|claim)|stack_chk|^stp|^ldp' | sed -E 's/\t/ /g' | head -${2:-170} | cut -c1-140; }
+          cat > mem.py <<'PY'
+          import glob, mmap, struct, sys
+          main = sys.argv[1]
+          files = [f for f in sorted(glob.glob(main + '*')) if not f.endswith(('.map', '.symbols', '.a2s'))]
+          maps = []
+          for fn in files:
+              f = open(fn, 'rb'); m = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+              if m[:4] != b'dyld':
+                  continue
+              off, count = struct.unpack_from('<II', m, 16)
+              for i in range(count):
+                  a, size, fo = struct.unpack_from('<QQQ', m, off + 32 * i)
+                  maps.append((a, size, fo, m))
+          base = min(a for a, _, _, _ in maps)
+          def read(addr, n):
+              for a, size, fo, m in maps:
+                  if a <= addr and addr + n <= a + size:
+                      return m[fo + addr - a:fo + addr - a + n]
+          def dec(v):
+              if v >> 63:
+                  return base + (v & 0xffffffff)
+              return v & 0x7ffffffffff
+          def where(needle):
+              for a, size, fo, m in maps:
+                  i = m.find(needle, fo, fo + size)
+                  while i >= 0:
+                      yield a + i - fo
+                      i = m.find(needle, i + 1, fo + size)
+          if sys.argv[2] == 'words':
+              addr, n = int(sys.argv[3], 16), int(sys.argv[4])
+              print(hex(addr), [struct.unpack('<i', read(addr + 4 * i, 4))[0] for i in range(n)])
+          else:
+              for key in sys.argv[3:]:
+                  for s in where(key.encode() + b'\0'):
+                      print('string', key, hex(s))
+                      hits = []
+                      for pat in (struct.pack('<I', s & 0xffffffff), struct.pack('<I', (s - base) & 0xffffffff)):
+                          for h in where(pat):
+                              raw = read(h, 8)
+                              if h % 8 == 0 and raw and dec(struct.unpack('<Q', raw)[0]) == s and h not in hits:
+                                  hits.append(h)
+                      for h in hits[:4]:
+                          print('entry', hex(h))
+                          for j in range(0, 20):
+                              raw = read(h + 8 * j, 8)
+                              v = struct.unpack('<Q', raw)[0]
+                              t = dec(v)
+                              txt = read(t, 40) if v else None
+                              txt = txt.split(b'\0')[0] if txt else b''
+                              ok = len(txt) > 3 and all(32 <= c < 127 for c in txt)
+                              print('  +%02x %016x -> %x %s' % (8 * j, v, t, txt.decode() if ok else ''))
+          PY
+          {
+            echo "### capability and drawer"; echo '~~~'
+            if [ "${{ matrix.ios }}" = "13.4.1" ]; then
+              python3 mem.py "$D" key DtSpvgyOyNVwNa5W0zigqg > mg.txt 2>&1; cat mg.txt
+              ipsw dyld info "$D" 2>/dev/null | grep -i gestalt | head -3
+              for a in $(grep -E '^  \+' mg.txt | awk '{print $4}' | sort -u | head -24); do
+                s=$(ipsw dyld a2s "$D" "0x$a" 2>/dev/null | tail -3 | tr '\n' ' ')
+                case "$s" in *libMobileGestalt*|*MobileGestalt*) echo "--- 0x$a $s"; ipsw dyld disass "$D" --vaddr "0x$a" < /dev/null 2>/dev/null | python3 annotate.py "$D" | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | head -90 | cut -c1-140;; esac
+              done
+            else
+              echo "jump table 17.4.1"; python3 mem.py "$D" words 0x1e081bc10 15
+              ipsw dyld disass "$D" --symbol '-[CAMViewfinderViewController _shouldShowDrawerControlOfType:forGraphConfiguration:]' < /dev/null 2>/dev/null | sed -E 's/\t/ /g' | head -75 | cut -c1-140
+            fi
+            grep -E '^[-+]\[CAM[A-Za-z]*(ControlDrawer|DrawerController)[A-Za-z]*[ (]' all.m > d.m
+            grep -E '^-\[CAMViewfinderViewController[ (].*([Dd]rawer|ControlStatus|_shouldHide[A-Za-z]*(Button|Control)ForGraph|_shouldShow[A-Za-z]*(Button|Control)ForGraph)' all.m >> d.m
+            cat d.m
+            while IFS= read -r m; do one "$m" 160; done < d.m
+            echo '~~~'
+          } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
           true
