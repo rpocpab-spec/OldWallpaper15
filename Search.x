@@ -11,7 +11,7 @@
 #import <notify.h>
 
 // страховка: если поле на экране так и не появилось, твик отступает до следующей версии
-static NSString *const kOWSearchBroken = @"OWSearchTopFailed175";
+static NSString *const kOWSearchBroken = @"OWSearchTopFailed177";
 
 // Из Spotlight буфер обмена недоступен, поэтому сведения идут в отчёт из настроек твика:
 // отметки — через состояние уведомления, подробности — через настройки Spotlight.
@@ -27,6 +27,39 @@ enum {
     OWSearchHasHeader = 2048, OWSearchHasField = 4096, OWSearchFieldInWindow = 8192,
     OWSearchFieldVisible = 16384, OWSearchForced = 32768, OWSearchBarInWindow = 65536,
 };
+
+// След по шагам и защита от падения: отметки пишутся в настройки Spotlight и переживают его
+// гибель. Если дважды после установки поля Spotlight не прожил и пяти секунд, при следующем
+// запуске остаётся стандартный поиск.
+static CFStringRef const kOWSearchTrail = CFSTR("OWSearchTrail177");
+static NSString *const kOWSearchPending = @"OWSearchPending177";
+
+static void OWSearchStep(NSString *step) {
+    static NSMutableSet *done;
+    if (!done) done = [NSMutableSet set];
+    if ([done containsObject:step]) return;
+    [done addObject:step];
+    id old = CFBridgingRelease(CFPreferencesCopyAppValue(kOWSearchTrail, CFSTR("com.apple.Spotlight")));
+    NSString *trail = [old isKindOfClass:NSString.class] ? old : @"";
+    if (trail.length > 1500) trail = [trail substringFromIndex:trail.length - 1200];
+    trail = [trail stringByAppendingFormat:@"%@ ", step];
+    CFPreferencesSetAppValue(kOWSearchTrail, (__bridge CFStringRef)trail, CFSTR("com.apple.Spotlight"));
+    CFPreferencesAppSynchronize(CFSTR("com.apple.Spotlight"));
+}
+
+static void OWSearchArm(void) {
+    static BOOL armed;
+    if (armed) return;
+    armed = YES;
+    NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
+    [store setInteger:[store integerForKey:kOWSearchPending] + 1 forKey:kOWSearchPending];
+    [store synchronize];
+    OWSearchStep(@"armed");
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        [NSUserDefaults.standardUserDefaults setInteger:0 forKey:kOWSearchPending];
+        OWSearchStep(@"alive5s");
+    });
+}
 
 static void OWSearchMark(uint64_t flag) {
     if ((sSearchFlags & flag) == flag) return;
@@ -44,7 +77,9 @@ NSString *OWSearchSummary(void) {
     }
     CFPreferencesAppSynchronize(CFSTR("com.apple.Spotlight"));
     id text = CFBridgingRelease(CFPreferencesCopyAppValue(kOWSearchText, CFSTR("com.apple.Spotlight")));
-    return [NSString stringWithFormat:@"search: flags=%llu\n%@\n", state,
+    id trail = CFBridgingRelease(CFPreferencesCopyAppValue(kOWSearchTrail, CFSTR("com.apple.Spotlight")));
+    return [NSString stringWithFormat:@"search: flags=%llu\ntrail: %@\n%@\n", state,
+        [trail isKindOfClass:NSString.class] ? trail : @"-",
         [text isKindOfClass:NSString.class] ? text : @"search: no details"];
 }
 
@@ -74,7 +109,10 @@ static void OWSearchPlace(id bar) {
     UINavigationItem *item = ((UINavigationBar *)bar).items.firstObject;
     if (((UIView *)bar).window) OWSearchMark(OWSearchBarInWindow);
     if (!item || item.titleView == header) return;
+    OWSearchArm();
+    OWSearchStep(@"place");
     item.titleView = header;
+    OWSearchStep(@"placed");
     item.title = nil;
     item.hidesBackButton = YES;
 }
@@ -146,7 +184,9 @@ static void OWSearchForce(UIViewController *controller) {
 %hook SPUINavigationBar
 - (void)setHeader:(id)header {
     OWSearchMark(OWSearchHeaderSet);
+    OWSearchStep(@"setHeader");
     %orig;
+    OWSearchStep(@"setHeaderDone");
     OWSearchPlace((id)self);
 }
 - (void)pushNavigationItem:(id)item animated:(BOOL)animated {
@@ -178,7 +218,14 @@ static void OWSearchForce(UIViewController *controller) {
 %end
 
 %hook SPUISearchViewController
+- (void)viewWillAppear:(BOOL)animated {
+    OWSearchStep(@"willAppear");
+    OWSearchArm();
+    %orig;
+    OWSearchStep(@"willAppearDone");
+}
 - (void)viewDidAppear:(BOOL)animated {
+    OWSearchStep(@"didAppear");
     %orig;
     OWSearchMark(OWSearchAppeared);
     __weak UIViewController *weakSelf = (UIViewController *)(id)self;
@@ -219,6 +266,14 @@ static void OWSearchForce(UIViewController *controller) {
         return;
     }
     OWSearchMark(OWSearchLoaded);
+    if ([NSUserDefaults.standardUserDefaults integerForKey:kOWSearchPending] >= 2) {
+        OWSearchStep(@"gaveUpAfterCrashes");
+        [NSUserDefaults.standardUserDefaults setBool:YES forKey:kOWSearchBroken];
+        [NSUserDefaults.standardUserDefaults synchronize];
+        OWSearchMark(OWSearchGaveUp);
+        return;
+    }
+    OWSearchStep(@"launch");
     // после отступления подробности последней неудачи остаются, поэтому заглушка пишется только здесь
     CFPreferencesSetAppValue(kOWSearchText, CFSTR("search: loaded, not opened yet"), CFSTR("com.apple.Spotlight"));
     CFPreferencesAppSynchronize(CFSTR("com.apple.Spotlight"));
