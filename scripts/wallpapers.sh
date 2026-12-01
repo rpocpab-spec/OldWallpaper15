@@ -141,6 +141,9 @@ unzip -q fw.ipsw "$DMG" && rm fw.ipsw
 hdiutil attach -readonly -nobrowse -mountpoint "$WORK/mnt" "$DMG"
 mkdir -p "$OUT/Home"
 "$WORK/carpng" "$WORK/mnt/System/Library/PrivateFrameworks/CoverSheet.framework/Assets.car" "$OUT/Home" named SBCameraPageIndicator
+# крестик удаления значка из режима редактирования iOS 13.4.1
+"$WORK/carpng" "$WORK/mnt/System/Library/PrivateFrameworks/SpringBoardHome.framework/Assets.car" "$OUT/Home" named IconCloseBoxX
+test -f "$OUT/Home/IconCloseBoxX@2x.png"
 # «Карты» — удаляемое приложение, поэтому может лежать не в /Applications
 MAPS=$(find "$WORK/mnt/Applications" "$WORK/mnt/private/var" -type d -name Maps.app 2>/dev/null | head -1)
 [ -n "$MAPS" ] || { echo "missing Maps.app" >&2; exit 1; }
