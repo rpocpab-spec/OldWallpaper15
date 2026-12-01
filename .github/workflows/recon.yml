@@ -3268,7 +3268,7 @@ jobs:
           true
 
       - name: route picker panel and rows in 13.4.1
-        if: matrix.ios == '13.4.1'
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -3294,6 +3294,35 @@ jobs:
             echo '~~~'
             echo "### panel rest"; echo '~~~'
             one "-[MRPlatterViewController viewDidLayoutSubviews]" 520 | tail -n +165
+            echo '~~~'
+          } | head -c 240000 >> "$GITHUB_STEP_SUMMARY"
+          hdiutil detach "$PWD/mnt" || true
+          rm -rf fs
+          true
+
+      - name: route picker host program in 13.4.1
+        if: matrix.ios == '13.4.1'
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          URL=$(ipsw download ipsw --device iPhone12,8 --version 13.4.1 --urls | grep -Eo 'https?://[^ "]+\.ipsw' | head -1)
+          case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*|http://updates-http.cdn-apple.com/*|http://*.apple.com/*) ;; *) echo "not an Apple URL: $URL"; exit 1;; esac
+          curl -fsSL --retry 3 -o fw.ipsw "$URL"
+          DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1, $4}' | sort -n | tail -1 | awk '{print $2}')
+          unzip -q fw.ipsw "$DMG" -d fs && rm fw.ipsw
+          mkdir -p mnt
+          hdiutil attach "fs/$DMG" -mountpoint "$PWD/mnt" -nobrowse -readonly || exit 1
+          {
+            echo "### picker program"; echo '~~~'
+            grep -rlaE 'MRPlatterViewController|MediaControlsPresentation|com\.apple\.MediaRemoteUI' mnt/Applications mnt/System/Library/CoreServices mnt/System/Library/PrivateFrameworks mnt/usr/libexec 2>/dev/null | head -40 | tee found.txt | sed 's/^mnt//'
+            grep -E '\.app/[^/]+$|ViewService|mediaremoted' found.txt | head -6 | while IFS= read -r B; do
+              file "$B" | grep -q Mach-O || continue
+              echo "######## ${B#mnt}"
+              plutil -extract CFBundleIdentifier raw "$(dirname "$B")/Info.plist" 2>/dev/null
+              strings -a "$B" | grep -E 'MRPlatterViewController|MediaControls|[Rr]outing|MTMaterial|materialView' | head -60
+              ipsw class-dump "$B" > app.h 2>/dev/null; methods app.h > app.m; wc -l app.m; grep -iE 'platter|mediacontrols|animat|present|layout|background' app.m | head -80
+              xcrun otool -tvV "$B" 2>/dev/null | awk '/^[-+]\[/ {keep = ($0 ~ /(MediaControls|Platter|Rout)/) && tolower($0) ~ /(viewdidload|layout|animat|present|dismiss|initwith|background)/} keep' | grep -E '^[-+]\[|Objc|literal pool|fmov|symbol stub|ldr[[:space:]]+d' | grep -Ev 'objc_(retain|release|autorelease)' | cut -c1-150 | head -700
+            done
             echo '~~~'
           } | head -c 240000 >> "$GITHUB_STEP_SUMMARY"
           hdiutil detach "$PWD/mnt" || true
