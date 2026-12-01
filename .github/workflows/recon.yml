@@ -1195,11 +1195,8 @@ jobs:
             | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' \
             | grep -Ev '^(stp|ldp|pacibsp|retab|autibsp|nop|brk)|objc_(retain|release|autorelease|unsafeClaim)|stack_chk|^mov +(x[0-9]+, x[0-9]+|fp)' | cut -c1-170 > proc.s
           {
-            echo "### bokeh code"; echo '~~~'
-            wc -l proc.h proc.s; tail -3 proc.s.err
-            grep -E '^@interface' proc.h
-            awk '/^@interface/ { p = ($0 ~ /Bokeh/) } p' proc.h | head -250
-            echo "=== labels"; grep -E '^[^ 0\t][^\t]*:$' proc.s | grep -i bokeh
-            awk '/^[^ 0\t][^\t]*:$/ { p = ($0 ~ /[Bb]okeh/) } p' proc.s
+            echo "### motion code"; echo '~~~'
+            awk '/^@interface/ { p = ($0 ~ /WK(Motion|Infinite)/) } p' proc.h | head -120
+            awk '/^[^ 0\t][^\t]*:$/ { p = ($0 ~ /WKMotionManager|WKInfinite/) } p' proc.s
             echo '~~~'
           } | head -c 990000 >> "$GITHUB_STEP_SUMMARY"
