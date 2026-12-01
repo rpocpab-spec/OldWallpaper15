@@ -4213,7 +4213,7 @@ jobs:
           PY
           P=/System/Library/PrivateFrameworks
           : > img.s
-          for fw in SpotlightUIInternal SpotlightUI; do echo "######## $fw" >> img.s; timeout 1200 ipsw dyld disass "$D" --image $fw < /dev/null 2>/dev/null | python3 annotate.py "$D" >> img.s; done
+          for fw in SpotlightUIInternal SpotlightUI; do echo "######## $fw" >> img.s; ipsw dyld disass "$D" --image $fw < /dev/null 2>/dev/null | python3 annotate.py "$D" >> img.s; done
           clean() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -Ev '^ *$|^(stp|ldp|pacibsp|retab|autibsp|nop|brk|eor|tbz +x16)|objc_(retain|release|autorelease|claim|unsafe)|stack_chk' | cut -c1-150; }
           pick() { awk -v k="$1" '/^[^ 0\t#].*:$/ && $0 !~ /^loc_/ {f=($0 ~ k)} f' img.s; }
           {
