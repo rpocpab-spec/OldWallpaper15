@@ -3024,26 +3024,25 @@ jobs:
         run: 'true'
 
       - name: spotlight navigation bar code
-        if: matrix.ios == '17.4.1'
+        if: false
+        run: 'true'
+
+      - name: home screen editing in 13.4.1
+        if: matrix.ios == '13.4.1'
         run: |
           set +e; set -u
           cd w; . ./lib.sh
           Q=/System/Library/PrivateFrameworks
-          : > nav.all
-          for n in SpotlightUIInternal SpotlightUI SpotlightUIShared; do
-            ipsw class-dump "$D" $Q/$n.framework/$n > $n.h 2>/dev/null
-            methods $n.h >> nav.all
-          done
-          one() { echo "=== $1"; ipsw dyld disass "$D" --symbol "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev 'objc_(retain|release|autorelease|claim)|stack_chk|adrp|^stp|^ldp' | sed -E 's/\t/ /g' | head -${2:-120} | cut -c1-130; }
+          ipsw class-dump "$D" $Q/SpringBoardHome.framework/SpringBoardHome > sbh.h 2>/dev/null
+          ipsw class-dump "$D" $Q/SpringBoard.framework/SpringBoard > sb.h 2>/dev/null
+          methods sbh.h sb.h > home.all; wc -l home.all
+          one() { echo "=== $1"; ipsw dyld disass "$D" --symbol "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" | grep -v '^ *$' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev 'objc_(retain|release|autorelease|claim)|stack_chk|adrp|^stp|^ldp' | sed -E 's/\t/ /g' | head -${2:-90} | cut -c1-130; }
+          RE='[Ee]ditingModeGesture|[Ee]ditingGestureRecognizer|MinimumPressDuration|minimumPressDuration|LiftDelay|liftDelay|LongPressToEdit|longPressToEdit|[Tt]apToEndEditing|[Ee]ndEditingGesture|[Ee]ditingTap|[Tt]apGesture|handleHomeButton|supportsPreviewInteraction|_closeEditing|canBeginEditingFrom'
+          grep -E "$RE" home.all > e.all
+          { echo "### methods"; echo '~~~'; cat e.all; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
           {
-            echo "### navigation bar methods"; echo '~~~'
-            grep -E '^[-+]\[(SPUINavigationBar|SPUINavigationController|SPUISearchHeader)[ (]' nav.all; echo '~~~'
-          } >> "$GITHUB_STEP_SUMMARY"
-          {
-            echo "### navigation bar code"; echo '~~~'
-            grep -E '^-\[(SPUINavigationBar|SPUINavigationController)[ (]' nav.all | grep -E 'init|[Hh]eader|SearchField|searchField|layout|Layout|push|setItems|willShow|didLoad|didAdd|Appear' | head -26 | while IFS= read -r m; do one "$m" 150; done
-            one '-[SPUISearchViewController headerView]' 60
-            one '-[SPUISearchViewController viewDidLoad]' 220
+            echo "### code"; echo '~~~'
+            grep -E '^[-+]\[(SBIconView|SBIconController|SBHIconManager|SBRootFolderController|SBRootFolderView|SBFolderController|SBHomeScreenViewController)[ (]' e.all | head -34 | while IFS= read -r m; do one "$m" 110; done
             echo '~~~'
-          } | head -c 200000 >> "$GITHUB_STEP_SUMMARY"
+          } | head -c 220000 >> "$GITHUB_STEP_SUMMARY"
           true
