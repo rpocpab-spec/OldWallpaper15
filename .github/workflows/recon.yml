@@ -4636,7 +4636,7 @@ jobs:
           } | head -c 200000 >> "$GITHUB_STEP_SUMMARY"
           true
       - name: search protector
-        if: always()
+        if: false
         run: |
           set +e; set -u
           [ "${{ matrix.ios }}" = "17.4.1" ] || exit 0
@@ -4650,4 +4650,121 @@ jobs:
             done
             echo '~~~'
           } | head -c 500000 >> "$GITHUB_STEP_SUMMARY"
+          true
+      - name: phone code 17
+        if: always()
+        run: |
+          set +e; set -u
+          [ "${{ matrix.ios }}" = "17.4.1" ] || exit 0
+          cd w
+          curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/.github/workflows/recon.yml" | awk "/cat > macho.py <<'PY'\$/{f=1;next} f && /^          PY\$/{exit} f" | sed 's/^          //' > macho.py
+          cat > patch17.py <<'PYP'
+          s = open('macho.py').read()
+          def sub(old, new):
+              global s
+              assert s.count(old) == 1, old
+              s = s.replace(old, new)
+          sub("def ptr(va):\n    if va in binds: return binds[va]", '''fix, fmt, imports = None, 0, []
+          q = 32
+          for i in range(u32(16)):
+              if u32(q) == 0x80000034: fix = u32(q + 8)
+              q += u32(q + 4)
+          if fix:
+              _, starts, imp, syms, count, ifmt = struct.unpack_from('<6I', d, fix)
+              for k in range(count):
+                  step = {1: 4, 2: 8, 3: 16}[ifmt]
+                  raw = u32(fix + imp + step * k)
+                  at = (u64(fix + imp + step * k) >> 32) if ifmt == 3 else raw >> 9
+                  a0 = fix + syms + at
+                  imports.append(d[a0:d.find(b'\\0', a0)].decode())
+              for k in range(u32(fix + starts)):
+                  so0 = u32(fix + starts + 4 + 4 * k)
+                  if so0: fmt = struct.unpack_from('<H', d, fix + starts + so0 + 6)[0]
+              print('chained fixups, format', fmt, 'imports', len(imports))
+          def ptr(va):
+              if fix:
+                  o = fo(va)
+                  if o is None: return 0
+                  v = u64(o)
+                  if v == 0: return 0
+                  if (v >> 62) & 1:
+                      n = v & (0xffffff if fmt == 12 else 0xffff)
+                      return imports[n] if n < len(imports) else '?bind'
+                  if v >> 63: return base + (v & 0xffffffff)
+                  t = v & ((1 << 43) - 1)
+                  return t if fmt == 1 else base + t
+              if va in binds: return binds[va]''')
+          sub('''    o = fo(a); es, n = u32(o) & 0xffff, u32(o + 4)
+              for k in range(n):''', '''    o = fo(a); es, n = u32(o) & 0xffff, u32(o + 4)
+              if u32(o) & 0x80000000:
+                  for k in range(n):
+                      e = a + 8 + 12 * k
+                      nm = e + struct.unpack_from('<i', d, fo(e))[0]
+                      imp = e + 8 + struct.unpack_from('<i', d, fo(e + 8))[0]
+                      methods[imp] = '%s[%s %s]' % (sign, cls, cstr(ptr(nm)))
+                  return
+              for k in range(n):''')
+          sub("a, s = sects['__text'][:2]\nmd", '''def objc_stub(v):
+              if not inside(v, '__objc_stubs'): return None
+              ins = list(md.disasm(d[fo(v):fo(v) + 16], v))
+              try:
+                  page = int(ins[0].op_str.split('#')[1], 0)
+                  off = int(ins[1].op_str.split('#')[1].rstrip(']!'), 0)
+                  return 'msg ' + cstr(ptr(page + off))
+              except Exception:
+                  return None
+          def table(reg_table, kind, base_addr, shift, count):
+              o = fo(reg_table)
+              if o is None or base_addr is None: return
+              size, f = {'ldrsw': (4, '<i'), 'ldrh': (2, '<H'), 'ldrb': (1, '<B')}[kind]
+              out = []
+              for k in range(min(count, 64)):
+                  out.append('%d:%x' % (k, base_addr + (struct.unpack_from(f, d, o + size * k)[0] << shift)))
+              print('    ;jump', ' '.join(out))
+          a, s = sects['__text'][:2]
+          md''')
+          sub("    if i.address in methods: print('===', methods[i.address]); regs = {}\n", '''    if i.address in methods: print('===', methods[i.address]); regs = {}; sw = {}
+              if i.address in marks: print('  @%x' % i.address)
+          ''')
+          sub("regs = {}\nnoise", "regs = {}\nsw = {}\nmarks = set()\nnoise")
+          sub("            v = int(o[1:], 0); note = stubs.get(v) or methods.get(v)", "            v = int(o[1:], 0); note = stubs.get(v) or methods.get(v) or objc_stub(v)")
+          sub("    m, o = i.mnemonic, i.op_str\n", '''    m, o = i.mnemonic, i.op_str
+              try:
+                  p0 = [x.strip() for x in o.replace('[', '').replace(']', '').split(',')]
+                  if m == 'cmp' and p0[1].startswith('#'): sw['n'] = int(p0[1][1:], 0) + 1
+                  if m in ('ldrsw', 'ldrh', 'ldrb') and len(p0) >= 3 and p0[2][0] in 'xw' and p0[1] in regs: sw['t'] = (regs[p0[1]], m)
+                  if m == 'adr': sw['b'] = int(p0[1][1:], 0)
+                  if m == 'add' and len(p0) >= 3 and p0[2][0] in 'xw': sw['s'] = int(p0[3].split('#')[1], 0) if len(p0) > 3 and '#' in p0[3] else 0
+                  if m == 'br' and 't' in sw and 'b' in sw:
+                      table(sw['t'][0], sw['t'][1], sw['b'], sw.get('s', 0), sw.get('n', 0))
+                      n_ = sw.get('n', 0); sz = {'ldrsw': 4, 'ldrh': 2, 'ldrb': 1}[sw['t'][1]]
+                      for k in range(min(n_, 64)):
+                          marks.add(sw['b'] + (struct.unpack_from({4: '<i', 2: '<H', 1: '<B'}[sz], d, fo(sw['t'][0]) + sz * k)[0] << sw.get('s', 0)))
+                      print(m, o); sw = {}; continue
+              except Exception:
+                  pass
+          ''')
+          open('macho17.py', 'w').write(s)
+          PYP
+          python3 -I patch17.py || exit 1
+          python3 -m venv cap && cap/bin/pip install -q capstone
+          URL=https://updates.cdn-apple.com/2024WinterFCS/fullrestores/052-72983/8A3E5298-1C90-4505-87A1-2538F017B424/iPhone12,8_17.4.1_21E236_Restore.ipsw
+          curl -fsSL --retry 3 -o fw.ipsw "$URL"
+          DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1, $4}' | sort -n | tail -1 | awk '{print $2}')
+          rm -rf fs; unzip -q fw.ipsw "$DMG" -d fs && rm fw.ipsw
+          mkdir -p mnt
+          hdiutil attach "fs/$DMG" -mountpoint "$PWD/mnt" -nobrowse -readonly || exit 1
+          cap/bin/python macho17.py mnt/Applications/InCallService.app/InCallService > call.s 2>&1
+          cap/bin/python macho17.py mnt/Applications/MobilePhone.app/MobilePhone > mp.s 2>&1
+          cut17() { awk -v k="$1" '/^===/{f=($0 ~ k)} f' "$2" | grep -E '^===|mov [wx][0-9]|fmov|fadd|fsub|fmul|fdiv|ldr [dqs][0-9]|cmp |cb|tb|^ *b[ .]|csel|cset|fcsel|;|^  @' | grep -Ev '^mov x[0-9]+, x[0-9]+' ; }
+          {
+            echo "### phone code 17"; echo '~~~'
+            wc -l call.s mp.s; head -3 call.s; grep -c '^===' call.s mp.s; tail -3 call.s
+            cut17 '^=== [-+][[](PHAudioCallControlArrangement (defaultControlTypes|simplifiedDefaultControlTypes|defaultMultipleCallControlTypes)|PHAudioCallControlsViewController (titleForControlType|imageForControlType|currentArrangement|controlTypeAtRow|numberOf)|PHAudioCallControlsView (reloadButtonViews|_|intrinsic|assignControlType)|PHAudioCallViewController (loadView|viewDidLoad|bottomBar|audioCallControlsViewControllerDidTapEndButton|updateViewConstraints|viewWillLayout|updateBottomBar|setBottomBar|.*BottomBar)|PHUIConfiguration inCallControlSpacing|PHCallViewController bottomBar)' call.s | head -c 400000
+            echo "=== phone app"
+            cut17 '^=== [-+][[](PhoneTabBarController (init|viewDidLoad|viewWillAppear)|MPRecentsTableViewController (loadView|viewDidLoad|viewWillAppear|tableView:cellForRow|tableView:heightForRow)|MPRecentsTableViewCell (initWithStyle|minimumRowHeight|updateFonts|updateFontsAndLayoutMetrics)|PHHandsetDialerView initWithFrame|PHHandsetDialerLCDView (initWithFrame|numberLabel|nameAndLabelFontSize)|DialerController (loadView|viewDidLoad|tabBarIcon)|MPFavoritesTableViewController (viewDidLoad|tabBarIcon))' mp.s | head -c 450000
+            echo '~~~'
+          } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
+          hdiutil detach "$PWD/mnt" || true
+          rm -rf fs
           true
