@@ -6238,7 +6238,7 @@ jobs:
               echo "##### $f"
               echo "## methods"; awk '/^@interface/ {c=$2} /^- / && c ~ /^SPUI(TextField|SearchHeader|HeaderBlurView|DictationButton|SearchField)/ {print c": "$0}' cd.h | cut -c1-170 | head -160
               echo "## bodies"
-              pick '(SPUITextField|SPUISearchHeader|SPUIDictationButton) [a-zA-Z_]' | raw | head -c 90000
+              pick '(SPUITextField (init|_microphoneRectForBounds|_shiftedBoundsForText|clearButtonRectForBounds|leftViewRectForBounds|rightViewRectForBounds|intrinsicContentSize|layoutSubviews|applyMetrics|textFieldHeight|resetMicrophoneButtonWithScale|updateRightView|updateLeftView)|SPUISearchHeader (init|topPadding|bottomPadding|setActiveInterfaceOrientation|didMoveToWindow))' | rawu | head -c 90000
             done
           } | head -c 300000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
