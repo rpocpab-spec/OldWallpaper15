@@ -5530,7 +5530,7 @@ jobs:
           } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
           true
       - name: poster and tab icons
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -5618,4 +5618,63 @@ jobs:
             echo '~~~'
           } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
           hdiutil detach "$PWD/mnt" || true
+          true
+      - name: contacts ui
+        if: always()
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          python3 - <<'PY'
+          s = open('annotate.py').read()
+          a = s.index("f = open(sys.argv[1], 'rb')")
+          b = s.index("def sext")
+          new = """import glob
+          maps = []
+          for path in sorted(glob.glob(sys.argv[1] + '*')):
+              if path.endswith(('.map', '.symbols', '.atlas')):
+                  continue
+              h = open(path, 'rb')
+              head = h.read(32)
+              if not head.startswith(b'dyld_v1'):
+                  continue
+              off, count = struct.unpack_from('<II', head, 16)
+              h.seek(off)
+              for _ in range(count):
+                  a, size, fo = struct.unpack('<QQQ', h.read(24))
+                  h.read(8)
+                  maps.append((a, size, fo, h))
+          def read(addr, n):
+              for a, size, fo, h in maps:
+                  if a <= addr and addr + n <= a + size:
+                      h.seek(fo + addr - a)
+                      return h.read(n)
+          """
+          open('annotate.py', 'w').write(s[:a] + new + s[b:])
+          PY
+          clean() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -E ' ; |^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$|\bfmov|mov w[0-9]+, #' | grep -Ev 'objc_(retain|release|autorelease|claim|unsafe)|stack_chk|os_log|__got|OBJC_CLASSLIST|block_descriptor' | cut -c1-150; }
+          pick() { awk -v k="$1" '/^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$/ {f=($0 ~ k)} f' img.s; }
+          {
+            echo "### contacts ui ${{ matrix.ios }}"; echo '~~~'
+            for fw in Contacts ContactsUI ContactsUICore; do
+              for dir in /System/Library/Frameworks /System/Library/PrivateFrameworks; do
+                f=$dir/$fw.framework/$fw
+                ipsw dyld disass "$D" --image $f < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s
+                n=$(wc -l < img.s)
+                [ "$n" -gt 10 ] || continue
+                echo "##### $f $n"
+                ipsw class-dump "$D" $f < /dev/null > cd.h 2>/dev/null
+                echo "-- classes"
+                grep -E '^@interface (CNMonogram|CNAvatar|CNUIAvatar|CNContactView|CNContactContent|CNContactDisplay|CNContactAction|CNContact.*Group|CNUIPlaceholder|CNContactHeader|CNContactPoster|CNContactSharing|CNPoster)' cd.h | cut -c1-160 | head -80
+                echo "-- monogram/avatar bodies"
+                pick '^[-+]\[(CNMonogrammer|CNUIAvatarMonogram|CNAvatarImageRenderer|CNAvatarView|CNUIAvatarView|CNAvatarLabel|CNMonogramRenderer|CNMonogram[A-Za-z]*) ' | clean | head -c 70000
+                echo "-- card group order bodies"
+                pick '^[-+]\[(CNContactContentViewController|CNContactViewController|CNContactView|CNContactDisplayViewController|CNContactContentDisplayViewController) [^]]*([Gg]roup|[Ss]ection|[Oo]rder|[Cc]ards?|[Pp]oster|[Ss]haring)' | clean | head -c 90000
+                echo "-- group classes and keys"
+                grep -oE 'CN[A-Za-z]*(Group|Section|Card)[A-Za-z]*' img.s | sort | uniq -c | sort -rn | head -80
+                echo "-- poster/sharing rows"
+                grep -E ' ; "[^"]*([Pp]oster|CONTACT_PHOTO|PHOTO_AND_POSTER|NAME_AND_PHOTO)[^"]*"' img.s | sed -E 's/\t/ /g' | sort -u | cut -c1-160 | head -40
+              done
+            done
+            echo '~~~'
+          } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
           true
