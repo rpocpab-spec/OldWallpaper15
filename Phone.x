@@ -962,6 +962,21 @@ static void OWRecentsItems(UIViewController *controller, BOOL editing) {
 - (id)buttonPlatterImage {
     return nil;
 }
+// плашки включаются параметром shouldUsePlatterStyle: в 13.4.1 их нет
+- (void)updateDisplayNavigationItemsForController:(id)controller mode:(NSInteger)mode actionTarget:(id)target allowsEditing:(BOOL)allowsEditing editButtonEnabled:(BOOL)enabled isInSheet:(BOOL)sheet isShowingNavBar:(BOOL)navBar shouldShowBackButton:(BOOL)back shouldUsePlatterStyle:(BOOL)platter platterBackBarButtonItem:(id)item animated:(BOOL)animated {
+    OWPhoneMark(OWPhonePods);
+    %orig(controller, mode, target, allowsEditing, enabled, sheet, navBar, back, NO, item, animated);
+}
+- (void)updateDisplayNavigationItemsForController:(id)controller mode:(NSInteger)mode actionTarget:(id)target allowsEditing:(BOOL)allowsEditing editRequiresAuthorization:(BOOL)authorization isInSheet:(BOOL)sheet isShowingNavBar:(BOOL)navBar shouldShowBackButton:(BOOL)back shouldUsePlatterStyle:(BOOL)platter platterBackBarButtonItem:(id)item animated:(BOOL)animated {
+    OWPhoneMark(OWPhonePods);
+    %orig(controller, mode, target, allowsEditing, authorization, sheet, navBar, back, NO, item, animated);
+}
+- (void)updateEditingNavigationItemForController:(id)controller actionTarget:(id)target isInSheet:(BOOL)sheet isShowingNavBar:(BOOL)navBar shouldUsePlatterStyle:(BOOL)platter customEditButtonTitle:(id)title hasChanges:(BOOL)changes animated:(BOOL)animated {
+    %orig(controller, target, sheet, navBar, NO, title, changes, animated);
+}
+- (void)updateEditingNavigationItemForController:(id)controller actionTarget:(id)target isInSheet:(BOOL)sheet isShowingNavBar:(BOOL)navBar shouldUsePlatterStyle:(BOOL)platter isUpdatingContact:(BOOL)updating hasChanges:(BOOL)changes animated:(BOOL)animated {
+    %orig(controller, target, sheet, navBar, NO, updating, changes, animated);
+}
 %end
 %end
 
@@ -1005,6 +1020,14 @@ static BOOL OWHideHeaderPart(UIView *view, int depth) {
         }
     }
     if (OWHideHeaderPart(me, 4)) hid = YES;
+    // iOS 17 кладёт под шапку обычный UIView с градиентом на всю шапку; в 13.4.1 шапка на чёрном фоне
+    for (UIView *sub in me.subviews) {
+        if (sub.class == UIView.class && !sub.hidden && sub.frame.origin.x == 0 && sub.frame.origin.y == 0
+            && sub.frame.size.width >= me.bounds.size.width * 0.99 && sub.frame.size.height >= me.bounds.size.height * 0.8) {
+            sub.hidden = YES;
+            hid = YES;
+        }
+    }
     for (CALayer *layer in me.layer.sublayers)
         if ([layer isKindOfClass:CAGradientLayer.class] && !layer.hidden) { layer.hidden = YES; hid = YES; }
     if (me.backgroundColor) { me.backgroundColor = nil; hid = YES; }
@@ -1020,6 +1043,33 @@ static BOOL OWHasPosterText(UIView *view, int depth) {
     for (UIView *sub in view.subviews) if (OWHasPosterText(sub, depth - 1)) return YES;
     return NO;
 }
+
+// сама ячейка строки «Contact Photo & Poster» (общий профиль); пока её высота не нулевая, на её месте
+// остаётся пустая полоса
+%group OWPhoneProfileCell
+%hook CNCardSharedProfileCell
+- (CGSize)sizeThatFits:(CGSize)size {
+    CGSize result = %orig;
+    result.height = 0;
+    return result;
+}
+- (CGSize)systemLayoutSizeFittingSize:(CGSize)size withHorizontalFittingPriority:(UILayoutPriority)horizontal verticalFittingPriority:(UILayoutPriority)vertical {
+    CGSize result = %orig;
+    result.height = 0;
+    return result;
+}
+- (CGSize)intrinsicContentSize {
+    CGSize result = %orig;
+    result.height = 0;
+    return result;
+}
+- (void)layoutSubviews {
+    %orig;
+    ((UIView *)self).hidden = YES;
+    OWPhoneMark(OWPhonePoster);
+}
+%end
+%end
 
 %group OWPhonePosterRow
 %hook UITableViewCell
@@ -1069,6 +1119,7 @@ static BOOL OWHasPosterText(UIView *view, int depth) {
     if (NSClassFromString(@"CNContactHeaderView")) %init(OWPhoneHeaderPoster);
     if (NSClassFromString(@"CNContactViewController") && NSClassFromString(@"CNContactHeaderEditView")) %init(OWPhonePlatter);
     %init(OWPhonePosterRow);
+    if (NSClassFromString(@"CNCardSharedProfileCell")) %init(OWPhoneProfileCell);
     %init(OWPhoneStrings);
     if (NSClassFromString(@"CNAccountsAndGroupsViewController")) %init(OWPhoneGroups);
     if (NSClassFromString(@"CNActionView") && NSClassFromString(@"CNActionsView")) %init(OWPhoneButtonStyle);
