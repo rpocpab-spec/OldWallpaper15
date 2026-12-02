@@ -169,13 +169,6 @@ static long long OWRoundStyle(long long style) {
     OWPhoneMark(OWPhoneLines);
     return YES;
 }
-- (BOOL)tableView:(UITableView *)table shouldDrawTopSeparatorForSection:(long long)section {
-    OWPhoneMark(OWPhoneLines);
-    return YES;
-}
-- (BOOL)tableView:(UITableView *)table shouldHaveFullLengthBottomSeparatorForSection:(long long)section {
-    return YES;
-}
 %end
 %end
 
@@ -183,13 +176,6 @@ static long long OWRoundStyle(long long style) {
 %hook CNContactContentUnitaryViewController
 - (BOOL)tableView:(UITableView *)table shouldDrawBottomSeparatorForSection:(long long)section {
     OWPhoneMark(OWPhoneLines);
-    return YES;
-}
-- (BOOL)tableView:(UITableView *)table shouldDrawTopSeparatorForSection:(long long)section {
-    OWPhoneMark(OWPhoneLines);
-    return YES;
-}
-- (BOOL)tableView:(UITableView *)table shouldHaveFullLengthBottomSeparatorForSection:(long long)section {
     return YES;
 }
 %end
@@ -250,6 +236,8 @@ static void OWSectionLines(UITableView *table) {
         [edges addObject:@(first.origin.y)];
         [edges addObject:@(CGRectGetMaxY(last) - line)];
     }
+    // свои линии на всю ширину убраны: какие линии рисуются и какой длины, решает код карточки по типу группы
+    [edges removeAllObjects];
     NSMutableArray *views = [NSMutableArray array];
     for (UIView *view in table.subviews)
         if (view.tag == kTag) [views addObject:view];
