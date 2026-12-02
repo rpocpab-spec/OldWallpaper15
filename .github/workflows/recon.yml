@@ -6226,7 +6226,7 @@ jobs:
               echo "## classes"; grep -E '^@interface' cd.h | grep -iE 'Header|Footer|SectionTitle|SectionLabel|SiriSuggest|Titled|SectionView' | cut -c1-150 | head -80
               echo "## methods"; awk '/^@interface/ {c=$2} /^- / && c ~ /Header|SectionTitle|SectionLabel/ {print c": "$0}' cd.h | grep -iE 'font|label|title|inset|layout|update|configure|expanded|button|uppercase|baseline|height' | cut -c1-170 | head -120
               echo "## bodies"
-              pick '(SearchUI[A-Za-z]*Header[A-Za-z]*|SearchUI[A-Za-z]*SectionTitle[A-Za-z]*) (init|initWith|layoutSubviews|updateConstraints|updateWith|_update|setup|configure|sizeThatFits|intrinsicContentSize|prepareForReuse|setTitle|setFont|font|heightFor|_layout|apply|didMoveTo|setSection)' | raw | head -c 100000
+              pick '(SearchUI[A-Za-z]*Header[A-Za-z]*|SearchUI[A-Za-z]*SectionTitle[A-Za-z]*) (init|initWith|layoutSubviews|updateConstraints|updateWith|_update|setup|configure|sizeThatFits|intrinsicContentSize|prepareForReuse|setTitle|setFont|font|heightFor|_layout|apply|didMoveTo|setSection|updateHeaderButton|updateSectionTitle|headerOptionButton|moreButton|updateSection)' | raw | head -c 100000
             done
           } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
