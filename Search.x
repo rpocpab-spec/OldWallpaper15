@@ -10,7 +10,7 @@
 #import <notify.h>
 
 // страховка: если поле на экране так и не появилось, твик отступает до следующей версии
-static NSString *const kOWSearchBroken = @"OWSearchTopFailed181";
+static NSString *const kOWSearchBroken = @"OWSearchTopFailed199";
 
 // Из Spotlight буфер обмена недоступен, поэтому сведения идут в отчёт из настроек твика:
 // отметки — через состояние уведомления, подробности — через настройки Spotlight.
@@ -29,7 +29,7 @@ enum {
 // гибель. Если дважды после установки поля Spotlight не прожил и пяти секунд, при следующем
 // запуске остаётся стандартный поиск.
 static CFStringRef const kOWSearchTrail = CFSTR("OWSearchTrail181");
-static NSString *const kOWSearchPending = @"OWSearchPending181";
+static NSString *const kOWSearchPending = @"OWSearchPending199";
 
 static void OWSearchStep(NSString *step) {
     static NSMutableSet *done;
@@ -52,7 +52,7 @@ static void OWSearchArm(void) {
     [store setInteger:[store integerForKey:kOWSearchPending] + 1 forKey:kOWSearchPending];
     [store synchronize];
     OWSearchStep(@"armed");
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         [NSUserDefaults.standardUserDefaults setInteger:0 forKey:kOWSearchPending];
         OWSearchStep(@"alive5s");
     });
@@ -392,13 +392,17 @@ static void OWHeaderRestyle(UIView *header) {
     if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.Spotlight"]) return;
     notify_register_check(kOWSearchState, &sSearchToken);
     if ([NSUserDefaults.standardUserDefaults boolForKey:kOWSearchBroken]) {
+        // раньше это отключало поиск навсегда; теперь системный поиск остаётся на один запуск
+        [NSUserDefaults.standardUserDefaults setBool:NO forKey:kOWSearchBroken];
+        [NSUserDefaults.standardUserDefaults setInteger:0 forKey:kOWSearchPending];
+        [NSUserDefaults.standardUserDefaults synchronize];
         OWSearchMark(OWSearchLoaded | OWSearchGaveUp);
         return;
     }
     OWSearchMark(OWSearchLoaded);
     if ([NSUserDefaults.standardUserDefaults integerForKey:kOWSearchPending] >= 2) {
         OWSearchStep(@"gaveUpAfterCrashes");
-        [NSUserDefaults.standardUserDefaults setBool:YES forKey:kOWSearchBroken];
+        [NSUserDefaults.standardUserDefaults setInteger:0 forKey:kOWSearchPending];
         [NSUserDefaults.standardUserDefaults synchronize];
         OWSearchMark(OWSearchGaveUp);
         return;
