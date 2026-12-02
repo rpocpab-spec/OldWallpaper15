@@ -1006,6 +1006,27 @@ static BOOL OWHideHeaderPart(UIView *view, int depth) {
     return hid;
 }
 
+// iOS 17 красит имя и подписи шапки белым (они лежали на постере); в 13.4.1 цвет зависит от темы
+static BOOL OWWhiteColor(UIColor *color) {
+    if (!color) return NO;
+    CGColorRef ref = color.CGColor;
+    size_t count = CGColorGetNumberOfComponents(ref);
+    const CGFloat *c = CGColorGetComponents(ref);
+    if (count == 2) return c[0] > 0.9;
+    if (count >= 3) return c[0] > 0.9 && c[1] > 0.9 && c[2] > 0.9;
+    return NO;
+}
+
+static void OWFixHeaderText(UIView *view, int depth) {
+    for (UIView *sub in view.subviews) {
+        if ([sub isKindOfClass:UILabel.class]) {
+            UILabel *label = (UILabel *)sub;
+            if (OWWhiteColor(label.textColor)) label.textColor = UIColor.labelColor;
+        }
+        if (depth > 0) OWFixHeaderText(sub, depth - 1);
+    }
+}
+
 %group OWPhoneHeaderPoster
 %hook CNContactHeaderView
 - (void)layoutSubviews {
@@ -1031,7 +1052,49 @@ static BOOL OWHideHeaderPart(UIView *view, int depth) {
     for (CALayer *layer in me.layer.sublayers)
         if ([layer isKindOfClass:CAGradientLayer.class] && !layer.hidden) { layer.hidden = YES; hid = YES; }
     if (me.backgroundColor) { me.backgroundColor = nil; hid = YES; }
+    OWFixHeaderText(me, 6);
     if (hid) OWPhoneMark(OWPhoneHeader);
+}
+%end
+%end
+
+// серые круглые плашки под кнопками верхней панели карточки (в 13.4.1 их нет): это картинки,
+// закрывающие кнопку целиком
+static BOOL OWHidePlatter(UIView *button, UIView *view, int depth) {
+    BOOL hid = NO;
+    for (UIView *sub in view.subviews) {
+        if (sub.class == UIImageView.class && !sub.hidden && sub.bounds.size.height >= 28 && sub.bounds.size.height <= 36
+            && sub.bounds.size.width >= button.bounds.size.width * 0.9 && sub.bounds.size.height >= button.bounds.size.height * 0.9) {
+            sub.hidden = YES;
+            hid = YES;
+        } else if (depth > 0 && OWHidePlatter(button, sub, depth - 1)) hid = YES;
+    }
+    return hid;
+}
+
+%group OWPhonePlatterImages
+%hook _UIButtonBarButton
+- (void)layoutSubviews {
+    %orig;
+    UIView *me = (UIView *)self;
+    if (OWHidePlatter(me, me, 3)) OWPhoneMark(OWPhonePods);
+}
+%end
+%end
+
+// на карточке с пользовательской кнопкой «назад» оставляем обычную стрелку с названием предыдущего экрана
+%group OWPhoneCardBack
+%hook CNContactViewController
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    UIViewController *me = (UIViewController *)self;
+    UINavigationController *nav = me.navigationController;
+    if (nav && nav.viewControllers.count > 1 && !me.isEditing && me.navigationItem.leftBarButtonItem) {
+        me.navigationItem.leftBarButtonItem = nil;
+        me.navigationItem.hidesBackButton = NO;
+        me.navigationItem.leftItemsSupplementBackButton = NO;
+        OWPhoneMark(OWPhonePods);
+    }
 }
 %end
 %end
@@ -1119,6 +1182,8 @@ static BOOL OWHasPosterText(UIView *view, int depth) {
     if (NSClassFromString(@"CNContactHeaderView")) %init(OWPhoneHeaderPoster);
     if (NSClassFromString(@"CNContactViewController") && NSClassFromString(@"CNContactHeaderEditView")) %init(OWPhonePlatter);
     %init(OWPhonePosterRow);
+    if (NSClassFromString(@"_UIButtonBarButton")) %init(OWPhonePlatterImages);
+    if (NSClassFromString(@"CNContactViewController")) %init(OWPhoneCardBack);
     if (NSClassFromString(@"CNCardSharedProfileCell")) %init(OWPhoneProfileCell);
     %init(OWPhoneStrings);
     if (NSClassFromString(@"CNAccountsAndGroupsViewController")) %init(OWPhoneGroups);
