@@ -438,7 +438,7 @@ static void OWWriteReport(void) {
     sOWReady = YES;
     OWCopyIcons(YES);
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"OW15 2.3 SB, iOS %@\n", UIDevice.currentDevice.systemVersion];
+    [out appendFormat:@"OW15 2.4 SB, iOS %@\n", UIDevice.currentDevice.systemVersion];
     [out appendFormat:@"lockImg=%d homeImg=%d lockShown=%d\n", sOWLock != nil, sOWHome != nil, sOWLockShown];
     [out appendFormat:@"dim=%d night=%d bubblesLock=%d bubblesHome=%d\n", sOWDim, OWSystemDark(), sOWLockBokeh != nil, sOWHomeBokeh != nil];
     [out appendFormat:@"tiltLock=%d tiltHome=%d icons=%ld\n", sOWLockTilt, sOWHomeTilt, (long)sOWIcons];
@@ -488,6 +488,10 @@ static void OWPublishCall(UIImage *image, NSString *key) {
     }
     CFPreferencesSetAppValue((__bridge CFStringRef)key, (__bridge CFPropertyListRef)data, CFSTR("com.local.oldwallpaper15.call"));
     CFPreferencesAppSynchronize(CFSTR("com.local.oldwallpaper15.call"));
+    // собственный домен InCallService приложение читает всегда, даже из песочницы
+    NSString *own = [@"OW15" stringByAppendingString:key];
+    CFPreferencesSetAppValue((__bridge CFStringRef)own, (__bridge CFPropertyListRef)data, CFSTR("com.apple.InCallService"));
+    CFPreferencesAppSynchronize(CFSTR("com.apple.InCallService"));
 }
 
 static void OWReload(void) {
