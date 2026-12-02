@@ -6338,6 +6338,7 @@ jobs:
           true
 
       - name: otool diag
+        if: false
         run: |
           set +e; set -u
           cd w
@@ -6358,4 +6359,72 @@ jobs:
             done
             echo '~~~'
           } | head -c 200000 >> "$GITHUB_STEP_SUMMARY"
+          true
+
+      - name: otool apps
+        run: |
+          set +e; set -u
+          cd w
+          cat > ana.py <<'PY'
+          import re, sys, collections
+          name = sys.argv[1]
+          pats = {'InCallService': (r'PHInCall|PHAudioCall|PHCallView|PHVideoCall|PHBackground|PHStatusBar|PHBackdrop', r'setBackgroundStyle|setCallForBackgroundImage|blursBackground|updateBackground|viewDidLoad|iewDidLayout|iewWillLayout|_ensure|setWallpaperTunnelActive|initWith|layoutSubviews|backgroundEffect|backgroundImage|setBlur|Backdrop|backdrop|Blur|blur'),
+                  'MobilePhone': (r'Recents|PHContact|MPRecents|NavigationController|PHNav|PHApp|PHTab|MPApp|MobilePhone', r'viewWillAppear|viewDidLoad|navigationItem|setupNav|updateNav|[eE]dit|[cC]lear|egment|leftBar|rightBar|titleView|_update|setEditing|[bB]ackButton|[bB]ar[A-Z]|[tT]ranslucent|[aA]ppearance|[bB]ackground|[sS]eparator|[tT]ableView:viewFor|didFinishLaunching')}[name]
+          cls_re, m_re = pats
+          ov = open('ov.txt').read().split('\n')
+          cur = None; pend = None; methods = []; refs = {}; sect = None
+          for l in ov:
+              m = re.match(r'^Contents of \((\S+)\) section', l)
+              if m: sect = m.group(1); continue
+              if sect == '__DATA_CONST,__objc_classlist':
+                  m = re.match(r'^ {8}name\s+0x[0-9a-f]+ (\S+)$', l)
+                  if m: cur = m.group(1); continue
+                  m = re.match(r'^ {12}name\s+0x[0-9a-f]+ (\S+)$', l)
+                  if m: pend = m.group(1); continue
+                  m = re.match(r'^ {12}imp\s+(0x[0-9a-f]+)', l)
+                  if m and cur and pend:
+                      methods.append((cur, pend, int(m.group(1), 16))); pend = None
+              elif sect in ('__DATA,__objc_selrefs', '__DATA,__objc_classrefs', '__DATA,__objc_superrefs'):
+                  m = re.match(r'^([0-9a-f]{16}) (.*)$', l)
+                  if m: refs[int(m.group(1), 16)] = (m.group(2).split() or [''])[-1]
+          sel = [x for x in methods if re.search(cls_re, x[0])]
+          print('## all classes', len(set(x[0] for x in methods)), 'methods', len(methods), 'refs', len(refs))
+          print('## selected classes', len(set(x[0] for x in sel)), 'methods', len(sel))
+          by = collections.OrderedDict()
+          for c, n, a in sel: by.setdefault(c, []).append(n)
+          for c, ns in by.items(): print(c + ': ' + ' '.join(ns)[:500])
+          tv = open('tv.txt').read().split('\n')
+          idx = {}
+          for i, l in enumerate(tv):
+              m = re.match(r'^([0-9a-f]{16})\t', l)
+              if m: idx[int(m.group(1), 16)] = i
+          starts = set(a for _, _, a in methods)
+          total = 0
+          print('## bodies')
+          for c, n, a in sel:
+              if not re.search(m_re, n) or a not in idx or total > 420000: continue
+              out = ['-[%s %s] @%x' % (c, n, a)]
+              i = idx[a]; k = 0; pages = {}
+              while i < len(tv) and k < 400:
+                  m = re.match(r'^([0-9a-f]{16})\t(.*)$', tv[i])
+                  if not m: break
+                  if k and int(m.group(1), 16) in starts: break
+                  l = m.group(2).replace('\t', ' ')
+                  i += 1; k += 1
+                  mm = re.match(r'adrp\s+(x\d+), \S+ ; (0x[0-9a-f]+)', l)
+                  if mm: pages[mm.group(1)] = int(mm.group(2), 16)
+                  mm = re.match(r'ldr\s+x\d+, \[(x\d+)(?:, #(0x[0-9a-f]+))?\]', l)
+                  if mm and mm.group(1) in pages:
+                      r = refs.get(pages[mm.group(1)] + int(mm.group(2) or '0', 16))
+                      if r: l += ' ; ' + r
+                  if re.match(r'(stp|ldp|pacibsp|autibsp|retab|ret$)', l) or 'objc_retain' in l or 'objc_release' in l or 'autorelease' in l: continue
+                  out.append(l[:170])
+              total += sum(len(x) for x in out)
+              print('\n'.join(out))
+          PY
+          for b in InCallService MobilePhone; do
+            otool -arch arm64e -ov apps/$b > ov.txt 2>ov.err
+            otool -arch arm64e -tV apps/$b > tv.txt 2>tv.err
+            { echo "### otool $b"; echo '~~~'; python3 ana.py $b; echo '~~~'; } | head -c 480000 >> "$GITHUB_STEP_SUMMARY"
+          done
           true
