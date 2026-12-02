@@ -6133,7 +6133,7 @@ jobs:
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
       - name: call
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -6179,5 +6179,47 @@ jobs:
               grep -E '^- ' cd.h | grep -iE 'wallpaper|blur|backdrop|backgroundView|gradient' | cut -c1-140 | head -20
             done < <(head -12 imgs.txt)
           } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          true
+
+  apps:
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - name: Install ipsw
+        run: |
+          brew tap blacktop/tap
+          brew trust --formula blacktop/tap/ipsw blacktop/tap/ipsw-frida || true
+          brew install blacktop/tap/ipsw && ipsw version
+      - name: Extract apps from 13.4.1
+        run: |
+          set +e; set -u
+          mkdir -p w && cd w
+          URL=$(ipsw download ipsw --device iPhone12,8 --version 13.4.1 --urls | grep -Eo 'https?://[^ "]+\.ipsw' | head -1)
+          case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*|http://updates-http.cdn-apple.com/*|http://*.apple.com/*) ;; *) echo "not an Apple URL: $URL"; exit 1;; esac
+          curl -fsSL --retry 3 -o fw.ipsw "$URL"
+          DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1, $4}' | sort -n | tail -1 | awk '{print $2}')
+          unzip -q fw.ipsw "$DMG" -d fs && rm fw.ipsw
+          mkdir -p mnt apps
+          hdiutil attach "fs/$DMG" -mountpoint "$PWD/mnt" -nobrowse -readonly
+          cp mnt/Applications/MobilePhone.app/MobilePhone apps/MobilePhone
+          cp mnt/Applications/InCallService.app/InCallService apps/InCallService
+          ls mnt/Applications | head -80
+          hdiutil detach "$PWD/mnt" || true
+          rm -rf fs
+          ls -la apps
+          for b in MobilePhone InCallService; do ipsw class-dump apps/$b > $b.h 2>$b.err; [ -s $b.h ] || ipsw class-dump --arch arm64e apps/$b > $b.h 2>$b.err; wc -l $b.h; head -3 $b.err; done
+          {
+            echo "### apps 13.4.1"; echo '~~~'
+            ipsw macho disass --help < /dev/null 2>&1 | head -30
+            for b in MobilePhone InCallService; do
+              echo "##### $b classes"
+              grep -E '^@interface' $b.h | grep -iE 'Recents|Segment|Background|Blur|Backdrop|Wallpaper|AudioCallView|RootView' | cut -c1-140 | head -60
+            done
+            echo "##### MobilePhone recents methods"
+            awk '/^@interface .*Recents.*(ViewController|Controller)/{f=1} f&&/^- /{print} /^@end/{f=0}' MobilePhone.h | cut -c1-140 | head -150
+            echo "##### InCallService call view methods"
+            awk '/^@interface (PHAudioCallViewController|PH[A-Za-z]*Background[A-Za-z]*) /{f=1;print} f&&/^- /{print} /^@end/{f=0}' InCallService.h | cut -c1-140 | head -150
+          } | head -c 900000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
