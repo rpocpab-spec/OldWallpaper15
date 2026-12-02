@@ -218,11 +218,59 @@ static NSArray *OWFilterGroups(NSArray *groups) {
     return kept.count == groups.count ? groups : kept;
 }
 
-static BOOL OWPosterController(UIViewController *controller) {
+static BOOL OWPosterName(UIViewController *controller, int depth) {
+    if (!controller || depth > 4) return NO;
     NSString *name = NSStringFromClass(controller.class);
-    if (![name containsString:@"Poster"] && ![name containsString:@"MeCardSharing"]) return NO;
+    if ([name containsString:@"Poster"] || [name containsString:@"MeCardSharing"]) return YES;
+    if ([controller isKindOfClass:UINavigationController.class])
+        for (UIViewController *child in ((UINavigationController *)controller).viewControllers)
+            if (OWPosterName(child, depth + 1)) return YES;
+    for (UIViewController *child in controller.childViewControllers)
+        if (OWPosterName(child, depth + 1)) return YES;
+    return NO;
+}
+
+static BOOL OWPosterController(UIViewController *controller) {
+    if (!OWPosterName(controller, 0)) return NO;
     OWPhoneMark(OWPhonePoster);
     return YES;
+}
+
+// Линии границ разделов карточки — на всю ширину, как в 13.4.1
+static void OWSectionLines(UITableView *table) {
+    static const NSInteger kTag = 0x0F15;
+    if (table.numberOfSections > 40) return;
+    CGFloat line = 1.0 / UIScreen.mainScreen.scale;
+    NSMutableArray *edges = [NSMutableArray array];
+    for (NSInteger section = 0; section < table.numberOfSections; section++) {
+        NSInteger rows = [table numberOfRowsInSection:section];
+        if (rows < 1) continue;
+        CGRect first = [table rectForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:section]];
+        CGRect last = [table rectForRowAtIndexPath:[NSIndexPath indexPathForRow:rows - 1 inSection:section]];
+        [edges addObject:@(first.origin.y)];
+        [edges addObject:@(CGRectGetMaxY(last) - line)];
+    }
+    NSMutableArray *views = [NSMutableArray array];
+    for (UIView *view in table.subviews)
+        if (view.tag == kTag) [views addObject:view];
+    // лишние перестраиваются только при смене числа разделов, чтобы не вызывать новую раскладку
+    while (views.count > edges.count) {
+        [views.lastObject removeFromSuperview];
+        [views removeLastObject];
+    }
+    while (views.count < edges.count) {
+        UIView *view = [UIView new];
+        view.tag = kTag;
+        view.userInteractionEnabled = NO;
+        view.backgroundColor = UIColor.separatorColor;
+        [table addSubview:view];
+        [views addObject:view];
+    }
+    for (NSUInteger i = 0; i < edges.count; i++) {
+        CGRect frame = CGRectMake(0, [edges[i] doubleValue], table.bounds.size.width, line);
+        if (!CGRectEqualToRect(((UIView *)views[i]).frame, frame)) ((UIView *)views[i]).frame = frame;
+    }
+    OWPhoneMark(OWPhoneLines);
 }
 
 %group OWPhoneCardRows
@@ -232,6 +280,20 @@ static BOOL OWPosterController(UIViewController *controller) {
 - (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(long long)section {
     CGFloat height = %orig;
     // между шапкой и первым разделом в 13.4.1 нет чёрной полосы
+    if (section == 0) { OWPhoneMark(OWPhoneBand); return 0.001; }
+    return height;
+}
+%end
+%hook CNContactView
+- (void)layoutSubviews {
+    %orig;
+    if (self.sectionHeaderTopPadding != 0) self.sectionHeaderTopPadding = 0;
+    OWSectionLines(self);
+}
+%end
+%hook CNContactContentDisplayViewController
+- (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(long long)section {
+    CGFloat height = %orig;
     if (section == 0) { OWPhoneMark(OWPhoneBand); return 0.001; }
     return height;
 }
@@ -610,7 +672,7 @@ static void OWCallStart(void) {
     }
     dlopen("/System/Library/Frameworks/ContactsUI.framework/ContactsUI", RTLD_NOW);
     if (NSClassFromString(@"CNContactStyle")) %init(OWPhoneCardStyle);
-    if (NSClassFromString(@"CNContactContentViewController") && NSClassFromString(@"CNContactContentUnitaryViewController")) %init(OWPhoneCardRows);
+    if (NSClassFromString(@"CNContactContentViewController") && NSClassFromString(@"CNContactContentUnitaryViewController") && NSClassFromString(@"CNContactContentDisplayViewController") && NSClassFromString(@"CNContactView")) %init(OWPhoneCardRows);
     %init(OWPhoneStrings);
     if (NSClassFromString(@"CNAccountsAndGroupsViewController")) %init(OWPhoneGroups);
     if (NSClassFromString(@"CNActionView") && NSClassFromString(@"CNActionsView")) %init(OWPhoneButtonStyle);
