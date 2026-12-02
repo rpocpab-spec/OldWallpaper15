@@ -6861,3 +6861,42 @@ jobs:
             { echo "### otool $b"; echo '~~~'; python3 ana.py $b apps/$b; echo '~~~'; } | head -c 300000 >> "$GITHUB_STEP_SUMMARY"
           done
           true
+      - name: cls17
+        if: always()
+        run: |
+          set +e; set -u
+          cd w
+          python3 - <<'PY' > cls.txt
+          import re
+          t = open('InCallService.h').read()
+          want = ['PHAudioCallViewController', 'PHAudioCallBackgroundGradientViewController', 'PHBackgroundGradientBlurView', '_TtC13InCallService35PHContactWallpaperSensitiveBlurView', 'PHInCallRootViewController', 'PHCallViewController', 'BackdropView']
+          syms = []
+          for c in want:
+              m = re.search(r'^@interface ' + re.escape(c) + r' .*?^@end', t, re.S | re.M)
+              if not m:
+                  print('## missing', c)
+                  continue
+              print(m.group(0)[:9000])
+              for l in m.group(0).split('\n'):
+                  mm = re.match(r'^- \([^)]*\)(\w+)(.*);', l.strip())
+                  if not mm: continue
+                  sel = mm.group(1) + (':' if mm.group(2).strip() else '')
+                  rest = re.findall(r'\s(\w+):\(', mm.group(2))
+                  if rest: sel = mm.group(1) + ':' + ':'.join(rest) + ':'
+                  if re.search(r'ackground|radient|lur|oster|allpaper|viewDid|viewWill|layout|loadView|initWith|setCall|addDefault|removeDefault|backdrop|Backdrop|canShow', sel):
+                      syms.append('-[%s %s]' % (c, sel))
+          open('syms.txt', 'w').write('\n'.join(syms[:60]))
+          PY
+          {
+            echo "### cls17"; echo '~~~'
+            cat cls.txt | cut -c1-200
+            echo "##### disass help"
+            ipsw macho disass --help 2>&1 | head -40
+            echo "##### symbols"; cat syms.txt
+            while IFS= read -r s; do
+              echo "##### $s"
+              ipsw macho disass apps/InCallService --symbol "$s" < /dev/null 2>&1 | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev 'objc_(retain|release|autorelease)|^(stp|ldp|pacibsp|retab)' | head -90 | cut -c1-170
+            done < syms.txt
+            echo '~~~'
+          } | head -c 700000 >> "$GITHUB_STEP_SUMMARY"
+          true
