@@ -380,6 +380,12 @@ static void OWHeaderRestyle(UIView *header) {
 - (void)layoutSubviews {
     OWHeaderRestyle((UIView *)self);
     %orig;
+    // iOS 17.4.1 задаёт текст заголовка через UIListContentConfiguration уже после раскладки
+    __weak UIView *weak = (UIView *)self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIView *header = weak;
+        if (header) OWHeaderRestyle(header);
+    });
 }
 %end
 %end
