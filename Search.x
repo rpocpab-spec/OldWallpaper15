@@ -22,7 +22,7 @@ static uint64_t sSearchFlags;
 enum {
     OWSearchLoaded = 1, OWSearchGaveUp = 2, OWSearchFieldClass = 4, OWSearchHooked = 8,
     OWSearchInit = 16, OWSearchMoved = 32, OWSearchNoConstraint = 64, OWSearchAppeared = 128,
-    OWSearchFieldVisible = 256,
+    OWSearchFieldVisible = 256, OWSearchHeaderHit = 512, OWSearchHeaderRestyled = 1024,
 };
 
 // След по шагам и защита от падения: отметки пишутся в настройки Spotlight и переживают его
@@ -348,6 +348,7 @@ static void OWHeaderInsets(id label, CGFloat top, CGFloat bottom) {
 }
 
 static void OWHeaderRestyle(UIView *header) {
+    OWSearchMark(OWSearchHeaderHit);
     id inset = OWHeaderGet(header, @"shouldUseInsetRoundedSections");
     SEL flag = NSSelectorFromString(@"shouldUseInsetRoundedSections");
     if ([header respondsToSelector:flag] && ((BOOL (*)(id, SEL))objc_msgSend)(header, flag)) return;
@@ -366,17 +367,16 @@ static void OWHeaderRestyle(UIView *header) {
         changed = YES;
     }
     if (!changed) return;
+    OWSearchMark(OWSearchHeaderRestyled);
     OWHeaderInsets(title, 19.5, 8);
     OWHeaderInsets(buttonTitle, 11.5, 0);
     [header setNeedsLayout];
 }
 
 %group OWSearchHeaders
-%hook SearchUITableHeaderView
-- (void)updateWithSection:(id)section isExpanded:(BOOL)expanded usesInsetRoundedSection:(BOOL)rounded {
-    %orig;
-    OWHeaderRestyle((UIView *)self);
-}
+// В iOS 17.4.1 заголовок раздела («Siri Suggestions») — общий класс SearchUITableHeaderViewShared:
+// его используют и таблица, и коллекция
+%hook SearchUITableHeaderViewShared
 - (void)layoutSubviews {
     OWHeaderRestyle((UIView *)self);
     %orig;
@@ -419,5 +419,5 @@ static void OWHeaderRestyle(UIView *header) {
     OWSearchMark(OWSearchFieldClass | OWSearchHooked);
     %init(OWSearch);
     dlopen("/System/Library/PrivateFrameworks/SearchUI.framework/SearchUI", RTLD_NOW);
-    if (NSClassFromString(@"SearchUITableHeaderView")) %init(OWSearchHeaders);
+    if (NSClassFromString(@"SearchUITableHeaderViewShared")) %init(OWSearchHeaders);
 }
