@@ -1,6 +1,6 @@
 Package: com.local.oldwallpaper15
 Name: OldWallpaper13
-Version: 2.3
+Version: 2.4
 Architecture: iphoneos-arm64
 Description: Экран «Обои» как в iOS 13 для iOS 17 (экспериментальная версия)
 Maintainer: local
