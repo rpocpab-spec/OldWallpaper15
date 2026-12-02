@@ -6421,14 +6421,46 @@ jobs:
           pats = {'InCallService': (r'PHInCall|PHAudioCall|PHCallView|PHVideoCall|PHBackground|PHStatusBar|PHBackdrop', r'setBackgroundStyle|setCallForBackgroundImage|blursBackground|updateBackground|viewDidLoad|iewDidLayout|iewWillLayout|_ensure|setWallpaperTunnelActive|initWith|layoutSubviews|backgroundEffect|backgroundImage|setBlur|Backdrop|backdrop|Blur|blur'),
                   'MobilePhone': (r'Recents|PHContact|MPRecents|NavigationController|PHNav|PHApp|PHTab|MPApp|MobilePhone', r'viewWillAppear|viewDidLoad|navigationItem|setupNav|updateNav|[eE]dit|[cC]lear|egment|leftBar|rightBar|titleView|_update|setEditing|[bB]ackButton|[bB]ar[A-Z]|[tT]ranslucent|[aA]ppearance|[bB]ackground|[sS]eparator|[tT]ableView:viewFor|didFinishLaunching')}[name]
           cls_re, m_re = pats
+          import subprocess
+          def read_strings():
+              out = {}
+              try:
+                  lt = open('l.txt').read().split('\n')
+                  data = open(sys.argv[2], 'rb').read()
+                  sec = {}
+                  cur = {}
+                  for l in lt:
+                      l = l.strip()
+                      if l.startswith('sectname'): cur = {'n': l.split()[1]}
+                      elif l.startswith('addr') and cur is not None and 'n' in cur: cur['a'] = int(l.split()[1], 16)
+                      elif l.startswith('size') and 'n' in cur and 'a' in cur: cur['s'] = int(l.split()[1], 16)
+                      elif l.startswith('offset') and 'n' in cur and 's' in cur:
+                          cur['o'] = int(l.split()[1]); sec[cur['n']] = cur; cur = {}
+                  for nm in ('__objc_methname', '__objc_classname'):
+                      if nm in sec:
+                          c = sec[nm]; b = data[c['o']:c['o'] + c['s']]; p = 0
+                          while p < len(b):
+                              e = b.find(b'\0', p)
+                              if e < 0: break
+                              out[c['a'] + p] = b[p:e].decode('latin1'); p = e + 1
+              except Exception as ex:
+                  print('strings error', ex)
+              return out
+          strs = read_strings()
+          clsname = {}
           ov = open('ov.txt').read().split('\n')
-          cur = None; pend = None; methods = []; refs = {}; sect = None
+          cur = None; caddr = 0; pend = None; methods = []; refs = {}; raw = []; sect = None
           for l in ov:
               m = re.match(r'^Contents of \((\S+)\) section', l)
               if m: sect = m.group(1); continue
               if sect == '__DATA_CONST,__objc_classlist':
+                  m = re.match(r'^[0-9a-f]{16} (0x[0-9a-f]+)$', l)
+                  if m: caddr = int(m.group(1), 16); continue
                   m = re.match(r'^ {8}name\s+0x[0-9a-f]+ (\S+)$', l)
-                  if m: cur = m.group(1); continue
+                  if m:
+                      cur = m.group(1)
+                      clsname[caddr] = cur
+                      continue
                   m = re.match(r'^ {12}name\s+0x[0-9a-f]+ (\S+)$', l)
                   if m: pend = m.group(1); continue
                   m = re.match(r'^ {12}imp\s+(0x[0-9a-f]+)', l)
@@ -6436,8 +6468,15 @@ jobs:
                       methods.append((cur, pend, int(m.group(1), 16))); pend = None
               elif sect in ('__DATA,__objc_selrefs', '__DATA,__objc_classrefs', '__DATA,__objc_superrefs'):
                   m = re.match(r'^([0-9a-f]{16}) (.*)$', l)
-                  if m: refs[int(m.group(1), 16)] = (m.group(2).split() or [''])[-1]
+                  if m:
+                      toks = m.group(2).split()
+                      ptr = next((int(t, 16) for t in toks if re.match(r'^0x[0-9a-f]+$', t)), None)
+                      nm = toks[-1] if toks and not re.match(r'^0x[0-9a-f]+$', toks[-1]) else None
+                      if nm is None and ptr is not None: nm = strs.get(ptr) or clsname.get(ptr)
+                      raw.append(l)
+                      if nm: refs[int(m.group(1), 16)] = nm
           sel = [x for x in methods if re.search(cls_re, x[0])]
+          print('## raw refs sample', raw[:3], raw[-2:], 'strs', len(strs))
           print('## all classes', len(set(x[0] for x in methods)), 'methods', len(methods), 'refs', len(refs))
           print('## selected classes', len(set(x[0] for x in sel)), 'methods', len(sel))
           by = collections.OrderedDict()
