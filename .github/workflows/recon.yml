@@ -5679,7 +5679,7 @@ jobs:
           } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
           true
       - name: contacts ui 2
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -5734,6 +5734,65 @@ jobs:
                 pick '^[-+]\[CNContactContent[A-Za-z]* [^]]*(buildGroups|[Gg]roupsFor|displayGroups|rebuildGroups|reloadDataPreservingChanges|setupGroups|updateGroups|_groups|allGroups|cardGroups|loadGroups|groupsWith|makeGroups|generateGroups)' | clean | head -c 120000
                 echo "-- monogram bodies"
                 pick '^[-+]\[[A-Za-z]*(Monogram|Placeholder|Likeness|Initials)[A-Za-z]*(\([A-Za-z]+\))? ' | clean | head -c 200000
+              done
+            done
+            echo '~~~'
+          } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
+          true
+      - name: contacts ui 3
+        if: always()
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          python3 - <<'PY'
+          s = open('annotate.py').read()
+          a = s.index("f = open(sys.argv[1], 'rb')")
+          b = s.index("def sext")
+          new = """import glob
+          maps = []
+          for path in sorted(glob.glob(sys.argv[1] + '*')):
+              if path.endswith(('.map', '.symbols', '.atlas')):
+                  continue
+              h = open(path, 'rb')
+              head = h.read(32)
+              if not head.startswith(b'dyld_v1'):
+                  continue
+              off, count = struct.unpack_from('<II', head, 16)
+              h.seek(off)
+              for _ in range(count):
+                  a, size, fo = struct.unpack('<QQQ', h.read(24))
+                  h.read(8)
+                  maps.append((a, size, fo, h))
+          def read(addr, n):
+              for a, size, fo, h in maps:
+                  if a <= addr and addr + n <= a + size:
+                      h.seek(fo + addr - a)
+                      return h.read(n)
+          """
+          open('annotate.py', 'w').write(s[:a] + new + s[b:])
+          PY
+          pick() { awk -v k="$1" '/^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$/ {f=($0 ~ k)} f' img.s; }
+          clean() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -E ' ; |^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$|\bfmov|mov w[0-9]+, #' | grep -Ev 'objc_(retain|release|autorelease|claim|unsafe)|stack_chk|os_log|__got|OBJC_CLASSLIST|block_descriptor' | cut -c1-170; }
+          {
+            echo "### contacts ui 3 ${{ matrix.ios }}"; echo '~~~'
+            for fw in ContactsUICore ContactsUI; do
+              for dir in /System/Library/Frameworks /System/Library/PrivateFrameworks; do
+                f=$dir/$fw.framework/$fw
+                ipsw dyld disass "$D" --image $f < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s
+                n=$(wc -l < img.s)
+                [ "$n" -gt 10 ] || continue
+                echo "##### $f $n"
+                if [ "$fw" = ContactsUICore ]; then
+                  echo "-- monogram render"
+                  pick '(_CNUILikenessRenderer|CNUIPlaceholderProviderFactory|CNUIPRLikenessPlaceholderProvider|CNUIPRLikenessLookup basicMonogram|CNUIPRLikenessLookup silhouette|CNUILikenessRenderer )' | clean | head -c 330000
+                else
+                  echo "-- group order"
+                  pick '(CNContactContentViewController|CNContactContentUnitaryViewController|CNContactContentDisplayViewController) (_loadDisplayGroups|_displayGroupsForKeys|_loadPropertyGroups|_propertyGroupsForKeys|_cardGroups|_loadActionGroups|_loadCardGroups|loadDisplayGroups|reloadDataPreservingChanges)' | clean | head -c 200000
+                  echo "-- group order block invokes"
+                  pick '(_displayGroupsForKeys|_loadDisplayGroups|_propertyGroupsForKeys)[]]_block_invoke' | clean | head -c 100000
+                  echo "-- actions group"
+                  pick '(CNContactContentViewController|CNContactContentUnitaryViewController) (_addActions|_reloadActions|actionsGroup|cardActionsGroup|_actionsGroup|addActionsGroup|_loadActionsGroup)' | clean | head -c 100000
+                fi
               done
             done
             echo '~~~'
