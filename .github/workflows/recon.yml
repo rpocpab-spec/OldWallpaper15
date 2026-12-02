@@ -5947,7 +5947,7 @@ jobs:
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
       - name: separators
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -6254,6 +6254,19 @@ jobs:
             echo "##### font map"
             awk '/^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$/ {fn=$0} /__got\._UIFont(TextStyle|Weight)/ {sub(/^.*; /,""); print fn " -> " $0}' img.s | grep -E 'SearchUI(AppIcon|Table|ResultTable|Card|Section|Background)' | grep -Ev 'Test|Debug' | sort -u | head -200
           } | head -c 700000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### spotlightlayout ${{ matrix.ios }}"; echo '~~~'
+            f=/System/Library/PrivateFrameworks/SearchUI.framework/SearchUI
+            ipsw dyld disass "$D" --image $f < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s
+            ipsw class-dump "$D" $f < /dev/null > cd.h 2>/dev/null
+            for c in SearchUICollectionViewLayoutConfiguration SearchUICollectionViewLayout SearchUICollectionViewCell SearchUIResultsCollectionViewController SearchUICollectionViewController SearchUISectionModel SearchUILeadingTrailingSectionModel SearchUIHorizontallyScrollingSectionModel SearchUIGridSectionModel SearchUITableViewCell SearchUITableViewController SearchUIAppIconsRowView SearchUIAppIconCardSectionView SearchUIBackgroundColorUtilities; do
+              echo "##### interface $c"
+              awk -v c="$c" '$0 ~ "^@interface "c" " || $0 ~ "^@interface "c"$" {f=1} f {print} /^@end/ {if (f) exit}' cd.h | cut -c1-200 | head -120
+            done
+            echo "##### layout bodies"
+            pick '(SearchUICollectionViewLayout[A-Za-z]* (init|initWith|layoutSectionFor|sectionLayout|section[A-Za-z]*|listSection|insets|contentInsets|cornerRadius|interGroupSpacing|headerItem|boundarySupplementary|configuration|layoutForSection|_?create[A-Za-z]*)|SearchUICollectionViewLayoutConfiguration [a-zA-Z]*|SearchUIResultsCollectionViewController (viewDidLoad|collectionView:|listConfiguration|setupCollectionView|createLayout|layout[A-Za-z]*)|SearchUICollectionViewController (viewDidLoad|createLayout|layout[A-Za-z]*|listConfiguration))' | rawu | head -c 260000
+          } | head -c 800000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
 
