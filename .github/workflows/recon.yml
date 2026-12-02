@@ -6211,7 +6211,12 @@ jobs:
           for b in MobilePhone InCallService; do ipsw class-dump apps/$b > $b.h 2>$b.err; [ -s $b.h ] || ipsw class-dump --arch arm64e apps/$b > $b.h 2>$b.err; wc -l $b.h; head -3 $b.err; done
           {
             echo "### apps 13.4.1"; echo '~~~'
-            cat dbg.txt; wc -l MobilePhone.h InCallService.h; head -5 MobilePhone.err InCallService.err
+            cat dbg.txt | tail -4; grep -c '^@interface' MobilePhone.h InCallService.h
+            echo "##### head MobilePhone.h"; sed -n 1,40p MobilePhone.h | cut -c1-140
+            for b in MobilePhone InCallService; do
+              echo "##### strings $b"
+              strings -a apps/$b | grep -iE 'Recents|Segment|Background|Blur|Backdrop|Wallpaper|Gradient|Select|setEditing|editButton|rightBarButton|leftBarButton|titleView|separator' | grep -vE '^_?OBJC_|^\$' | sort -u | head -250
+            done
             for b in MobilePhone InCallService; do
               echo "##### $b classes"
               grep -E '^@interface' $b.h | grep -iE 'Recents|Segment|Background|Blur|Backdrop|Wallpaper|AudioCallView|RootView' | cut -c1-140 | head -60
