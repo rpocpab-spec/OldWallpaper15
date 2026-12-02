@@ -686,10 +686,14 @@ static void OWCallStart(void) {
     sCallFlags = 0;
     OWCallMark(OWCallLoaded);
     NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
-    // страховка: два запуска подряд короче десяти секунд — экран вызова остаётся системным
+    // страховка: два запуска подряд короче двух секунд — один запуск экран вызова остаётся системным
     NSInteger pending = [store integerForKey:kOWCallPending];
     if (pending >= 2) {
+        // этот запуск остаётся системным, но счётчик сбрасывается: иначе старый экран звонка пропал бы
+        // насовсем после двух коротких звонков подряд (отклонённых или пропущенных)
         OWCallMark(OWCallOff);
+        [store setInteger:0 forKey:kOWCallPending];
+        [store synchronize];
         return;
     }
     dlopen("/System/Library/PrivateFrameworks/ConversationKit.framework/ConversationKit", RTLD_NOW);
@@ -697,7 +701,7 @@ static void OWCallStart(void) {
     OWCallMark(OWCallClass);
     [store setInteger:pending + 1 forKey:kOWCallPending];
     [store synchronize];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         [NSUserDefaults.standardUserDefaults setInteger:0 forKey:kOWCallPending];
     });
     %init(OWInCall);
