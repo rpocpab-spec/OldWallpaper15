@@ -6418,7 +6418,7 @@ jobs:
           cat > ana.py <<'PY'
           import re, sys, collections
           name = sys.argv[1]
-          pats = {'InCallService': (r'PHInCall|PHAudioCall|PHCallView|PHVideoCall|PHBackground|PHStatusBar|PHBackdrop', r'setBackgroundStyle|setCallForBackgroundImage|blursBackground|updateBackground|viewDidLoad|iewDidLayout|iewWillLayout|_ensure|setWallpaperTunnelActive|initWith|layoutSubviews|backgroundEffect|backgroundImage|setBlur|Backdrop|backdrop|Blur|blur'),
+          pats = {'InCallService': (r'PHInCall|PHAudioCall|PHCallView|PHVideoCall|PHBackground|PHStatusBar|PHBackdrop', r'setBackgroundStyle|setCallForBackgroundImage|blursBackground|updateBackground|viewDidLoad|loadView|_apply|onstraints|setup|Setup|_create|_configure|_update|animat|setCurrentState|iewDidLayout|iewWillLayout|_ensure|setWallpaperTunnelActive|initWith|layoutSubviews|backgroundEffect|backgroundImage|setBlur|Backdrop|backdrop|Blur|blur'),
                   'MobilePhone': (r'Recents|PHContact|MPRecents|NavigationController|PHNav|PHApp|PHTab|MPApp|MobilePhone', r'viewWillAppear|viewDidLoad|navigationItem|setupNav|updateNav|[eE]dit|[cC]lear|egment|leftBar|rightBar|titleView|_update|setEditing|[bB]ackButton|[bB]ar[A-Z]|[tT]ranslucent|[aA]ppearance|[bB]ackground|[sS]eparator|[tT]ableView:viewFor|didFinishLaunching')}[name]
           cls_re, m_re = pats
           import subprocess
@@ -6515,6 +6515,10 @@ jobs:
                   mm = re.match(r'ldr\s+x\d+, \[(x\d+)(?:, #(0x[0-9a-f]+))?\]', l)
                   if mm and mm.group(1) in pages:
                       r = refs.get(pages[mm.group(1)] + int(mm.group(2) or '0', 16))
+                      if r: l += ' ; ' + r
+                  mm = re.match(r'ldr\s+x\d+, #(-?0x[0-9a-f]+)', l)
+                  if mm:
+                      r = refs.get(int(m.group(1), 16) + int(mm.group(1), 16))
                       if r: l += ' ; ' + r
                   if re.match(r'(stp|ldp|pacibsp|autibsp|retab|ret$)', l) or 'objc_retain' in l or 'objc_release' in l or 'autorelease' in l: continue
                   out.append(l[:170])
