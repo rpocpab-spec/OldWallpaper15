@@ -18,7 +18,7 @@ enum { OWPhoneLoaded = 1, OWPhoneTable = 2, OWPhoneList = 4, OWPhoneCard = 8, OW
 // экран вызова живёт в отдельной программе, у него своё состояние
 static const char *kOWCallState = "com.local.oldwallpaper15.incall";
 static int sCallToken = NOTIFY_TOKEN_INVALID;
-enum { OWCallLoaded = 1, OWCallClass = 2, OWCallAsked = 4, OWCallOff = 8, OWCallGlyphs = 16 };
+enum { OWCallLoaded = 1, OWCallClass = 2, OWCallAsked = 4, OWCallOff = 8, OWCallGlyphs = 16, OWCallVC = 32, OWCallBackdropBuilt = 64 };
 static uint64_t sCallFlags;
 static NSString *const kOWCallPending = @"OWCallPending199";
 
@@ -669,6 +669,7 @@ static void OWCallBackdrop(UIViewController *controller) {
         blur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         [backdrop addSubview:blur];
         [root insertSubview:backdrop atIndex:0];
+        OWCallMark(OWCallBackdropBuilt);
     }
     if (!CGRectEqualToRect(backdrop.frame, root.bounds)) backdrop.frame = root.bounds;
     if (root.subviews.firstObject != backdrop) [root sendSubviewToBack:backdrop];
@@ -708,7 +709,7 @@ static void OWCallStart(void) {
         [NSUserDefaults.standardUserDefaults setInteger:0 forKey:kOWCallPending];
     });
     %init(OWInCall);
-    if (NSClassFromString(@"PHAudioCallViewController")) %init(OWCallBackground);
+    if (NSClassFromString(@"PHAudioCallViewController")) { OWCallMark(OWCallVC); %init(OWCallBackground); }
     if (NSClassFromString(@"PHAudioCallControlsViewController") &&
         [UIImage respondsToSelector:NSSelectorFromString(@"tpHierarchicalImageForSymbolType:pointSize:")])
         %init(OWCallGlyphImages);
