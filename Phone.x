@@ -654,7 +654,8 @@ static void OWCallHideGradients(UIView *root, UIView *keep, CGSize size, int dep
         // iOS 17.4.1: фон рисуют PHBackgroundGradientBlurView (дочерний экран PHAudioCallBackgroundGradientViewController)
         // и PHContactWallpaperSensitiveBlurView (обои контакта)
         if ([name containsString:@"BackgroundGradient"] || [name containsString:@"WallpaperSensitive"]) view.hidden = YES;
-        else if (big && ([name containsString:@"Gradient"] || [name hasSuffix:@"BackgroundView"])) view.hidden = YES;
+        else if (big && ([name containsString:@"Gradient"] || [name containsString:@"Background"] || [name containsString:@"Wallpaper"]
+                         || [name containsString:@"Poster"] || [name containsString:@"Backdrop"])) view.hidden = YES;
         else if (depth > 0) OWCallHideGradients(view, keep, size, depth - 1);
     }
 }
@@ -680,7 +681,7 @@ static void OWCallBackdropView(UIView *root) {
     }
     if (!CGRectEqualToRect(backdrop.frame, root.bounds)) backdrop.frame = root.bounds;
     if (root.subviews.firstObject != backdrop) [root sendSubviewToBack:backdrop];
-    OWCallHideGradients(root, backdrop, root.bounds.size, 6);
+    OWCallHideGradients(root, backdrop, root.bounds.size, 10);
 }
 
 static void OWCallBackdrop(UIViewController *controller) {
@@ -692,6 +693,17 @@ static void OWCallBackdrop(UIViewController *controller) {
 - (void)viewDidLayoutSubviews {
     %orig;
     OWCallBackdrop((UIViewController *)self);
+}
+%end
+// любой экран звонка (классы PH*, CNK*) на весь экран: хук на конкретный класс не срабатывал
+%hook UIViewController
+- (void)viewDidLayoutSubviews {
+    %orig;
+    NSString *name = NSStringFromClass(self.class);
+    if (([name hasPrefix:@"PH"] || [name hasPrefix:@"CNK"]) && self.isViewLoaded
+        && self.view.bounds.size.width >= UIScreen.mainScreen.bounds.size.width * 0.9
+        && self.view.bounds.size.height >= UIScreen.mainScreen.bounds.size.height * 0.5)
+        OWCallBackdropView(self.view);
 }
 %end
 // корневой вид экрана вызова: туда iOS 17.4.1 кладёт и градиент, и обои контакта
