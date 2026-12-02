@@ -438,7 +438,7 @@ static void OWWriteReport(void) {
     sOWReady = YES;
     OWCopyIcons(YES);
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"OW15 1.9.10 SB, iOS %@\n", UIDevice.currentDevice.systemVersion];
+    [out appendFormat:@"OW15 2.0 SB, iOS %@\n", UIDevice.currentDevice.systemVersion];
     [out appendFormat:@"lockImg=%d homeImg=%d lockShown=%d\n", sOWLock != nil, sOWHome != nil, sOWLockShown];
     [out appendFormat:@"dim=%d night=%d bubblesLock=%d bubblesHome=%d\n", sOWDim, OWSystemDark(), sOWLockBokeh != nil, sOWHomeBokeh != nil];
     [out appendFormat:@"tiltLock=%d tiltHome=%d icons=%ld\n", sOWLockTilt, sOWHomeTilt, (long)sOWIcons];
@@ -473,6 +473,23 @@ static NSString *OWReadText(NSString *name) {
     return [NSString stringWithContentsOfFile:[kOWDir stringByAppendingPathComponent:name] encoding:NSUTF8StringEncoding error:nil];
 }
 
+// Экран звонка работает в песочнице и не читает папку твика: уменьшенная копия обоев передаётся
+// через общий домен настроек (его читает InCallService)
+static void OWPublishCall(UIImage *image, NSString *key) {
+    NSData *data = nil;
+    if (image && image.size.width > 0) {
+        CGFloat scale = MIN(1.0, 360.0 / image.size.width);
+        CGSize size = CGSizeMake(floor(image.size.width * scale), floor(image.size.height * scale));
+        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size];
+        UIImage *small = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+            [image drawInRect:CGRectMake(0, 0, size.width, size.height)];
+        }];
+        data = UIImageJPEGRepresentation(small, 0.7);
+    }
+    CFPreferencesSetAppValue((__bridge CFStringRef)key, (__bridge CFPropertyListRef)data, CFSTR("com.local.oldwallpaper15.call"));
+    CFPreferencesAppSynchronize(CFSTR("com.local.oldwallpaper15.call"));
+}
+
 static void OWReload(void) {
     OWCopyIcons(NO);
     sOWLockTilt = [NSFileManager.defaultManager fileExistsAtPath:[kOWDir stringByAppendingPathComponent:@"Lock.perspective"]];
@@ -491,6 +508,8 @@ static void OWReload(void) {
     sOWNight = OWSystemDark();
     sOWLock = [UIImage imageWithContentsOfFile:[kOWDir stringByAppendingPathComponent:@"Lock.jpg"]];
     sOWHome = [UIImage imageWithContentsOfFile:[kOWDir stringByAppendingPathComponent:@"Home.jpg"]];
+    OWPublishCall(sOWLock, @"Lock");
+    OWPublishCall(sOWHome, @"Home");
     [NSNotificationCenter.defaultCenter postNotificationName:kOWUpdate object:nil];
 }
 
