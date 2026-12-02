@@ -261,6 +261,25 @@ static void OWSectionLines(UITableView *table) {
     OWPhoneMark(OWPhoneLines);
 }
 
+// закреплённая шапка при прокрутке: iOS 17 кладёт под неё градиент и размытие; в 13.4.1 их нет
+static void OWKillHeaderBackdrop(UIView *view, UIView *except, int depth) {
+    if (!view) return;
+    for (UIView *sub in view.subviews) {
+        if (sub == except) continue;
+        NSString *name = NSStringFromClass(sub.class);
+        if ([name containsString:@"Action"] || [name containsString:@"Button"] || [name containsString:@"Photo"]
+            || [name containsString:@"Bar"]) continue;
+        if (!sub.hidden && ([sub isKindOfClass:UIVisualEffectView.class] || [sub.layer isKindOfClass:CAGradientLayer.class])) {
+            sub.hidden = YES;
+            OWPhoneMark(OWPhoneHeader);
+            continue;
+        }
+        for (CALayer *layer in sub.layer.sublayers)
+            if ([layer isKindOfClass:CAGradientLayer.class] && !layer.hidden) { layer.hidden = YES; OWPhoneMark(OWPhoneHeader); }
+        if (depth > 0) OWKillHeaderBackdrop(sub, except, depth - 1);
+    }
+}
+
 %group OWPhoneCardRows
 %hook CNContactContentViewController
 - (BOOL)showsSharedProfile { return NO; }
@@ -278,6 +297,7 @@ static void OWSectionLines(UITableView *table) {
     UITableView *tv = (UITableView *)self;
     if (tv.sectionHeaderTopPadding != 0) tv.sectionHeaderTopPadding = 0;
     OWSectionLines(tv);
+    OWKillHeaderBackdrop(tv.superview, tv, 5);
 }
 %end
 %hook CNContactContentDisplayViewController
@@ -409,7 +429,8 @@ static void OWInstallGroups(UIViewController *owner) {
         names = @{@"Lists": @"Groups", @"Add List": @"Add Group", @"New List": @"New Group",
                   @"Delete List": @"Delete Group", @"Rename List": @"Rename Group", @"List Name": @"Group Name",
                   @"Add to List": @"Add to Group", @"Add to List\u2026": @"Add to Group\u2026",
-                  @"Remove from List": @"Remove from Group", @"New List\u2026": @"New Group\u2026"};
+                  @"Remove from List": @"Remove from Group", @"New List\u2026": @"New Group\u2026",
+                  @"Block Caller": @"Block this Caller"};
     });
     if (self != contactsUI) return result;
     NSString *old = names[result];
@@ -1017,6 +1038,8 @@ static BOOL OWWhiteColor(UIColor *color) {
 
 static void OWFixHeaderText(UIView *view, int depth) {
     for (UIView *sub in view.subviews) {
+        // подписи под кнопками действий (message, call, video, mail) красит сам экран карточки
+        if ([NSStringFromClass(sub.class) containsString:@"Action"]) continue;
         if ([sub isKindOfClass:UILabel.class]) {
             UILabel *label = (UILabel *)sub;
             if (OWWhiteColor(label.textColor)) label.textColor = UIColor.labelColor;
@@ -1099,29 +1122,53 @@ static BOOL OWHidePlatter(UIView *button, UIView *view, int depth) {
     return hid;
 }
 
+// текст кнопок панели на плашке белый; без плашки он должен быть синим, как в 13.4.1
+static void OWTintBarLabels(UIView *view, int depth) {
+    for (UIView *sub in view.subviews) {
+        if ([sub isKindOfClass:UILabel.class] && OWWhiteColor(((UILabel *)sub).textColor))
+            ((UILabel *)sub).textColor = UIColor.systemBlueColor;
+        if (depth > 0) OWTintBarLabels(sub, depth - 1);
+    }
+}
+
 %group OWPhonePlatterImages
 %hook _UIButtonBarButton
 - (void)layoutSubviews {
     %orig;
     UIView *me = (UIView *)self;
     if (OWHidePlatter(me, me, 3)) OWPhoneMark(OWPhonePods);
+    OWTintBarLabels(me, 3);
 }
 %end
 %end
 
 // на карточке с пользовательской кнопкой «назад» оставляем обычную стрелку с названием предыдущего экрана
+static void OWCardBack(UIViewController *me) {
+    UINavigationController *nav = me.navigationController;
+    if (!nav || nav.viewControllers.count < 2 || me.isEditing) return;
+    NSMutableArray *items = [NSMutableArray arrayWithObject:me.navigationItem];
+    if (me.parentViewController) [items addObject:me.parentViewController.navigationItem];
+    for (UINavigationItem *item in items) {
+        if (item.leftBarButtonItem) item.leftBarButtonItem = nil;
+        if (item.hidesBackButton) item.hidesBackButton = NO;
+        if (item.leftItemsSupplementBackButton) item.leftItemsSupplementBackButton = NO;
+    }
+    OWPhoneMark(OWPhonePods);
+}
+
 %group OWPhoneCardBack
 %hook CNContactViewController
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
-    UIViewController *me = (UIViewController *)self;
-    UINavigationController *nav = me.navigationController;
-    if (nav && nav.viewControllers.count > 1 && !me.isEditing && me.navigationItem.leftBarButtonItem) {
-        me.navigationItem.leftBarButtonItem = nil;
-        me.navigationItem.hidesBackButton = NO;
-        me.navigationItem.leftItemsSupplementBackButton = NO;
-        OWPhoneMark(OWPhonePods);
-    }
+    OWCardBack((UIViewController *)self);
+}
+- (void)configureNavigationItem:(id)item {
+    %orig;
+    OWCardBack((UIViewController *)self);
+}
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    OWCardBack((UIViewController *)self);
 }
 %end
 %end
