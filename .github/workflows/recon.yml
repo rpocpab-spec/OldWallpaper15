@@ -6449,7 +6449,7 @@ jobs:
           strs = read_strings()
           clsname = {}
           ov = open('ov.txt').read().split('\n')
-          cur = None; caddr = 0; pend = None; methods = []; refs = {}; raw = []; sect = None
+          cur = None; caddr = 0; pend = None; methods = []; refs = {}; raw = []; rawsel = []; sect = None
           for l in ov:
               m = re.match(r'^Contents of \((\S+)\) section', l)
               if m: sect = m.group(1); continue
@@ -6467,6 +6467,12 @@ jobs:
                   if m and cur and pend:
                       methods.append((cur, pend, int(m.group(1), 16))); pend = None
               elif sect in ('__DATA,__objc_selrefs', '__DATA,__objc_classrefs', '__DATA,__objc_superrefs'):
+                  if sect.endswith('selrefs') and len(rawsel) < 6 and l.strip(): rawsel.append(l)
+                  hx = re.findall(r'0x[0-9a-f]+|\b[0-9a-f]{8,16}\b', l)
+                  if sect.endswith('selrefs') and len(hx) >= 2:
+                      nm = strs.get(int(hx[1], 16))
+                      if nm: refs[int(hx[0], 16)] = nm
+                      continue
                   m = re.match(r'^([0-9a-f]{16}) (.*)$', l)
                   if m:
                       toks = m.group(2).split()
@@ -6477,6 +6483,7 @@ jobs:
                       if nm: refs[int(m.group(1), 16)] = nm
           sel = [x for x in methods if re.search(cls_re, x[0])]
           print('## raw refs sample', raw[:3], raw[-2:], 'strs', len(strs))
+          print('## raw selrefs sample', rawsel)
           print('## all classes', len(set(x[0] for x in methods)), 'methods', len(methods), 'refs', len(refs))
           print('## selected classes', len(set(x[0] for x in sel)), 'methods', len(sel))
           by = collections.OrderedDict()
