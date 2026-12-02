@@ -23,7 +23,7 @@ static uint64_t sSearchFlags;
 enum {
     OWSearchLoaded = 1, OWSearchGaveUp = 2, OWSearchFieldClass = 4, OWSearchHooked = 8,
     OWSearchInit = 16, OWSearchMoved = 32, OWSearchNoConstraint = 64, OWSearchAppeared = 128,
-    OWSearchFieldVisible = 256, OWSearchHeaderHit = 512, OWSearchHeaderRestyled = 1024, OWSearchMetrics = 2048, OWSearchMic = 4096,
+    OWSearchFieldVisible = 256, OWSearchHeaderHit = 512, OWSearchHeaderRestyled = 1024, OWSearchMetrics = 2048, OWSearchMic = 4096, OWSearchWide = 8192, OWSearchCorners = 16384,
 };
 
 // След по шагам и защита от падения: отметки пишутся в настройки Spotlight и переживают его
@@ -495,6 +495,69 @@ static CGRect OWFieldUIKitClear(id field, CGRect bounds) {
 %end
 %end
 
+// Окно результатов. В 13.4.1 это плоская таблица на всю ширину (SearchUIResultTableViewController, секции без
+// скруглений); в iOS 17 то же окно — коллекция с составным layout: ячейки-карточки с боковыми отступами и скруглёнными углами
+// (SearchUICollectionViewCell: maskedCorners, sectionBackgroundStyle, платформа backgroundPlatterView).
+// Здесь ячейки и заголовки растягиваются на всю ширину, скругления снимаются.
+static void OWWidenAttributes(UICollectionViewLayoutAttributes *attributes, UICollectionView *view) {
+    if (!attributes || !view || attributes.representedElementCategory == UICollectionElementCategoryDecorationView) return;
+    CGFloat width = view.bounds.size.width;
+    if (width < 100) return;
+    CGRect frame = attributes.frame;
+    // только строки и заголовки секций на всю ширину (горизонтальные ряды и сетки остаются как есть)
+    if (frame.size.width < width * 0.7 || frame.size.width >= width - 0.5) return;
+    frame.origin.x = 0;
+    frame.size.width = width;
+    attributes.frame = frame;
+    OWSearchMark(OWSearchWide);
+}
+
+%group OWSearchWindow
+%hook SearchUICollectionViewLayout
+- (UICollectionViewLayoutAttributes *)layoutAttributesForItemAtIndexPath:(NSIndexPath *)path {
+    UICollectionViewLayoutAttributes *attributes = %orig;
+    if (!attributes) return attributes;
+    attributes = [attributes copy];
+    OWWidenAttributes(attributes, ((UICollectionViewLayout *)self).collectionView);
+    return attributes;
+}
+- (UICollectionViewLayoutAttributes *)layoutAttributesForSupplementaryViewOfKind:(NSString *)kind atIndexPath:(NSIndexPath *)path {
+    UICollectionViewLayoutAttributes *attributes = %orig;
+    if (!attributes) return attributes;
+    attributes = [attributes copy];
+    OWWidenAttributes(attributes, ((UICollectionViewLayout *)self).collectionView);
+    return attributes;
+}
+- (NSArray *)layoutAttributesForElementsInRect:(CGRect)rect {
+    NSArray *original = %orig;
+    if (![original isKindOfClass:NSArray.class]) return original;
+    UICollectionView *view = ((UICollectionViewLayout *)self).collectionView;
+    NSMutableArray *result = [NSMutableArray arrayWithCapacity:original.count];
+    for (UICollectionViewLayoutAttributes *attributes in original) {
+        UICollectionViewLayoutAttributes *copy = [attributes copy];
+        OWWidenAttributes(copy, view);
+        [result addObject:copy];
+    }
+    return result;
+}
+%end
+%hook SearchUICollectionViewCell
+- (void)setMaskedCorners:(NSUInteger)corners {
+    %orig(0);
+}
+- (void)layoutSubviews {
+    %orig;
+    UIView *me = (UIView *)self;
+    if (me.layer.cornerRadius != 0) { me.layer.cornerRadius = 0; OWSearchMark(OWSearchCorners); }
+    UIView *platter = [me valueForKey:@"backgroundPlatterView"];
+    if ([platter isKindOfClass:UIView.class] && platter.layer.cornerRadius != 0) {
+        platter.layer.cornerRadius = 0;
+        OWSearchMark(OWSearchCorners);
+    }
+}
+%end
+%end
+
 %ctor {
     if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) {
         %init(OWSearchSpringBoard);
@@ -532,4 +595,5 @@ static CGRect OWFieldUIKitClear(id field, CGRect bounds) {
     dlopen("/System/Library/PrivateFrameworks/SearchUI.framework/SearchUI", RTLD_NOW);
     if (NSClassFromString(@"SearchUITableHeaderViewShared")) %init(OWSearchHeaders);
     if (NSClassFromString(@"SPUITextField")) %init(OWSearchFieldMetrics);
+    if (NSClassFromString(@"SearchUICollectionViewLayout") && NSClassFromString(@"SearchUICollectionViewCell")) %init(OWSearchWindow);
 }
