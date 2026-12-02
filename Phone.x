@@ -10,7 +10,8 @@ static int sPhoneToken = NOTIFY_TOKEN_INVALID;
 static uint64_t sPhoneFlags;
 
 enum { OWPhoneLoaded = 1, OWPhoneTable = 2, OWPhoneList = 4, OWPhoneCard = 8, OWPhoneCardOff = 16,
-       OWPhoneButtons = 32, OWPhoneLines = 64, OWPhoneRecents = 128, OWPhoneRecentsOff = 256 };
+       OWPhoneButtons = 32, OWPhoneLines = 64, OWPhoneRecents = 128, OWPhoneRecentsOff = 256, OWPhoneTabs = 512,
+       OWPhoneRows = 1024, OWPhonePoster = 2048, OWPhoneBand = 4096 };
 
 // экран вызова живёт в отдельной программе, у него своё состояние
 static const char *kOWCallState = "com.local.oldwallpaper15.incall";
@@ -178,6 +179,71 @@ static long long OWRoundStyle(long long style) {
 %end
 %end
 
+// Строки карточки контакта, которых не было в 13.4.1: «Contact Photo & Poster» (общий профиль), Game Center,
+// списки и группы, формат имени, грамматика обращения. Страницы постеров тоже не открываются
+static BOOL OWModernGroup(id group) {
+    NSString *name = NSStringFromClass([group class]);
+    for (NSString *part in @[@"SharedProfile", @"NamePicking", @"GameCenter", @"ContactContainer",
+                             @"GroupMembership", @"AddressingGrammar", @"Poster"])
+        if ([name containsString:part]) return YES;
+    return NO;
+}
+
+static NSArray *OWFilterGroups(NSArray *groups) {
+    if (![groups isKindOfClass:NSArray.class]) return groups;
+    NSMutableArray *kept = [NSMutableArray arrayWithCapacity:groups.count];
+    for (id group in groups) {
+        if (OWModernGroup(group)) {
+            OWPhoneMark(OWPhoneRows);
+            continue;
+        }
+        [kept addObject:group];
+    }
+    return kept.count == groups.count ? groups : kept;
+}
+
+static BOOL OWPosterController(UIViewController *controller) {
+    NSString *name = NSStringFromClass(controller.class);
+    if (![name containsString:@"Poster"] && ![name containsString:@"MeCardSharing"]) return NO;
+    OWPhoneMark(OWPhonePoster);
+    return YES;
+}
+
+%group OWPhoneCardRows
+%hook CNContactContentViewController
+- (BOOL)showsSharedProfile { return NO; }
+- (BOOL)showsGroupMembership { return NO; }
+- (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(long long)section {
+    CGFloat height = %orig;
+    // между шапкой и первым разделом в 13.4.1 нет чёрной полосы
+    if (section == 0) { OWPhoneMark(OWPhoneBand); return 0.001; }
+    return height;
+}
+%end
+%hook CNContactContentUnitaryViewController
+- (id)_displayGroupsForKeys:(id)keys {
+    return OWFilterGroups(%orig);
+}
+- (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(long long)section {
+    CGFloat height = %orig;
+    if (section == 0) { OWPhoneMark(OWPhoneBand); return 0.001; }
+    return height;
+}
+%end
+%hook UIViewController
+- (void)presentViewController:(UIViewController *)controller animated:(BOOL)animated completion:(void (^)(void))completion {
+    if (OWPosterController(controller)) return;
+    %orig;
+}
+%end
+%hook UINavigationController
+- (void)pushViewController:(UIViewController *)controller animated:(BOOL)animated {
+    if (OWPosterController(controller)) return;
+    %orig;
+}
+%end
+%end
+
 // Значки кнопок вызова. Имена символов в 13.4.1 и 17.4.1 совпадают, но рисунок и размер другие: берётся
 // рисунок из набора символов самой iOS 13.4.1, стиль LargeTitle (34 pt) и средний масштаб
 static NSString *const kOWGlyphs13 = @"/var/jb/Library/OldWallpaper15/Status/Glyphs13.bundle";
@@ -229,6 +295,44 @@ static NSString *const kOWTabKeypad = @"/var/jb/Library/OldWallpaper15/Phone/tab
 + (UIImage *)tabBarIconImage {
     UIImage *image = [UIImage imageWithContentsOfFile:kOWTabKeypad];
     return [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] ?: %orig;
+}
+%end
+%end
+
+// Остальные значки вкладок тоже из 13.4.1: Избранное, Недавние, Контакты, Клавиши, Голосовая почта (по порядку,
+// как в обеих версиях). Сам рисунок берётся из прошивки при сборке; нет файла — остаётся системный значок
+static UIImage *OWTabImage(NSString *name) {
+    NSString *path = [NSString stringWithFormat:@"/var/jb/Library/OldWallpaper15/Phone/%@@2x.png", name];
+    UIImage *image = [UIImage imageWithContentsOfFile:path];
+    return image ? [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] : nil;
+}
+
+static void OWApplyTabIcons(UITabBarController *controller) {
+    NSArray *items = controller.tabBar.items;
+    if (items.count != 5) return;
+    NSArray *names = @[@[@"UITabBarFavoritesTemplate"], @[@"UITabBarHistoryTemplate", @"UITabBarRecentsTemplate"],
+                       @[@"UITabBarContactsTemplate"], @[@"tabbar_keypad"], @[@"tabbar_voicemail"]];
+    for (NSUInteger i = 0; i < 5; i++) {
+        UIImage *image = nil;
+        for (NSString *name in names[i]) if ((image = OWTabImage(name))) break;
+        if (!image) continue;
+        UITabBarItem *item = items[i];
+        item.image = image;
+        item.selectedImage = image;
+        item.landscapeImagePhone = nil;
+        OWPhoneMark(OWPhoneTabs);
+    }
+}
+
+%group OWPhoneTabIcons
+%hook UITabBarController
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    OWApplyTabIcons(self);
+}
+- (void)setViewControllers:(NSArray *)controllers animated:(BOOL)animated {
+    %orig;
+    OWApplyTabIcons(self);
 }
 %end
 %end
@@ -374,6 +478,7 @@ static void OWCallStart(void) {
     OWSnapshotStart();
     %init(OWPhone);
     if (NSClassFromString(@"DialerController")) %init(OWPhoneKeypadIcon);
+    %init(OWPhoneTabIcons);
     OWRecentsStart();
     if ([NSUserDefaults.standardUserDefaults integerForKey:kOWCardPending] >= 3) {
         OWPhoneMark(OWPhoneCardOff);
@@ -381,6 +486,7 @@ static void OWCallStart(void) {
     }
     dlopen("/System/Library/Frameworks/ContactsUI.framework/ContactsUI", RTLD_NOW);
     if (NSClassFromString(@"CNContactStyle")) %init(OWPhoneCardStyle);
+    if (NSClassFromString(@"CNContactContentViewController") && NSClassFromString(@"CNContactContentUnitaryViewController")) %init(OWPhoneCardRows);
     if (NSClassFromString(@"CNActionView") && NSClassFromString(@"CNActionsView")) %init(OWPhoneButtonStyle);
     if (NSClassFromString(@"CNContactContentDisplayViewController")) %init(OWPhoneSeparators);
     if (NSClassFromString(@"CNContactContentUnitaryViewController")) %init(OWPhoneSeparatorsUnitary);
