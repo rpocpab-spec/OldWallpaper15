@@ -651,6 +651,56 @@ static void OWCallStart(void) {
         %init(OWCallGlyphImages);
 }
 
+
+// Верхняя панель «Recents» как в 13.4.1: «Edit» справа, под заголовком линия на всю ширину.
+// Переключатель All/Missed остаётся системным. Экран узнаётся по двухсегментному переключателю
+// в заголовке навигации.
+static BOOL OWIsRecents(UIViewController *controller) {
+    if (!controller.isViewLoaded || controller.navigationController.topViewController != controller) return NO;
+    UIView *title = controller.navigationItem.titleView;
+    return [title isKindOfClass:UISegmentedControl.class] && ((UISegmentedControl *)title).numberOfSegments == 2;
+}
+
+static void OWRecentsBar(UIViewController *controller) {
+    if (!OWIsRecents(controller)) return;
+    UINavigationItem *item = controller.navigationItem;
+    UIBarButtonItem *left = item.leftBarButtonItem;
+    if (left && !item.rightBarButtonItem) {
+        item.leftBarButtonItem = nil;
+        item.rightBarButtonItem = left;
+    }
+    SEL getter = NSSelectorFromString(@"tableView");
+    if (![controller respondsToSelector:getter]) return;
+    UITableView *table = ((UITableView *(*)(id, SEL))objc_msgSend)(controller, getter);
+    if (![table isKindOfClass:UITableView.class] || table.numberOfSections < 1 || [table numberOfRowsInSection:0] < 1) return;
+    UIView *line = [table viewWithTag:0x0F16];
+    if (!line) {
+        line = [UIView new];
+        line.tag = 0x0F16;
+        line.userInteractionEnabled = NO;
+        [table addSubview:line];
+    }
+    CGFloat height = 1.0 / UIScreen.mainScreen.scale;
+    CGRect frame = CGRectMake(0, [table rectForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]].origin.y,
+                              table.bounds.size.width, height);
+    if (!CGRectEqualToRect(line.frame, frame)) line.frame = frame;
+    if (![line.backgroundColor isEqual:table.separatorColor]) line.backgroundColor = table.separatorColor;
+    if (line != table.subviews.lastObject) [table bringSubviewToFront:line];
+}
+
+%group OWPhoneRecentsBar
+%hook UIViewController
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    OWRecentsBar(self);
+}
+- (void)viewDidLayoutSubviews {
+    %orig;
+    OWRecentsBar(self);
+}
+%end
+%end
+
 %ctor {
     NSString *bundle = NSBundle.mainBundle.bundleIdentifier;
     if ([bundle isEqualToString:@"com.apple.InCallService"]) {
@@ -668,6 +718,7 @@ static void OWCallStart(void) {
     if (!contacts && NSClassFromString(@"DialerController")) %init(OWPhoneKeypadIcon);
     if (!contacts) %init(OWPhoneTabIcons);
     if (!contacts) OWRecentsStart();
+    if (!contacts) %init(OWPhoneRecentsBar);
     if ([NSUserDefaults.standardUserDefaults integerForKey:kOWCardPending] >= 3) {
         OWPhoneMark(OWPhoneCardOff);
         return;
