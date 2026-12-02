@@ -20,7 +20,7 @@ static const char *kOWCallState = "com.local.oldwallpaper15.incall";
 static int sCallToken = NOTIFY_TOKEN_INVALID;
 enum { OWCallLoaded = 1, OWCallClass = 2, OWCallAsked = 4, OWCallOff = 8, OWCallGlyphs = 16 };
 static uint64_t sCallFlags;
-static NSString *const kOWCallPending = @"OWCallPending190";
+static NSString *const kOWCallPending = @"OWCallPending199";
 
 static void OWCallMark(uint64_t flag) {
     if ((sCallFlags & flag) == flag) return;
@@ -30,7 +30,7 @@ static void OWCallMark(uint64_t flag) {
 
 // страховка: если «Телефон» трижды подряд не прожил пяти секунд после открытия карточки,
 // карточка контакта остаётся системной
-static NSString *const kOWCardPending = @"OWCardPending190";
+static NSString *const kOWCardPending = @"OWCardPending199";
 
 static void OWCardArm(void) {
     static BOOL armed;
@@ -39,7 +39,7 @@ static void OWCardArm(void) {
     NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
     [store setInteger:[store integerForKey:kOWCardPending] + 1 forKey:kOWCardPending];
     [store synchronize];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         [NSUserDefaults.standardUserDefaults setInteger:0 forKey:kOWCardPending];
     });
 }
@@ -526,7 +526,7 @@ static void OWApplyTabIcons(UITabBarController *controller) {
 
 // «Недавние»: в iOS 17.4.1 оставлены обе версии списка. По этому признаку берётся прежняя ячейка
 // (MPLegacyRecentsTableViewCell) и прежняя сборка данных; значков-аватарок в 13.4.1 не было
-static NSString *const kOWRecentsPending = @"OWRecentsPending190";
+static NSString *const kOWRecentsPending = @"OWRecentsPending199";
 
 %group OWPhoneRecentsStyle
 %hook TUFeatureFlags
@@ -547,12 +547,15 @@ static void OWRecentsStart(void) {
     NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
     NSInteger pending = [store integerForKey:kOWRecentsPending];
     if (pending >= 3) {
+        // один запуск остаётся системным, затем счётчик обнуляется: короткий запуск — не поломка
         OWPhoneMark(OWPhoneRecentsOff);
+        [store setInteger:0 forKey:kOWRecentsPending];
+        [store synchronize];
         return;
     }
     [store setInteger:pending + 1 forKey:kOWRecentsPending];
     [store synchronize];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         [NSUserDefaults.standardUserDefaults setInteger:0 forKey:kOWRecentsPending];
     });
     %init(OWPhoneRecentsStyle);
@@ -747,12 +750,21 @@ static void OWCollectActions(UIMenuElement *element, NSMutableArray *out) {
 }
 
 static BOOL OWIsDoneItem(UIBarButtonItem *item) {
-    return item.style == UIBarButtonItemStyleDone;
+    if (item.style == UIBarButtonItemStyleDone) return YES;
+    SEL system = NSSelectorFromString(@"systemItem");
+    if ([item respondsToSelector:system] && ((long long (*)(id, SEL))objc_msgSend)(item, system) == UIBarButtonSystemItemDone) return YES;
+    return NO;
 }
 
-static void OWRecentsBar(UIViewController *controller) {
-    if (!OWIsRecents(controller)) return;
-    UINavigationItem *item = controller.navigationItem;
+static BOOL OWBarBusy;
+
+// Кнопки панели правятся в момент смены, а не при показе экрана: iOS 17 заменяет их сама при входе в
+// режим правки и при выходе из него
+static void OWFixBar(UINavigationItem *item) {
+    if (OWBarBusy) return;
+    UIView *title = item.titleView;
+    if (![title isKindOfClass:UISegmentedControl.class] || ((UISegmentedControl *)title).numberOfSegments != 2) return;
+    OWBarBusy = YES;
     UIBarButtonItem *left = item.leftBarButtonItem;
     if (left && !item.rightBarButtonItem) {
         item.leftBarButtonItem = nil;
@@ -776,6 +788,37 @@ static void OWRecentsBar(UIViewController *controller) {
         item.leftBarButtonItem = r;
         item.rightBarButtonItem = l;
     }
+    OWBarBusy = NO;
+}
+
+%group OWPhoneRecentsItems
+%hook UINavigationItem
+- (void)setLeftBarButtonItem:(UIBarButtonItem *)item animated:(BOOL)animated {
+    %orig;
+    OWFixBar(self);
+}
+- (void)setLeftBarButtonItems:(NSArray *)items animated:(BOOL)animated {
+    %orig;
+    OWFixBar(self);
+}
+- (void)setRightBarButtonItem:(UIBarButtonItem *)item animated:(BOOL)animated {
+    %orig;
+    OWFixBar(self);
+}
+- (void)setRightBarButtonItems:(NSArray *)items animated:(BOOL)animated {
+    %orig;
+    OWFixBar(self);
+}
+- (void)setTitleView:(UIView *)view {
+    %orig;
+    OWFixBar(self);
+}
+%end
+%end
+
+static void OWRecentsBar(UIViewController *controller) {
+    if (!OWIsRecents(controller)) return;
+    OWFixBar(controller.navigationItem);
     SEL getter = NSSelectorFromString(@"tableView");
     if (![controller respondsToSelector:getter]) return;
     UITableView *table = ((UITableView *(*)(id, SEL))objc_msgSend)(controller, getter);
@@ -826,8 +869,11 @@ static void OWRecentsBar(UIViewController *controller) {
     if (!contacts) %init(OWPhoneTabIcons);
     if (!contacts) OWRecentsStart();
     if (!contacts) %init(OWPhoneRecentsBar);
+    if (!contacts) %init(OWPhoneRecentsItems);
     if ([NSUserDefaults.standardUserDefaults integerForKey:kOWCardPending] >= 3) {
         OWPhoneMark(OWPhoneCardOff);
+        [NSUserDefaults.standardUserDefaults setInteger:0 forKey:kOWCardPending];
+        [NSUserDefaults.standardUserDefaults synchronize];
         return;
     }
     dlopen("/System/Library/Frameworks/ContactsUI.framework/ContactsUI", RTLD_NOW);
