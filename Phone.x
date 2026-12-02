@@ -636,7 +636,10 @@ static void OWSnapshotStart(void) {
 // параметры из прошивки 13.4.1 взять не удалось: код этого экрана лежит в приложении, а не в кэше.
 static UIImage *OWCallWallpaper(void) {
     NSString *key = UIApplication.sharedApplication.protectedDataAvailable ? @"Home" : @"Lock";
-    for (NSString *name in @[key, @"Lock", @"Home"]) {
+    // как и сами обои: в тёмной теме берётся тёмный вариант
+    BOOL dark = UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    NSArray *names = dark ? @[[key stringByAppendingString:@"Dark"], key, @"Lock", @"Home"] : @[key, @"Lock", @"Home"];
+    for (NSString *name in names) {
         NSData *data = CFBridgingRelease(CFPreferencesCopyAppValue((__bridge CFStringRef)[@"OW15" stringByAppendingString:name], CFSTR("com.apple.InCallService")));
         if (![data isKindOfClass:NSData.class])
             data = CFBridgingRelease(CFPreferencesCopyAppValue((__bridge CFStringRef)name, CFSTR("com.local.oldwallpaper15.call")));
