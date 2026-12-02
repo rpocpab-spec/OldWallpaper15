@@ -639,8 +639,10 @@ static UIImage *OWCallWallpaper(void) {
     // как и сами обои: в тёмной теме берётся тёмный вариант
     // экран звонка сам всегда тёмный, поэтому его оформление ничего не говорит о теме системы:
     // смотрим на системную настройку (она меняется и при смене темы по расписанию)
-    id style = CFBridgingRelease(CFPreferencesCopyValue(CFSTR("AppleInterfaceStyle"), kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost));
-    BOOL dark = [style isKindOfClass:NSString.class] && [style isEqualToString:@"Dark"];
+    id style = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("OW15Style"), CFSTR("com.apple.InCallService")));
+    if (![style isKindOfClass:NSString.class])
+        style = CFBridgingRelease(CFPreferencesCopyValue(CFSTR("AppleInterfaceStyle"), kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost));
+    BOOL dark = [style isKindOfClass:NSString.class] && ([style isEqualToString:@"Dark"] || [style isEqualToString:@"dark"]);
     NSArray *names = dark ? @[[key stringByAppendingString:@"Dark"], key, @"Lock", @"Home"] : @[key, @"Lock", @"Home"];
     for (NSString *name in names) {
         NSData *data = CFBridgingRelease(CFPreferencesCopyAppValue((__bridge CFStringRef)[@"OW15" stringByAppendingString:name], CFSTR("com.apple.InCallService")));
