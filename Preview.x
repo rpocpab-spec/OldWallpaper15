@@ -285,7 +285,7 @@ UIView *OWStatusOverlay(CGSize size, BOOL home) {
         dot.backgroundColor = UIColor.whiteColor;
         dot.layer.cornerRadius = 3.5;
         [page addSubview:dot];
-        OWSymbol(page, @"camera.fill", CGRectMake(screen.width / 2 + 2, screen.height - 18, 18, 14));
+        OWSymbol(page, @"camera.fill", CGRectMake(screen.width / 2 + 2, screen.height - 15, 11, 9));
     }
     return box;
 }
