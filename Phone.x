@@ -390,17 +390,18 @@ static void OWInstallGroups(UIViewController *owner) {
 %hook CNAccountsAndGroupsViewController
 - (void)viewDidLoad {
     %orig;
-    OWInstallGroups(self);
+    OWInstallGroups((UIViewController *)self);
 }
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
-    OWGroupsTable *table = objc_getAssociatedObject(self, &sPhoneToken);
+    UIViewController *owner = (UIViewController *)self;
+    OWGroupsTable *table = objc_getAssociatedObject(owner, &sPhoneToken);
     if (!table) return;
-    self.title = @"Groups";
-    self.navigationItem.title = @"Groups";
+    owner.title = @"Groups";
+    owner.navigationItem.title = @"Groups";
     UIBarButtonItem *done = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:table action:@selector(finish)];
-    self.navigationItem.leftBarButtonItems = nil;
-    self.navigationItem.rightBarButtonItems = @[done];
+    owner.navigationItem.leftBarButtonItems = nil;
+    owner.navigationItem.rightBarButtonItems = @[done];
     [table.tableView reloadData];
 }
 %end
