@@ -721,6 +721,35 @@ static BOOL OWIsRecents(UIViewController *controller) {
     return [title isKindOfClass:UISegmentedControl.class] && ((UISegmentedControl *)title).numberOfSegments == 2;
 }
 
+// В iOS 17 «Edit» открывает меню («Set Up Name & Photo» / «Select»); в 13.4.1 нажатие сразу включает
+// режим правки. Кнопка заменяется обычной, которая выполняет пункт «Select».
+@interface OWEditProxy : NSObject
+@property (nonatomic, strong) UIAction *action;
+@end
+
+@implementation OWEditProxy
+- (void)tap:(id)sender {
+    for (NSString *name in @[@"performWithSender:target:", @"_performWithSender:target:"]) {
+        SEL sel = NSSelectorFromString(name);
+        if ([self.action respondsToSelector:sel]) {
+            ((void (*)(id, SEL, id, id))objc_msgSend)(self.action, sel, sender, nil);
+            return;
+        }
+    }
+}
+@end
+
+static char sEditProxyKey;
+
+static void OWCollectActions(UIMenuElement *element, NSMutableArray *out) {
+    if ([element isKindOfClass:UIAction.class]) [out addObject:element];
+    else if ([element isKindOfClass:UIMenu.class]) for (UIMenuElement *child in ((UIMenu *)element).children) OWCollectActions(child, out);
+}
+
+static BOOL OWIsDoneItem(UIBarButtonItem *item) {
+    return item.style == UIBarButtonItemStyleDone;
+}
+
 static void OWRecentsBar(UIViewController *controller) {
     if (!OWIsRecents(controller)) return;
     UINavigationItem *item = controller.navigationItem;
@@ -728,6 +757,24 @@ static void OWRecentsBar(UIViewController *controller) {
     if (left && !item.rightBarButtonItem) {
         item.leftBarButtonItem = nil;
         item.rightBarButtonItem = left;
+    }
+    UIBarButtonItem *edit = item.rightBarButtonItem;
+    if (edit.menu && !objc_getAssociatedObject(edit, &sEditProxyKey)) {
+        NSMutableArray *actions = [NSMutableArray array];
+        OWCollectActions(edit.menu, actions);
+        if (actions.count) {
+            OWEditProxy *proxy = [OWEditProxy new];
+            proxy.action = actions.lastObject;
+            UIBarButtonItem *plain = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemEdit target:proxy action:@selector(tap:)];
+            objc_setAssociatedObject(plain, &sEditProxyKey, proxy, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            item.rightBarButtonItem = plain;
+        }
+    }
+    // режим правки: в 13.4.1 слева «Clear», справа «Done»
+    UIBarButtonItem *l = item.leftBarButtonItem, *r = item.rightBarButtonItem;
+    if (l && r && OWIsDoneItem(l) && !OWIsDoneItem(r)) {
+        item.leftBarButtonItem = r;
+        item.rightBarButtonItem = l;
     }
     SEL getter = NSSelectorFromString(@"tableView");
     if (![controller respondsToSelector:getter]) return;
