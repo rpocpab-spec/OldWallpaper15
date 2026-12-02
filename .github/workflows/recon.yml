@@ -6182,6 +6182,55 @@ jobs:
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
 
+      - name: cardedit
+        if: always()
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          python3 - <<'PY'
+          s = open('annotate.py').read()
+          a = s.index("f = open(sys.argv[1], 'rb')")
+          b = s.index("def sext")
+          new = """import glob
+          maps = []
+          for path in sorted(glob.glob(sys.argv[1] + '*')):
+              if path.endswith(('.map', '.symbols', '.atlas')):
+                  continue
+              h = open(path, 'rb')
+              head = h.read(32)
+              if not head.startswith(b'dyld_v1'):
+                  continue
+              off, count = struct.unpack_from('<II', head, 16)
+              h.seek(off)
+              for _ in range(count):
+                  a, size, fo = struct.unpack('<QQQ', h.read(24))
+                  h.read(8)
+                  maps.append((a, size, fo, h))
+          def read(addr, n):
+              for a, size, fo, h in maps:
+                  if a <= addr and addr + n <= a + size:
+                      h.seek(fo + addr - a)
+                      return h.read(n)
+          """
+          open('annotate.py', 'w').write(s[:a] + new + s[b:])
+          PY
+          pick() { awk -v k="$1" '/^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$/ {f=($0 ~ k)} f' img.s; }
+          raw() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -E ' ; |^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$|fmov|ldr d[0-9]|= [0-9.]+|mov w[0-9]+, #' | grep -Ev 'objc_(retain|release|autorelease|claim)|stack_chk|__got|block_descriptor' | cut -c1-150; }
+          rawu() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -Ev '^(stp|ldp|pacibsp|autibsp|retab|eor x16|tbz x16|brk|mov fp|add fp|sub sp|ret$)' | grep -Ev 'objc_(retain|release|autorelease|claim)|_stub$' | cut -c1-150; }
+          {
+            echo "### cardedit ${{ matrix.ios }}"; echo '~~~'
+            for f in /System/Library/Frameworks/ContactsUI.framework/ContactsUI /System/Library/PrivateFrameworks/ContactsUICore.framework/ContactsUICore; do
+              ipsw dyld disass "$D" --image $f < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s
+              ipsw class-dump "$D" $f < /dev/null > cd.h 2>/dev/null
+              echo "##### $f"
+              echo "## classes"; grep -E '^@interface' cd.h | grep -E 'HeaderEdit|EditHeader|PhotoEdit|EditPhoto|PhotoPicker|HeaderView|NameEdit|EditView' | cut -c1-130 | head -60
+              echo "## bodies"
+              pick '(CNContactHeaderEditView|CNContactEditHeader[A-Za-z]*|CNContactPhotoEdit[A-Za-z]*) (init|initWith|layoutSubviews|updateConstraints|_update|setup|configure|sizeThatFits|intrinsicContentSize|photoView|nameEdit|setPhoto|addPhoto|didMoveTo|heightFor|_layout|prepare|setContact|reload)' | raw | head -c 120000
+            done
+          } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          true
+
   apps:
     runs-on: macos-15-intel
     timeout-minutes: 60
