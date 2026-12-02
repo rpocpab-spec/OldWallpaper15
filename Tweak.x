@@ -739,17 +739,7 @@ static UIView *OWShowSettingHUD(UIView *host) {
         else [NSFileManager.defaultManager removeItemAtPath:tilt error:nil];
     }
     OWNotify(CFSTR("com.local.oldwallpaper15/wallpaper"));
-    // обои, открытые из миниатюры и установленные повторно, просто закрываются обратно
-    if (self.location) {
-        [self dismissViewControllerAnimated:YES completion:nil];
-        return;
-    }
-    // новые обои: экран темнеет и открывается домашний — это делает SpringBoard,
-    // а окно предпросмотра убирается, когда экран уже чёрный
-    OWNotify(CFSTR("com.local.oldwallpaper15/gohome"));
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [self dismissViewControllerAnimated:NO completion:nil];
-    });
+    [self dismissViewControllerAnimated:YES completion:nil];
 }
 @end
 
