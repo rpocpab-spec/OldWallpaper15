@@ -6202,16 +6202,16 @@ jobs:
           unzip -q fw.ipsw "$DMG" -d fs && rm fw.ipsw
           mkdir -p mnt apps
           hdiutil attach "fs/$DMG" -mountpoint "$PWD/mnt" -nobrowse -readonly
-          cp mnt/Applications/MobilePhone.app/MobilePhone apps/MobilePhone
-          cp mnt/Applications/InCallService.app/InCallService apps/InCallService
-          ls mnt/Applications | head -80
+          { ls mnt 2>&1 | head -20; ls mnt/Applications 2>&1 | head -80; } > dbg.txt
+          cp mnt/Applications/MobilePhone.app/MobilePhone apps/MobilePhone 2>> dbg.txt
+          cp mnt/Applications/InCallService.app/InCallService apps/InCallService 2>> dbg.txt
           hdiutil detach "$PWD/mnt" || true
           rm -rf fs
-          ls -la apps
+          ls -la apps >> dbg.txt
           for b in MobilePhone InCallService; do ipsw class-dump apps/$b > $b.h 2>$b.err; [ -s $b.h ] || ipsw class-dump --arch arm64e apps/$b > $b.h 2>$b.err; wc -l $b.h; head -3 $b.err; done
           {
             echo "### apps 13.4.1"; echo '~~~'
-            ipsw macho disass --help < /dev/null 2>&1 | head -30
+            cat dbg.txt; wc -l MobilePhone.h InCallService.h; head -5 MobilePhone.err InCallService.err
             for b in MobilePhone InCallService; do
               echo "##### $b classes"
               grep -E '^@interface' $b.h | grep -iE 'Recents|Segment|Background|Blur|Backdrop|Wallpaper|AudioCallView|RootView' | cut -c1-140 | head -60
