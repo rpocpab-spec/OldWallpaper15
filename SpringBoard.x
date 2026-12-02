@@ -438,7 +438,7 @@ static void OWWriteReport(void) {
     sOWReady = YES;
     OWCopyIcons(YES);
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"OW15 2.7 SB, iOS %@\n", UIDevice.currentDevice.systemVersion];
+    [out appendFormat:@"OW15 2.8 SB, iOS %@\n", UIDevice.currentDevice.systemVersion];
     [out appendFormat:@"lockImg=%d homeImg=%d lockShown=%d\n", sOWLock != nil, sOWHome != nil, sOWLockShown];
     [out appendFormat:@"dim=%d night=%d bubblesLock=%d bubblesHome=%d\n", sOWDim, OWSystemDark(), sOWLockBokeh != nil, sOWHomeBokeh != nil];
     [out appendFormat:@"tiltLock=%d tiltHome=%d icons=%ld\n", sOWLockTilt, sOWHomeTilt, (long)sOWIcons];
@@ -494,6 +494,26 @@ static void OWPublishCall(UIImage *image, NSString *key) {
     CFPreferencesAppSynchronize(CFSTR("com.apple.InCallService"));
 }
 
+// тему системы знает только SpringBoard: экран звонка сам всегда тёмный и читать системную настройку
+// из песочницы не может, поэтому текущая тема передаётся ему так же, как и обои
+static void OWPublishStyle(BOOL dark) {
+    CFPreferencesSetAppValue(CFSTR("OW15Style"), dark ? CFSTR("dark") : CFSTR("light"), CFSTR("com.apple.InCallService"));
+    CFPreferencesAppSynchronize(CFSTR("com.apple.InCallService"));
+}
+
+static void OWWatchStyle(void) {
+    static dispatch_source_t timer;
+    if (timer) return;
+    timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC, NSEC_PER_SEC);
+    __block int last = -1;
+    dispatch_source_set_event_handler(timer, ^{
+        int dark = OWSystemDark();
+        if (dark != last) { last = dark; OWPublishStyle(dark); }
+    });
+    dispatch_resume(timer);
+}
+
 static void OWReload(void) {
     OWCopyIcons(NO);
     sOWLockTilt = [NSFileManager.defaultManager fileExistsAtPath:[kOWDir stringByAppendingPathComponent:@"Lock.perspective"]];
@@ -516,6 +536,7 @@ static void OWReload(void) {
     OWPublishCall(sOWHome, @"Home");
     OWPublishCall(sOWLockDark, @"LockDark");
     OWPublishCall(sOWHomeDark, @"HomeDark");
+    OWWatchStyle();
     [NSNotificationCenter.defaultCenter postNotificationName:kOWUpdate object:nil];
 }
 
