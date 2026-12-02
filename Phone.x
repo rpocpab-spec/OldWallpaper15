@@ -287,8 +287,9 @@ static void OWSectionLines(UITableView *table) {
 %hook CNContactView
 - (void)layoutSubviews {
     %orig;
-    if (self.sectionHeaderTopPadding != 0) self.sectionHeaderTopPadding = 0;
-    OWSectionLines(self);
+    UITableView *tv = (UITableView *)self;
+    if (tv.sectionHeaderTopPadding != 0) tv.sectionHeaderTopPadding = 0;
+    OWSectionLines(tv);
 }
 %end
 %hook CNContactContentDisplayViewController
