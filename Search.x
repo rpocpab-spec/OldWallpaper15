@@ -6,6 +6,7 @@
 // как есть, меняется только привязка поля, фон под ним, «Cancel» и отступы результатов.
 #import <UIKit/UIKit.h>
 #import <objc/message.h>
+#import <objc/runtime.h>
 #import <dlfcn.h>
 #import <notify.h>
 
@@ -453,8 +454,9 @@ static UIImage *OWFieldMicImage(void) {
 }
 
 static CGRect OWFieldUIKitClear(id field, CGRect bounds) {
-    struct objc_super sup = { field, NSClassFromString(@"SPUITextField") };
-    return ((CGRect (*)(struct objc_super *, SEL, CGRect))objc_msgSendSuper2)(&sup, NSSelectorFromString(@"clearButtonRectForBounds:"), bounds);
+    SEL selector = NSSelectorFromString(@"clearButtonRectForBounds:");
+    IMP imp = class_getMethodImplementation(class_getSuperclass(NSClassFromString(@"SPUITextField")), selector);
+    return ((CGRect (*)(id, SEL, CGRect))imp)(field, selector, bounds);
 }
 
 %group OWSearchFieldMetrics
