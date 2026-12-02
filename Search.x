@@ -90,8 +90,22 @@ static NSString *OWSearchBrief(id object) {
     if (!object) return @"-";
     if (![object isKindOfClass:UIView.class]) return NSStringFromClass([object class]);
     UIView *view = object;
-    return [NSString stringWithFormat:@"%@ %@ hid=%d a=%.2f win=%d", NSStringFromClass([view class]),
-        NSStringFromCGRect(view.frame), view.hidden, view.alpha, view.window != nil];
+    NSString *extra = @"";
+    id font = OWSearchGet(view, @"font");
+    if ([font isKindOfClass:UIFont.class]) extra = [NSString stringWithFormat:@" font=%@ %.1f", ((UIFont *)font).fontName, ((UIFont *)font).pointSize];
+    id text = OWSearchGet(view, @"text");
+    if ([text isKindOfClass:NSString.class] && [(NSString *)text length] && [(NSString *)text length] < 30) extra = [extra stringByAppendingFormat:@" text=%@", text];
+    return [NSString stringWithFormat:@"%@ %@ hid=%d a=%.2f win=%d%@", NSStringFromClass([view class]),
+        NSStringFromCGRect(view.frame), view.hidden, view.alpha, view.window != nil, extra];
+}
+
+static UIView *OWSearchFindClass(UIView *view, NSString *name) {
+    if ([NSStringFromClass(view.class) isEqualToString:name]) return view;
+    for (UIView *sub in view.subviews) {
+        UIView *found = OWSearchFindClass(sub, name);
+        if (found) return found;
+    }
+    return nil;
 }
 
 static void OWSearchDump(UIView *view, NSInteger depth, NSMutableString *out) {
@@ -124,6 +138,12 @@ static void OWSearchReport(UIViewController *controller) {
     [out appendFormat:@"header=%@\n", OWSearchBrief(header)];
     [out appendFormat:@"field=%@\n", OWSearchBrief(OWSearchGet(header, @"searchField"))];
     OWSearchDump(controller.view.window ?: controller.view, 0, out);
+    UIView *tableHeader = OWSearchFindClass(controller.view.window ?: controller.view, @"SearchUICollectionTableHeader");
+    if (tableHeader) {
+        NSMutableString *part = [NSMutableString stringWithString:@"== table header\n"];
+        OWSearchDump(tableHeader, 0, part);
+        [out appendString:part];
+    }
     OWSearchWrite(out);
 }
 
@@ -347,6 +367,21 @@ static void OWHeaderInsets(id label, CGFloat top, CGFloat bottom) {
     ((void (*)(id, SEL, UIEdgeInsets))objc_msgSend)(label, set, insets);
 }
 
+// на случай, если заголовок рисует не titleLabel: шрифт ставится на все подписи внутри
+static BOOL OWHeaderFontWalk(UIView *view, UIFont *font, int depth) {
+    BOOL changed = NO;
+    SEL setFont = NSSelectorFromString(@"setFont:");
+    if ([view isKindOfClass:UILabel.class] || [view respondsToSelector:NSSelectorFromString(@"text")]) {
+        id current = OWHeaderGet(view, @"font");
+        if ([current isKindOfClass:UIFont.class] && [view respondsToSelector:setFont] && ![current isEqual:font]) {
+            ((void (*)(id, SEL, UIFont *))objc_msgSend)(view, setFont, font);
+            changed = YES;
+        }
+    }
+    if (depth > 0) for (UIView *sub in view.subviews) if (OWHeaderFontWalk(sub, font, depth - 1)) changed = YES;
+    return changed;
+}
+
 static void OWHeaderRestyle(UIView *header) {
     OWSearchMark(OWSearchHeaderHit);
     UIFont *font = OWHeaderFont();
@@ -362,6 +397,7 @@ static void OWHeaderRestyle(UIView *header) {
         ((void (*)(id, SEL, UIFont *))objc_msgSend)(label, setFont, font);
         changed = YES;
     }
+    if (OWHeaderFontWalk(header, font, 6)) changed = YES;
     if (!changed) return;
     OWSearchMark(OWSearchHeaderRestyled);
     OWHeaderInsets(title, 19.5, 8);
