@@ -6232,6 +6232,32 @@ jobs:
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
 
+      - name: ifaces
+        if: always()
+        run: |
+          set +e; set -u
+          cd w
+          {
+            echo "### ifaces ${{ matrix.ios }}"; echo '~~~'
+            for f in /System/Library/Frameworks/ContactsUI.framework/ContactsUI; do
+              ipsw class-dump "$D" $f < /dev/null > cdc.h 2>/dev/null
+              python3 - <<'PY'
+          import re
+          t = open('cdc.h').read()
+          n = 0
+          for m in re.finditer(r'^@interface (\w+) [^\n]*\n.*?^@end', t, re.S | re.M):
+              c = m.group(1)
+              if not re.search(r'Poster|MeCard|Photo|HeaderView|HeaderEdit|ContactViewController|EditViewController|ContentViewController|CardController|ContactStyle|Navigation|Platter|ActionsView|ActionView|GroupHeader|EditCell|AddPhoto|Avatar', c): continue
+              meth = sorted(set(re.findall(r'^[-+]\[\S+ ([^\]]+)\];', m.group(0), re.M)))
+              print('##', c, '|', ' '.join(meth)[:1800])
+              n += 1
+              if n > 90: break
+          PY
+            done
+            echo '~~~'
+          } | head -c 250000 >> "$GITHUB_STEP_SUMMARY"
+          true
+
   apps:
     runs-on: macos-15-intel
     timeout-minutes: 60
@@ -6899,4 +6925,26 @@ jobs:
             done < syms.txt
             echo '~~~'
           } | head -c 700000 >> "$GITHUB_STEP_SUMMARY"
+          true
+      - name: ifaces17
+        if: always()
+        run: |
+          set +e; set -u
+          cd w
+          {
+            echo "### ifaces17"; echo '~~~'
+            python3 - <<'PY'
+          import re
+          for f, names in (('MobilePhone.h', ['MPRecentsTableViewController', 'PHRecentsTableViewController', 'PHRecentsController', 'PhoneNavigationController', 'PHContactsViewController', 'PHTabBarController', 'MobilePhoneApplication', 'PHRecentsContainerViewController']), ('InCallService.h', ['PHAudioCallViewController', 'PHInCallRootView', 'PHInCallRootViewController', 'PHAudioCallControlsViewController'])):
+              t = open(f).read()
+              for c in names:
+                  m = re.search(r'^@interface ' + re.escape(c) + r' [^\n]*\n.*?^@end', t, re.S | re.M)
+                  if not m:
+                      print('## missing', c)
+                      continue
+                  print('##', c, re.match(r'@interface [^\n]{0,200}', m.group(0)).group(0))
+                  print(' '.join(sorted(set(re.findall(r'^[-+]\[\S+ ([^\]]+)\];', m.group(0), re.M))))[:7000])
+          PY
+            echo '~~~'
+          } | head -c 300000 >> "$GITHUB_STEP_SUMMARY"
           true
