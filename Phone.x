@@ -18,7 +18,7 @@ enum { OWPhoneLoaded = 1, OWPhoneTable = 2, OWPhoneList = 4, OWPhoneCard = 8, OW
 // экран вызова живёт в отдельной программе, у него своё состояние
 static const char *kOWCallState = "com.local.oldwallpaper15.incall";
 static int sCallToken = NOTIFY_TOKEN_INVALID;
-enum { OWCallLoaded = 1, OWCallClass = 2, OWCallAsked = 4, OWCallOff = 8, OWCallGlyphs = 16, OWCallVC = 32, OWCallBackdropBuilt = 64 };
+enum { OWCallLoaded = 1, OWCallClass = 2, OWCallAsked = 4, OWCallOff = 8, OWCallGlyphs = 16, OWCallVC = 32, OWCallBackdropBuilt = 64, OWCallImage = 128 };
 static uint64_t sCallFlags;
 static NSString *const kOWCallPending = @"OWCallPending199";
 
@@ -635,11 +635,15 @@ static void OWSnapshotStart(void) {
 // «Home») с тёмным размытием и прячем полноэкранный градиент. Размытие — стиль Dark; точные
 // параметры из прошивки 13.4.1 взять не удалось: код этого экрана лежит в приложении, а не в кэше.
 static UIImage *OWCallWallpaper(void) {
-    NSString *name = UIApplication.sharedApplication.protectedDataAvailable ? @"Home.jpg" : @"Lock.jpg";
-    NSString *path = [@"/var/mobile/Library/OldWallpaper15" stringByAppendingPathComponent:name];
-    UIImage *image = [UIImage imageWithContentsOfFile:path];
-    if (!image) image = [UIImage imageWithContentsOfFile:[@"/var/mobile/Library/OldWallpaper15" stringByAppendingPathComponent:@"Lock.jpg"]];
-    return image;
+    NSString *key = UIApplication.sharedApplication.protectedDataAvailable ? @"Home" : @"Lock";
+    for (NSString *name in @[key, @"Lock", @"Home"]) {
+        NSData *data = CFBridgingRelease(CFPreferencesCopyAppValue((__bridge CFStringRef)name, CFSTR("com.local.oldwallpaper15.call")));
+        if ([data isKindOfClass:NSData.class]) {
+            UIImage *image = [UIImage imageWithData:data];
+            if (image) { OWCallMark(OWCallImage); return image; }
+        }
+    }
+    return nil;
 }
 
 static void OWCallHideGradients(UIView *root, UIView *keep, CGSize size, int depth) {
