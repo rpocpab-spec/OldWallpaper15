@@ -651,14 +651,16 @@ static void OWCallHideGradients(UIView *root, UIView *keep, CGSize size, int dep
         if (view == keep) continue;
         NSString *name = NSStringFromClass(view.class);
         BOOL big = view.bounds.size.width >= size.width * 0.9 && view.bounds.size.height >= size.height * 0.9;
-        if (big && ([name containsString:@"Gradient"] || [name hasSuffix:@"BackgroundView"])) view.hidden = YES;
+        // iOS 17.4.1: фон рисуют PHBackgroundGradientBlurView (дочерний экран PHAudioCallBackgroundGradientViewController)
+        // и PHContactWallpaperSensitiveBlurView (обои контакта)
+        if ([name containsString:@"BackgroundGradient"] || [name containsString:@"WallpaperSensitive"]) view.hidden = YES;
+        else if (big && ([name containsString:@"Gradient"] || [name hasSuffix:@"BackgroundView"])) view.hidden = YES;
         else if (depth > 0) OWCallHideGradients(view, keep, size, depth - 1);
     }
 }
 
-static void OWCallBackdrop(UIViewController *controller) {
+static void OWCallBackdropView(UIView *root) {
     OWCallMark(OWCallLayout);
-    UIView *root = controller.view;
     if (!root || root.bounds.size.width < 100) { OWCallMark(OWCallTiny); return; }
     UIImageView *backdrop = (UIImageView *)[root viewWithTag:0x0F17];
     if (!backdrop) {
@@ -678,7 +680,11 @@ static void OWCallBackdrop(UIViewController *controller) {
     }
     if (!CGRectEqualToRect(backdrop.frame, root.bounds)) backdrop.frame = root.bounds;
     if (root.subviews.firstObject != backdrop) [root sendSubviewToBack:backdrop];
-    OWCallHideGradients(root, backdrop, root.bounds.size, 2);
+    OWCallHideGradients(root, backdrop, root.bounds.size, 6);
+}
+
+static void OWCallBackdrop(UIViewController *controller) {
+    OWCallBackdropView(controller.view);
 }
 
 %group OWCallBackground
@@ -686,6 +692,13 @@ static void OWCallBackdrop(UIViewController *controller) {
 - (void)viewDidLayoutSubviews {
     %orig;
     OWCallBackdrop((UIViewController *)self);
+}
+%end
+// корневой вид экрана вызова: туда iOS 17.4.1 кладёт и градиент, и обои контакта
+%hook PHInCallRootView
+- (void)layoutSubviews {
+    %orig;
+    OWCallBackdropView((UIView *)self);
 }
 %end
 %end
