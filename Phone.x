@@ -637,7 +637,9 @@ static void OWSnapshotStart(void) {
 static UIImage *OWCallWallpaper(void) {
     NSString *key = UIApplication.sharedApplication.protectedDataAvailable ? @"Home" : @"Lock";
     for (NSString *name in @[key, @"Lock", @"Home"]) {
-        NSData *data = CFBridgingRelease(CFPreferencesCopyAppValue((__bridge CFStringRef)name, CFSTR("com.local.oldwallpaper15.call")));
+        NSData *data = CFBridgingRelease(CFPreferencesCopyAppValue((__bridge CFStringRef)[@"OW15" stringByAppendingString:name], CFSTR("com.apple.InCallService")));
+        if (![data isKindOfClass:NSData.class])
+            data = CFBridgingRelease(CFPreferencesCopyAppValue((__bridge CFStringRef)name, CFSTR("com.local.oldwallpaper15.call")));
         if ([data isKindOfClass:NSData.class]) {
             UIImage *image = [UIImage imageWithData:data];
             if (image) { OWCallMark(OWCallImage); return image; }
@@ -969,18 +971,58 @@ static void OWRecentsItems(UIViewController *controller, BOOL editing) {
 %end
 %end
 
+static BOOL OWHideHeaderPart(UIView *view, int depth) {
+    BOOL hid = NO;
+    for (UIView *sub in view.subviews) {
+        NSString *name = NSStringFromClass(sub.class);
+        if (!sub.hidden && ([name containsString:@"Poster"] || [name containsString:@"Gradient"] || [name containsString:@"Sensitive"])) {
+            sub.hidden = YES;
+            hid = YES;
+        } else if (depth > 0 && OWHideHeaderPart(sub, depth - 1)) hid = YES;
+    }
+    return hid;
+}
+
 %group OWPhoneHeaderPoster
 %hook CNContactHeaderView
 - (void)layoutSubviews {
     %orig;
     UIView *me = (UIView *)self;
+    BOOL hid = NO;
     for (NSString *name in @[@"posterView", @"sensitiveContentBlurView"]) {
         UIView *view = OWAsk(me, name);
         if ([view isKindOfClass:UIView.class] && !view.hidden) {
             view.hidden = YES;
-            OWPhoneMark(OWPhoneHeader);
+            hid = YES;
         }
     }
+    if (OWHideHeaderPart(me, 4)) hid = YES;
+    for (CALayer *layer in me.layer.sublayers)
+        if ([layer isKindOfClass:CAGradientLayer.class] && !layer.hidden) { layer.hidden = YES; hid = YES; }
+    if (me.backgroundColor) { me.backgroundColor = nil; hid = YES; }
+    if (hid) OWPhoneMark(OWPhoneHeader);
+}
+%end
+%end
+
+// строка «Contact Photo & Poster»: в 13.4.1 её нет
+static BOOL OWHasPosterText(UIView *view, int depth) {
+    if ([view isKindOfClass:UILabel.class] && [((UILabel *)view).text hasPrefix:@"Contact Photo"]) return YES;
+    if (depth <= 0) return NO;
+    for (UIView *sub in view.subviews) if (OWHasPosterText(sub, depth - 1)) return YES;
+    return NO;
+}
+
+%group OWPhonePosterRow
+%hook UITableViewCell
+- (void)layoutSubviews {
+    %orig;
+    UITableViewCell *cell = (UITableViewCell *)self;
+    if (cell.hidden || !OWHasPosterText(cell.contentView, 5)) return;
+    cell.hidden = YES;
+    CGRect frame = cell.frame;
+    if (frame.size.height > 0) { frame.size.height = 0; cell.frame = frame; }
+    OWPhoneMark(OWPhonePoster);
 }
 %end
 %end
@@ -1018,6 +1060,7 @@ static void OWRecentsItems(UIViewController *controller, BOOL editing) {
     if (NSClassFromString(@"CNContactContentNavigationItemUpdater")) %init(OWPhoneNavItems);
     if (NSClassFromString(@"CNContactHeaderView")) %init(OWPhoneHeaderPoster);
     if (NSClassFromString(@"CNContactViewController") && NSClassFromString(@"CNContactHeaderEditView")) %init(OWPhonePlatter);
+    %init(OWPhonePosterRow);
     %init(OWPhoneStrings);
     if (NSClassFromString(@"CNAccountsAndGroupsViewController")) %init(OWPhoneGroups);
     if (NSClassFromString(@"CNActionView") && NSClassFromString(@"CNActionsView")) %init(OWPhoneButtonStyle);
