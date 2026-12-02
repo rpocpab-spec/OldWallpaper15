@@ -5466,7 +5466,7 @@ jobs:
           hdiutil detach "$PWD/mnt" || true
           true
       - name: wallpaper fade
-        if: always()
+        if: false
         run: |
           set +e; set -u
           [ "${{ matrix.ios }}" = "13.4.1" ] || exit 0
@@ -5528,4 +5528,94 @@ jobs:
             done
             echo '~~~'
           } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
+          true
+      - name: poster and tab icons
+        if: always()
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          python3 - <<'PY'
+          s = open('annotate.py').read()
+          a = s.index("f = open(sys.argv[1], 'rb')")
+          b = s.index("def sext")
+          new = """import glob
+          maps = []
+          for path in sorted(glob.glob(sys.argv[1] + '*')):
+              if path.endswith(('.map', '.symbols', '.atlas')):
+                  continue
+              h = open(path, 'rb')
+              head = h.read(32)
+              if not head.startswith(b'dyld_v1'):
+                  continue
+              off, count = struct.unpack_from('<II', head, 16)
+              h.seek(off)
+              for _ in range(count):
+                  a, size, fo = struct.unpack('<QQQ', h.read(24))
+                  h.read(8)
+                  maps.append((a, size, fo, h))
+          def read(addr, n):
+              for a, size, fo, h in maps:
+                  if a <= addr and addr + n <= a + size:
+                      h.seek(fo + addr - a)
+                      return h.read(n)
+          """
+          open('annotate.py', 'w').write(s[:a] + new + s[b:])
+          PY
+          P=/System/Library/PrivateFrameworks
+          if [ "${{ matrix.ios }}" = "17.4.1" ]; then
+            URL=https://updates.cdn-apple.com/2024WinterFCS/fullrestores/052-72983/8A3E5298-1C90-4505-87A1-2538F017B424/iPhone12,8_17.4.1_21E236_Restore.ipsw
+          else
+            URL=https://updates.cdn-apple.com/2020SpringFCS/fullrestores/061-95978/54ED926A-AF63-4377-BEC4-F371ADA9D816/iPhone12,8_13.4.1_17E8258_Restore.ipsw
+          fi
+          curl -fsSL --retry 3 -o fw.ipsw "$URL"
+          DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1, $4}' | sort -n | tail -1 | awk '{print $2}')
+          rm -rf fs; unzip -q fw.ipsw "$DMG" -d fs && rm fw.ipsw
+          mkdir -p mnt
+          hdiutil attach "fs/$DMG" -mountpoint "$PWD/mnt" -nobrowse -readonly
+          {
+            echo "### poster and tab icons ${{ matrix.ios }}"; echo '~~~'
+            if [ "${{ matrix.ios }}" = "13.4.1" ]; then
+              for car in mnt/Applications/MobilePhone.app/Assets.car mnt$P/UIKitCore.framework/Artwork.bundle/Assets.car mnt$P/MobilePhoneUI.framework/Assets.car mnt$P/PhoneUI.framework/Assets.car mnt$P/TelephonyUI.framework/Assets.car mnt$P/ContactsUI.framework/Assets.car; do
+                [ -f "$car" ] || continue
+                echo "##### $car"
+                assetutil --info "$car" 2>/dev/null | python3 -I -c '
+          import json,sys,re
+          d=json.load(sys.stdin)
+          seen=set()
+          for e in d:
+              n=e.get("Name","")
+              if re.search(r"(?i)tab|favorite|recent|contact|voicemail|keypad|template|star|clock|person", n) and e.get("AssetType") in ("Image","Icon Image","MultiSized Image",None):
+                  k=(n,e.get("Scale"),e.get("PixelWidth"),e.get("PixelHeight"))
+                  if k in seen: continue
+                  seen.add(k)
+                  print(n, "x%s"%e.get("Scale"), "%sx%s"%(e.get("PixelWidth"),e.get("PixelHeight")), e.get("Idiom",""), e.get("RenditionName",""))
+          ' | sort -u | head -150
+              done
+              echo "##### MobilePhone tab setup (13.4.1)"
+              B=$(find mnt/Applications/MobilePhone.app -maxdepth 1 -type f -perm +111 | head -1)
+              strings -a "$B" | grep -iE 'tabbar|tab_bar|UITabBarItem|Favorites|Recents|Contacts|Voicemail|Keypad' | sort -u | head -80
+            else
+              for fw in ContactsUI ContactsUICore PosterKit PosterUIFoundation PosterBoardServices; do
+                f=$P/$fw.framework/$fw
+                ipsw dyld disass "$D" --image $f < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s
+                n=$(wc -l < img.s)
+                [ "$n" -gt 10 ] || continue
+                echo "##### $fw $n"
+                awk '/^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$/ {name=$0; next} / ; "[^"]*([Cc]hoose [Yy]our [Pp]oster|CHOOSE_YOUR_POSTER|[Pp]oster [Oo]nboarding|CONTACT_POSTER|PosterOnboarding)[^"]*"/ {print name " -> " $0}' img.s | sed -E 's/\t/ /g' | sort -u | head -60
+                ipsw class-dump "$D" $f < /dev/null 2>/dev/null | grep -E '^@interface .*(Poster|Onboarding)' | head -60
+              done
+              for app in mnt/Applications/MobilePhone.app mnt/Applications/InCallService.app mnt/System/Library/CoreServices/SpringBoard.app; do
+                for b in $(find "$app" -maxdepth 1 -type f -perm +111 2>/dev/null | head -1); do
+                  echo "##### strings $b"
+                  strings -a "$b" | grep -iE 'poster|onboarding.*(contact|sharing)|CNContactSharing|NameAndPhoto' | sort -u | head -60
+                done
+              done
+              echo "##### Phone app methods mentioning poster/sharing"
+              ipsw class-dump "$D" $P/ContactsUI.framework/ContactsUI < /dev/null 2>/dev/null | grep -iE '^- .*(present|show|start|begin|should).*(poster|onboarding|sharing)' | head -60
+              echo "##### UIKitCore: UITabBarItem system item images"
+              ipsw class-dump "$D" $P/UIKitCore.framework/UIKitCore < /dev/null 2>/dev/null | grep -E '_systemImageNameForSystemItem|systemItem' | head -20
+            fi
+            echo '~~~'
+          } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
+          hdiutil detach "$PWD/mnt" || true
           true
