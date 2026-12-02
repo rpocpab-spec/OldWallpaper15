@@ -6232,13 +6232,13 @@ jobs:
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           {
             echo "### searchfield ${{ matrix.ios }}"; echo '~~~'
-            for f in /System/Library/PrivateFrameworks/SpotlightUI.framework/SpotlightUI /System/Library/PrivateFrameworks/SpotlightUIInternal.framework/SpotlightUIInternal; do
+            for f in /System/Library/PrivateFrameworks/SpotlightUIShared.framework/SpotlightUIShared /System/Library/PrivateFrameworks/SpotlightUI.framework/SpotlightUI /System/Library/PrivateFrameworks/SpotlightUIInternal.framework/SpotlightUIInternal; do
               ipsw dyld disass "$D" --image $f < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s
               ipsw class-dump "$D" $f < /dev/null > cd.h 2>/dev/null
               echo "##### $f"
               echo "## methods"; awk '/^@interface/ {c=$2} /^- / && c ~ /^SPUI(TextField|SearchHeader|HeaderBlurView|DictationButton|SearchField)/ {print c": "$0}' cd.h | cut -c1-170 | head -160
               echo "## bodies"
-              pick '(SPUITextField|SPUISearchHeader|SPUIHeaderBlurView|SPUIDictationButton) (leftViewRectForBounds|rightViewRectForBounds|textRectForBounds|editingRectForBounds|placeholderRectForBounds|clearButtonRectForBounds|layoutSubviews|intrinsicContentSize|sizeThatFits|initWith|init|_update|update|setUp|_setUp|setFont|font|configure|didMoveToWindow|_layout|dictation|setPlaceholder|setLeftView|setRightView|searchIcon)' | raw | head -c 110000
+              pick '(SPUITextField|SPUISearchHeader|SPUIDictationButton) [a-zA-Z_]' | raw | head -c 90000
             done
           } | head -c 300000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
