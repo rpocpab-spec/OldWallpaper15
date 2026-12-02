@@ -11,7 +11,7 @@ static uint64_t sPhoneFlags;
 
 enum { OWPhoneLoaded = 1, OWPhoneTable = 2, OWPhoneList = 4, OWPhoneCard = 8, OWPhoneCardOff = 16,
        OWPhoneButtons = 32, OWPhoneLines = 64, OWPhoneRecents = 128, OWPhoneRecentsOff = 256, OWPhoneTabs = 512,
-       OWPhoneRows = 1024, OWPhonePoster = 2048, OWPhoneBand = 4096 };
+       OWPhoneRows = 1024, OWPhonePoster = 2048, OWPhoneBand = 4096, OWPhoneNames = 8192 };
 
 // экран вызова живёт в отдельной программе, у него своё состояние
 static const char *kOWCallState = "com.local.oldwallpaper15.incall";
@@ -258,6 +258,29 @@ static BOOL OWPosterController(UIViewController *controller) {
 %end
 %end
 
+// В 13.4.1 списки контактов назывались группами: «Groups», «Add Group» (английские надписи iOS 17 → прежние)
+%group OWPhoneStrings
+%hook NSBundle
+- (NSString *)localizedStringForKey:(NSString *)key value:(NSString *)value table:(NSString *)table {
+    NSString *result = %orig;
+    static NSBundle *contactsUI;
+    static NSDictionary *names;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        contactsUI = [NSBundle bundleForClass:NSClassFromString(@"CNContactStyle")];
+        names = @{@"Lists": @"Groups", @"Add List": @"Add Group", @"New List": @"New Group",
+                  @"Delete List": @"Delete Group", @"Rename List": @"Rename Group", @"List Name": @"Group Name",
+                  @"Add to List": @"Add to Group", @"Add to List\u2026": @"Add to Group\u2026",
+                  @"Remove from List": @"Remove from Group", @"New List\u2026": @"New Group\u2026"};
+    });
+    if (self != contactsUI) return result;
+    NSString *old = names[result];
+    if (old) OWPhoneMark(OWPhoneNames);
+    return old ?: result;
+}
+%end
+%end
+
 // Значки кнопок вызова. Имена символов в 13.4.1 и 17.4.1 совпадают, но рисунок и размер другие: берётся
 // рисунок из набора символов самой iOS 13.4.1, стиль LargeTitle (34 pt) и средний масштаб
 static NSString *const kOWGlyphs13 = @"/var/jb/Library/OldWallpaper15/Status/Glyphs13.bundle";
@@ -485,15 +508,16 @@ static void OWCallStart(void) {
         OWCallStart();
         return;
     }
-    if (![bundle isEqualToString:@"com.apple.mobilephone"]) return;
+    BOOL contacts = [bundle isEqualToString:@"com.apple.MobileAddressBook"];
+    if (![bundle isEqualToString:@"com.apple.mobilephone"] && !contacts) return;
     notify_register_check(kOWPhoneState, &sPhoneToken);
     sPhoneFlags = 0;
     OWPhoneMark(OWPhoneLoaded);
     OWSnapshotStart();
     %init(OWPhone);
-    if (NSClassFromString(@"DialerController")) %init(OWPhoneKeypadIcon);
-    %init(OWPhoneTabIcons);
-    OWRecentsStart();
+    if (!contacts && NSClassFromString(@"DialerController")) %init(OWPhoneKeypadIcon);
+    if (!contacts) %init(OWPhoneTabIcons);
+    if (!contacts) OWRecentsStart();
     if ([NSUserDefaults.standardUserDefaults integerForKey:kOWCardPending] >= 3) {
         OWPhoneMark(OWPhoneCardOff);
         return;
@@ -501,6 +525,7 @@ static void OWCallStart(void) {
     dlopen("/System/Library/Frameworks/ContactsUI.framework/ContactsUI", RTLD_NOW);
     if (NSClassFromString(@"CNContactStyle")) %init(OWPhoneCardStyle);
     if (NSClassFromString(@"CNContactContentViewController") && NSClassFromString(@"CNContactContentUnitaryViewController")) %init(OWPhoneCardRows);
+    %init(OWPhoneStrings);
     if (NSClassFromString(@"CNActionView") && NSClassFromString(@"CNActionsView")) %init(OWPhoneButtonStyle);
     if (NSClassFromString(@"CNContactContentDisplayViewController")) %init(OWPhoneSeparators);
     if (NSClassFromString(@"CNContactContentUnitaryViewController")) %init(OWPhoneSeparatorsUnitary);
