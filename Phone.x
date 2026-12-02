@@ -974,6 +974,16 @@ static void OWRecentsItems(UIViewController *controller, BOOL editing) {
     OWPhoneMark(OWPhonePods);
     return NO;
 }
+// своя кнопка «назад» на плашке; без неё остаётся обычная стрелка с названием предыдущего экрана
+- (id)platterBackBarButtonItem {
+    OWPhoneMark(OWPhonePods);
+    return nil;
+}
+%end
+%hook CNContactContentNavigationItemUpdater
+- (void)updateBackButtonForPlatterStyleForController:(id)controller mode:(NSInteger)mode platterBackBarButtonItem:(id)item animated:(BOOL)animated {
+    OWPhoneMark(OWPhonePods);
+}
 %end
 %hook CNContactHeaderEditView
 - (BOOL)shouldShowPoster {
@@ -1045,12 +1055,17 @@ static BOOL OWInContactHeader(UIView *view) {
     %orig;
     UIView *me = (UIView *)self;
     BOOL hid = NO;
-    for (NSString *name in @[@"posterView", @"sensitiveContentBlurView"]) {
+    for (NSString *name in @[@"posterView", @"sensitiveContentBlurView", @"avatarBackgroundView", @"blurView"]) {
         UIView *view = OWAsk(me, name);
         if ([view isKindOfClass:UIView.class] && !view.hidden) {
             view.hidden = YES;
             hid = YES;
         }
+    }
+    id gradientLayer = OWAsk(me, @"avatarBackgroundGradientLayer");
+    if ([gradientLayer isKindOfClass:CALayer.class] && !((CALayer *)gradientLayer).hidden) {
+        ((CALayer *)gradientLayer).hidden = YES;
+        hid = YES;
     }
     if (OWHideHeaderPart(me, 4)) hid = YES;
     // iOS 17 кладёт под шапку обычный UIView с градиентом на всю шапку; в 13.4.1 шапка на чёрном фоне
