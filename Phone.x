@@ -1015,8 +1015,32 @@ static void OWFixHeaderText(UIView *view, int depth) {
     }
 }
 
+static BOOL OWInContactHeader(UIView *view) {
+    int guard = 0;
+    for (UIView *up = view.superview; up && guard < 8; up = up.superview, guard++)
+        if ([NSStringFromClass(up.class) hasPrefix:@"CNContactHeader"]) return YES;
+    return NO;
+}
+
+%group OWPhoneHeaderLabels
+%hook UILabel
+- (void)setTextColor:(UIColor *)color {
+    if (OWWhiteColor(color) && OWInContactHeader((UIView *)self)) color = UIColor.labelColor;
+    %orig(color);
+}
+%end
+%end
+
 %group OWPhoneHeaderPoster
 %hook CNContactHeaderView
+- (void)didMoveToWindow {
+    %orig;
+    OWFixHeaderText((UIView *)self, 6);
+}
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    %orig;
+    OWFixHeaderText((UIView *)self, 6);
+}
 - (void)layoutSubviews {
     %orig;
     UIView *me = (UIView *)self;
@@ -1051,8 +1075,8 @@ static void OWFixHeaderText(UIView *view, int depth) {
 static BOOL OWHidePlatter(UIView *button, UIView *view, int depth) {
     BOOL hid = NO;
     for (UIView *sub in view.subviews) {
-        if (sub.class == UIImageView.class && !sub.hidden && sub.bounds.size.height >= 28 && sub.bounds.size.height <= 36
-            && sub.bounds.size.width >= button.bounds.size.width * 0.9 && sub.bounds.size.height >= button.bounds.size.height * 0.9) {
+        if (sub.class == UIImageView.class && !sub.hidden && sub.bounds.size.height >= 29 && sub.bounds.size.height <= 35
+            && sub.bounds.size.width >= 29 && sub.bounds.size.width <= 70) {
             sub.hidden = YES;
             hid = YES;
         } else if (depth > 0 && OWHidePlatter(button, sub, depth - 1)) hid = YES;
@@ -1167,7 +1191,7 @@ static BOOL OWHasPosterText(UIView *view, int depth) {
     if (NSClassFromString(@"CNContactStyle")) %init(OWPhoneCardStyle);
     if (NSClassFromString(@"CNContactContentViewController") && NSClassFromString(@"CNContactContentUnitaryViewController") && NSClassFromString(@"CNContactContentDisplayViewController") && NSClassFromString(@"CNContactView")) %init(OWPhoneCardRows);
     if (NSClassFromString(@"CNContactContentNavigationItemUpdater")) %init(OWPhoneNavItems);
-    if (NSClassFromString(@"CNContactHeaderView")) %init(OWPhoneHeaderPoster);
+    if (NSClassFromString(@"CNContactHeaderView")) { %init(OWPhoneHeaderPoster); %init(OWPhoneHeaderLabels); }
     if (NSClassFromString(@"CNContactViewController") && NSClassFromString(@"CNContactHeaderEditView")) %init(OWPhonePlatter);
     %init(OWPhonePosterRow);
     if (NSClassFromString(@"_UIButtonBarButton")) %init(OWPhonePlatterImages);
