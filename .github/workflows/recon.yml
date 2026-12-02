@@ -5799,7 +5799,7 @@ jobs:
           } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
           true
       - name: monogram class
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -5846,4 +5846,56 @@ jobs:
             done
             echo '~~~'
           } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
+          true
+      - name: groups screen and monogram raw
+        if: always()
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          python3 - <<'PY'
+          s = open('annotate.py').read()
+          a = s.index("f = open(sys.argv[1], 'rb')")
+          b = s.index("def sext")
+          new = """import glob
+          maps = []
+          for path in sorted(glob.glob(sys.argv[1] + '*')):
+              if path.endswith(('.map', '.symbols', '.atlas')):
+                  continue
+              h = open(path, 'rb')
+              head = h.read(32)
+              if not head.startswith(b'dyld_v1'):
+                  continue
+              off, count = struct.unpack_from('<II', head, 16)
+              h.seek(off)
+              for _ in range(count):
+                  a, size, fo = struct.unpack('<QQQ', h.read(24))
+                  h.read(8)
+                  maps.append((a, size, fo, h))
+          def read(addr, n):
+              for a, size, fo, h in maps:
+                  if a <= addr and addr + n <= a + size:
+                      h.seek(fo + addr - a)
+                      return h.read(n)
+          """
+          open('annotate.py', 'w').write(s[:a] + new + s[b:])
+          PY
+          pick() { awk -v k="$1" '/^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$/ {f=($0 ~ k)} f' img.s; }
+          raw() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | cut -c1-150; }
+          {
+            echo "### groups raw ${{ matrix.ios }}"; echo '~~~'
+            f=/System/Library/PrivateFrameworks/PersonaUI.framework/PersonaUI
+            ipsw dyld disass "$D" --image $f < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s
+            echo "##### PersonaUI raw"
+            pick '(PRMonogram stringAttributesForDiameter|PRMonogram fontForIndex|PRMonogram kerningForFontIndex)' | raw | head -c 60000
+            f=/System/Library/Frameworks/ContactsUI.framework/ContactsUI
+            ipsw dyld disass "$D" --image $f < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s
+            ipsw class-dump "$D" $f < /dev/null > cd.h 2>/dev/null
+            echo "##### CNAccountsAndGroups interfaces"
+            for c in CNAccountsAndGroupsViewController CNAccountsAndGroupsTableViewCell CNAccountsAndGroupsDataSource CNAccountsAndGroupsCell CNAccountsAndGroupsStyle CNInsetGroupsAndAccountsStyle; do
+              awk -v c="$c" '$0 ~ "^@interface "c" "{f=1} f{print} f&&/^@end/{exit}' cd.h | cut -c1-170 | head -120
+            done
+            echo "##### strings and bodies"
+            pick 'CNAccountsAndGroupsViewController' | raw | grep -E '^[-+_]|; "|fmov|mov w' | head -c 150000
+          } | head -c 1000000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
