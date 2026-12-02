@@ -626,6 +626,61 @@ static void OWSnapshotStart(void) {
     }];
 }
 
+
+// Фон экрана звонка. В 13.4.1 за интерфейсом вызова видны размытые обои; iOS 17 рисует вместо них
+// цветной градиент. Ставим под интерфейс обои твика (на заблокированном экране — «Lock», иначе —
+// «Home») с тёмным размытием и прячем полноэкранный градиент. Размытие — стиль Dark; точные
+// параметры из прошивки 13.4.1 взять не удалось: код этого экрана лежит в приложении, а не в кэше.
+static UIImage *OWCallWallpaper(void) {
+    NSString *name = UIApplication.sharedApplication.protectedDataAvailable ? @"Home.jpg" : @"Lock.jpg";
+    NSString *path = [@"/var/mobile/Library/OldWallpaper15" stringByAppendingPathComponent:name];
+    UIImage *image = [UIImage imageWithContentsOfFile:path];
+    if (!image) image = [UIImage imageWithContentsOfFile:[@"/var/mobile/Library/OldWallpaper15" stringByAppendingPathComponent:@"Lock.jpg"]];
+    return image;
+}
+
+static void OWCallHideGradients(UIView *root, UIView *keep, CGSize size, int depth) {
+    for (UIView *view in root.subviews) {
+        if (view == keep) continue;
+        NSString *name = NSStringFromClass(view.class);
+        BOOL big = view.bounds.size.width >= size.width * 0.9 && view.bounds.size.height >= size.height * 0.9;
+        if (big && ([name containsString:@"Gradient"] || [name hasSuffix:@"BackgroundView"])) view.hidden = YES;
+        else if (depth > 0) OWCallHideGradients(view, keep, size, depth - 1);
+    }
+}
+
+static void OWCallBackdrop(UIViewController *controller) {
+    UIView *root = controller.view;
+    if (!root || root.bounds.size.width < 100) return;
+    UIImageView *backdrop = (UIImageView *)[root viewWithTag:0x0F17];
+    if (!backdrop) {
+        UIImage *image = OWCallWallpaper();
+        if (!image) return;
+        backdrop = [[UIImageView alloc] initWithImage:image];
+        backdrop.tag = 0x0F17;
+        backdrop.contentMode = UIViewContentModeScaleAspectFill;
+        backdrop.clipsToBounds = YES;
+        backdrop.userInteractionEnabled = NO;
+        UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleDark]];
+        blur.frame = backdrop.bounds;
+        blur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [backdrop addSubview:blur];
+        [root insertSubview:backdrop atIndex:0];
+    }
+    if (!CGRectEqualToRect(backdrop.frame, root.bounds)) backdrop.frame = root.bounds;
+    if (root.subviews.firstObject != backdrop) [root sendSubviewToBack:backdrop];
+    OWCallHideGradients(root, backdrop, root.bounds.size, 2);
+}
+
+%group OWCallBackground
+%hook PHAudioCallViewController
+- (void)viewDidLayoutSubviews {
+    %orig;
+    OWCallBackdrop((UIViewController *)self);
+}
+%end
+%end
+
 static void OWCallStart(void) {
     notify_register_check(kOWCallState, &sCallToken);
     sCallFlags = 0;
@@ -646,6 +701,7 @@ static void OWCallStart(void) {
         [NSUserDefaults.standardUserDefaults setInteger:0 forKey:kOWCallPending];
     });
     %init(OWInCall);
+    if (NSClassFromString(@"PHAudioCallViewController")) %init(OWCallBackground);
     if (NSClassFromString(@"PHAudioCallControlsViewController") &&
         [UIImage respondsToSelector:NSSelectorFromString(@"tpHierarchicalImageForSymbolType:pointSize:")])
         %init(OWCallGlyphImages);
