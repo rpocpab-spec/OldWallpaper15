@@ -143,6 +143,11 @@ hdiutil attach -readonly -nobrowse -mountpoint "$WORK/mnt" "$DMG"
 mkdir -p "$OUT/Phone"
 "$WORK/carpng" "$WORK/mnt/Applications/MobilePhone.app/Assets.car" "$OUT/Phone" named tabbar_keypad
 test -f "$OUT/Phone/tabbar_keypad@2x.png"
+# остальные значки вкладок «Телефона» 13.4.1: Избранное, Недавние, Контакты — из общего набора UIKit, Голосовая почта — своя
+"$WORK/carpng" "$WORK/mnt/Applications/MobilePhone.app/Assets.car" "$OUT/Phone" named tabbar_voicemail || echo "no tabbar_voicemail" >&2
+for name in UITabBarFavoritesTemplate UITabBarHistoryTemplate UITabBarRecentsTemplate UITabBarContactsTemplate; do
+    "$WORK/carpng" "$WORK/mnt/System/Library/PrivateFrameworks/UIKitCore.framework/Artwork.bundle/Assets.car" "$OUT/Phone" named "$name" || echo "no $name" >&2
+done
 mkdir -p "$OUT/Home"
 "$WORK/carpng" "$WORK/mnt/System/Library/PrivateFrameworks/CoverSheet.framework/Assets.car" "$OUT/Home" named SBCameraPageIndicator
 # крестик удаления значка из режима редактирования iOS 13.4.1
