@@ -6242,6 +6242,19 @@ jobs:
             done
           } | head -c 300000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### spotlightwin ${{ matrix.ios }}"; echo '~~~'
+            f=/System/Library/PrivateFrameworks/SearchUI.framework/SearchUI
+            ipsw dyld disass "$D" --image $f < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s
+            ipsw class-dump "$D" $f < /dev/null > cd.h 2>/dev/null
+            echo "##### classes"; grep -E '^@interface' cd.h | grep -E 'SearchUI(ResultTable|Table|Section|Card|AppIcon|Background|Platter|Inset|Result|Collection)' | cut -c1-140 | head -150
+            echo "##### methods"; awk '/^@interface/ {c=$2} /^- / && c ~ /^SearchUI(ResultTableViewController|TableViewCell|TableViewController|AppIcon[A-Za-z]*|InsetRounded[A-Za-z]*|CollectionTableHeader)$/ {print c": "$0}' cd.h | grep -iE 'inset|round|background|corner|style|margin|padding|height|layout|icon|label|font|color|separator|platter|blur' | cut -c1-190 | head -200
+            echo "##### bodies"
+            pick '(SearchUIResultTableViewController (init|initWith|viewDidLoad|viewWillLayoutSubviews|viewDidLayoutSubviews|loadView|tableViewStyle|_tableViewStyle|shouldUseInsetRoundedSections|setShouldUseInsetRoundedSections|tableView:heightForRowAtIndexPath|tableView:willDisplayCell|updateTableViewBackground|configureTableView|setupTableView)|SearchUITableViewCell (layoutSubviews|setBackgroundColor|updateBackground|_updateBackground|setUsesInsetRoundedSection)|SearchUIAppIcon[A-Za-z]* (init|initWith|layoutSubviews|sizeThatFits|updateWith)|SearchUIInsetRounded[A-Za-z]* )' | rawu | head -c 160000
+            echo "##### font map"
+            awk '/^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$/ {fn=$0} /__got\._UIFont(TextStyle|Weight)/ {sub(/^.*; /,""); print fn " -> " $0}' img.s | grep -E 'SearchUI(AppIcon|Table|ResultTable|Card|Section|Background)' | grep -Ev 'Test|Debug' | sort -u | head -200
+          } | head -c 700000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
 
       - name: ifaces
