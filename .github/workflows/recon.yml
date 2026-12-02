@@ -6284,6 +6284,21 @@ jobs:
             pick '(CNContactHeaderView (layoutSubviews|updateConstraints|setContentOffset|scrollViewDidScroll|_?updateFor[A-Za-z]*|sizeThatFits)|CNContactContentNavigationItemUpdater [a-zA-Z:]*|CNContactView (scrollViewDidScroll|layoutSubviews|_?update[A-Za-z]*Header[A-Za-z]*))' | rawu | head -c 200000
           } | head -c 800000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### actioncolors ${{ matrix.ios }}"; echo '~~~'
+            f=/System/Library/Frameworks/ContactsUI.framework/ContactsUI
+            ipsw dyld disass "$D" --image $f < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s
+            ipsw class-dump "$D" $f < /dev/null > cd.h 2>/dev/null
+            for c in CNActionView CNActionsView CNContactActionView CNContactActionsContainerView; do
+              echo "## interface $c"
+              awk -v c="$c" '$0 ~ "^@interface "c" " || $0 ~ "^@interface "c"$" {f=1} f {print} /^@end/ {if (f) exit}' cd.h | cut -c1-200 | head -80
+            done
+            echo "## CNContactStyle colours"
+            grep -E '^-\[CNContactStyle [a-zA-Z]*(Color|Colour)[a-zA-Z]*\];' cd.h | head -80
+            echo "## bodies"
+            pick '(CNActionView (init|initWith|layoutSubviews|setEnabled|_?update[A-Za-z]*|setTintColor|tintColorDidChange|setStyle|_?applyStyle[A-Za-z]*|titleLabel|setTitle|setHighlighted|setDisabled)|CNContactStyle (actionTextColor|actionTitleColor|actionDisabledColor|disabledActionColor|[a-zA-Z]*[Dd]isabled[A-Za-z]*|[a-zA-Z]*action[A-Za-z]*Color)|CNUIColorRepository [a-zA-Z]*[Dd]isabled[A-Za-z]*|CNUIColorRepository [a-zA-Z]*action[A-Za-z]*)' | rawu | head -c 150000
+          } | head -c 500000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
 
       - name: ifaces
