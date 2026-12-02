@@ -4,6 +4,8 @@
 #import <UIKit/UIKit.h>
 #import <notify.h>
 #import <dlfcn.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
 
 static const char *kOWPhoneState = "com.local.oldwallpaper15.phone";
 static int sPhoneToken = NOTIFY_TOKEN_INVALID;
@@ -11,7 +13,7 @@ static uint64_t sPhoneFlags;
 
 enum { OWPhoneLoaded = 1, OWPhoneTable = 2, OWPhoneList = 4, OWPhoneCard = 8, OWPhoneCardOff = 16,
        OWPhoneButtons = 32, OWPhoneLines = 64, OWPhoneRecents = 128, OWPhoneRecentsOff = 256, OWPhoneTabs = 512,
-       OWPhoneRows = 1024, OWPhonePoster = 2048, OWPhoneBand = 4096, OWPhoneNames = 8192 };
+       OWPhoneRows = 1024, OWPhonePoster = 2048, OWPhoneBand = 4096, OWPhoneNames = 8192, OWPhoneGroups = 16384 };
 
 // экран вызова живёт в отдельной программе, у него своё состояние
 static const char *kOWCallState = "com.local.oldwallpaper15.incall";
@@ -254,6 +256,90 @@ static BOOL OWPosterController(UIViewController *controller) {
 - (void)pushViewController:(UIViewController *)controller animated:(BOOL)animated {
     if (OWPosterController(controller)) return;
     %orig;
+}
+%end
+%end
+
+// Экран «Groups» как в 13.4.1: таблица со списком аккаунтов и групп, галочки у выбранных, кнопка Done.
+// Данные и выбор — те же объекты CNAccountsAndGroupsDataSource; нет нужных методов — остаётся экран iOS 17
+@interface OWGroupsTable : UITableViewController
+@property (nonatomic, weak) UIViewController *owner;
+@end
+
+@implementation OWGroupsTable
+- (NSArray *)sections { return [[(id)self.owner valueForKey:@"dataSource"] valueForKey:@"sections"]; }
+- (id)itemAt:(NSIndexPath *)path { return [[self.sections[path.section] valueForKey:@"items"] objectAtIndex:path.row]; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return self.sections.count; }
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
+    return [[self.sections[section] valueForKey:@"items"] count];
+}
+- (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section {
+    return [self.sections[section] valueForKey:@"title"];
+}
+- (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
+    UITableViewCell *cell = [table dequeueReusableCellWithIdentifier:@"OWGroupsCell"];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"OWGroupsCell"];
+    id item = [self itemAt:path];
+    cell.textLabel.text = [item valueForKey:@"name"];
+    cell.indentationLevel = [item valueForKey:@"parentItem"] ? 1 : 0;
+    cell.accessoryType = [[item valueForKey:@"selected"] boolValue] ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    return cell;
+}
+- (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
+    id item = [self itemAt:path];
+    id source = [(id)self.owner valueForKey:@"dataSource"];
+    if ([[item valueForKey:@"type"] integerValue] == 0 && [source respondsToSelector:NSSelectorFromString(@"setServerFilterForItem:")]) {
+        ((void (*)(id, SEL, id))objc_msgSend)(source, NSSelectorFromString(@"setServerFilterForItem:"), item);
+        [self finish];
+        return;
+    }
+    [item setValue:@(![[item valueForKey:@"selected"] boolValue]) forKey:@"selected"];
+    if ([source respondsToSelector:NSSelectorFromString(@"updateRootItemSelection")])
+        ((void (*)(id, SEL))objc_msgSend)(source, NSSelectorFromString(@"updateRootItemSelection"));
+    [table deselectRowAtIndexPath:table.indexPathForSelectedRow animated:YES];
+    [table reloadData];
+}
+- (void)finish {
+    id delegate = [(id)self.owner valueForKey:@"delegate"];
+    SEL done = NSSelectorFromString(@"accountsAndGroupsViewControllerDidFinish:");
+    if ([delegate respondsToSelector:done]) ((void (*)(id, SEL, id))objc_msgSend)(delegate, done, self.owner);
+    else [self.owner.presentingViewController dismissViewControllerAnimated:YES completion:nil];
+}
+@end
+
+static void OWInstallGroups(UIViewController *owner) {
+    if (objc_getAssociatedObject(owner, &sPhoneToken)) return;
+    id source = [owner respondsToSelector:NSSelectorFromString(@"dataSource")] ? [owner valueForKey:@"dataSource"] : nil;
+    if (!source || ![source respondsToSelector:NSSelectorFromString(@"sections")]) return;
+    OWGroupsTable *table = [[OWGroupsTable alloc] initWithStyle:UITableViewStyleGrouped];
+    table.owner = owner;
+    objc_setAssociatedObject(owner, &sPhoneToken, table, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [owner addChildViewController:table];
+    table.view.frame = owner.view.bounds;
+    table.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [owner.view addSubview:table.view];
+    [table didMoveToParentViewController:owner];
+    UIView *collection = [owner respondsToSelector:NSSelectorFromString(@"collectionView")] ? [owner valueForKey:@"collectionView"] : nil;
+    collection.hidden = YES;
+    OWPhoneMark(OWPhoneGroups);
+}
+
+%group OWPhoneGroups
+%hook CNAccountsAndGroupsViewController
+- (void)viewDidLoad {
+    %orig;
+    OWInstallGroups(self);
+}
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    OWGroupsTable *table = objc_getAssociatedObject(self, &sPhoneToken);
+    if (!table) return;
+    self.title = @"Groups";
+    self.navigationItem.title = @"Groups";
+    UIBarButtonItem *done = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:table action:@selector(finish)];
+    self.navigationItem.leftBarButtonItems = nil;
+    self.navigationItem.rightBarButtonItems = @[done];
+    [table.tableView reloadData];
 }
 %end
 %end
@@ -526,6 +612,7 @@ static void OWCallStart(void) {
     if (NSClassFromString(@"CNContactStyle")) %init(OWPhoneCardStyle);
     if (NSClassFromString(@"CNContactContentViewController") && NSClassFromString(@"CNContactContentUnitaryViewController")) %init(OWPhoneCardRows);
     %init(OWPhoneStrings);
+    if (NSClassFromString(@"CNAccountsAndGroupsViewController")) %init(OWPhoneGroups);
     if (NSClassFromString(@"CNActionView") && NSClassFromString(@"CNActionsView")) %init(OWPhoneButtonStyle);
     if (NSClassFromString(@"CNContactContentDisplayViewController")) %init(OWPhoneSeparators);
     if (NSClassFromString(@"CNContactContentUnitaryViewController")) %init(OWPhoneSeparatorsUnitary);
