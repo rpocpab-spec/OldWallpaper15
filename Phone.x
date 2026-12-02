@@ -13,7 +13,7 @@ static uint64_t sPhoneFlags;
 
 enum { OWPhoneLoaded = 1, OWPhoneTable = 2, OWPhoneList = 4, OWPhoneCard = 8, OWPhoneCardOff = 16,
        OWPhoneButtons = 32, OWPhoneLines = 64, OWPhoneRecents = 128, OWPhoneRecentsOff = 256, OWPhoneTabs = 512,
-       OWPhoneRows = 1024, OWPhonePoster = 2048, OWPhoneBand = 4096, OWPhoneNames = 8192, OWPhoneGroups = 16384 };
+       OWPhoneRows = 1024, OWPhonePoster = 2048, OWPhoneBand = 4096, OWPhoneNames = 8192, OWPhoneGroups = 16384, OWPhonePods = 32768, OWPhoneHeader = 65536, OWPhoneRecentsNav = 131072 };
 
 // экран вызова живёт в отдельной программе, у него своё состояние
 static const char *kOWCallState = "com.local.oldwallpaper15.incall";
@@ -780,7 +780,7 @@ static BOOL OWBarBusy;
 // Кнопки панели правятся в момент смены, а не при показе экрана: iOS 17 заменяет их сама при входе в
 // режим правки и при выходе из него
 static void OWFixBar(UINavigationItem *item) {
-    if (OWBarBusy) return;
+    if (OWBarBusy || YES) return; // заменено перехватом MPRecentsTableViewController (OWRecentsNavFix)
     UIView *title = item.titleView;
     if (![title isKindOfClass:UISegmentedControl.class] || ((UISegmentedControl *)title).numberOfSegments != 2) return;
     OWBarBusy = YES;
@@ -870,6 +870,96 @@ static void OWRecentsBar(UIViewController *controller) {
 %end
 %end
 
+// «Recents» как в 13.4.1: справа «Edit» сразу включает режим правки; в режиме правки слева «Clear»,
+// справа «Done». В iOS 17.4.1 те же методы (setNavigationItemsForEditing:animated:, clearButtonItem,
+// doneButtonItem) есть у MPRecentsTableViewController, но вместо «Edit» ставится меню профиля.
+@interface OWEditTarget : NSObject
+@property (nonatomic, weak) UIViewController *controller;
+@end
+
+@implementation OWEditTarget
+- (void)edit:(id)sender {
+    [self.controller setEditing:YES animated:YES];
+}
+@end
+
+static char sOWEditTargetKey, sOWEditButtonKey;
+
+static id OWAsk(id target, NSString *name) {
+    SEL sel = NSSelectorFromString(name);
+    return [target respondsToSelector:sel] ? ((id (*)(id, SEL))objc_msgSend)(target, sel) : nil;
+}
+
+static void OWRecentsItems(UIViewController *controller, BOOL editing) {
+    if (!controller.isViewLoaded) return;
+    UINavigationItem *item = controller.navigationItem;
+    if (editing) {
+        UIBarButtonItem *clear = OWAsk(controller, @"clearButtonItem");
+        UIBarButtonItem *done = OWAsk(controller, @"doneButtonItem");
+        if (clear && item.leftBarButtonItem != clear) item.leftBarButtonItem = clear;
+        if (done && item.rightBarButtonItem != done) item.rightBarButtonItem = done;
+    } else {
+        UIBarButtonItem *edit = objc_getAssociatedObject(controller, &sOWEditButtonKey);
+        if (!edit) {
+            OWEditTarget *target = [OWEditTarget new];
+            target.controller = controller;
+            edit = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemEdit target:target action:@selector(edit:)];
+            objc_setAssociatedObject(controller, &sOWEditTargetKey, target, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(controller, &sOWEditButtonKey, edit, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        if (item.rightBarButtonItem != edit) item.rightBarButtonItem = edit;
+        if (item.leftBarButtonItem) item.leftBarButtonItem = nil;
+    }
+    OWPhoneMark(OWPhoneRecentsNav);
+}
+
+%group OWRecentsNavFix
+%hook MPRecentsTableViewController
+- (void)setNavigationItemsForEditing:(BOOL)editing animated:(BOOL)animated {
+    %orig;
+    OWRecentsItems((UIViewController *)self, editing);
+}
+- (void)updateNavigationItemsForEditing {
+    %orig;
+    OWRecentsItems((UIViewController *)self, ((UIViewController *)self).isEditing);
+}
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    OWRecentsItems((UIViewController *)self, ((UIViewController *)self).isEditing);
+}
+%end
+%end
+
+// Карточка контакта: кнопки сверху без овальных плашек (в 12 и 13 — синяя стрелка с названием
+// прошлого экрана и синее «Edit»), без постера и цветной полосы под ним
+%group OWPhoneNavItems
+%hook CNContactContentNavigationItemUpdater
+- (void)applyPlatterStyleToBarButtonItems:(id)items navItemController:(id)controller isEditing:(BOOL)editing {
+    OWPhoneMark(OWPhonePods);
+}
+- (id)buttonPlatterImage {
+    return nil;
+}
+%end
+%end
+
+%group OWPhoneHeaderPoster
+%hook CNContactHeaderView
+- (void)layoutSubviews {
+    %orig;
+    UIView *me = (UIView *)self;
+    for (NSString *name in @[@"posterView", @"sensitiveContentBlurView"]) {
+        UIView *view = OWAsk(me, name);
+        if ([view isKindOfClass:UIView.class] && !view.hidden) {
+            view.hidden = YES;
+            OWPhoneMark(OWPhoneHeader);
+        }
+    }
+}
+%end
+%end
+
+
 %ctor {
     NSString *bundle = NSBundle.mainBundle.bundleIdentifier;
     if ([bundle isEqualToString:@"com.apple.InCallService"]) {
@@ -889,6 +979,7 @@ static void OWRecentsBar(UIViewController *controller) {
     if (!contacts) OWRecentsStart();
     if (!contacts) %init(OWPhoneRecentsBar);
     if (!contacts) %init(OWPhoneRecentsItems);
+    if (!contacts && NSClassFromString(@"MPRecentsTableViewController")) %init(OWRecentsNavFix);
     if ([NSUserDefaults.standardUserDefaults integerForKey:kOWCardPending] >= 3) {
         OWPhoneMark(OWPhoneCardOff);
         [NSUserDefaults.standardUserDefaults setInteger:0 forKey:kOWCardPending];
@@ -898,6 +989,8 @@ static void OWRecentsBar(UIViewController *controller) {
     dlopen("/System/Library/Frameworks/ContactsUI.framework/ContactsUI", RTLD_NOW);
     if (NSClassFromString(@"CNContactStyle")) %init(OWPhoneCardStyle);
     if (NSClassFromString(@"CNContactContentViewController") && NSClassFromString(@"CNContactContentUnitaryViewController") && NSClassFromString(@"CNContactContentDisplayViewController") && NSClassFromString(@"CNContactView")) %init(OWPhoneCardRows);
+    if (NSClassFromString(@"CNContactContentNavigationItemUpdater")) %init(OWPhoneNavItems);
+    if (NSClassFromString(@"CNContactHeaderView")) %init(OWPhoneHeaderPoster);
     %init(OWPhoneStrings);
     if (NSClassFromString(@"CNAccountsAndGroupsViewController")) %init(OWPhoneGroups);
     if (NSClassFromString(@"CNActionView") && NSClassFromString(@"CNActionsView")) %init(OWPhoneButtonStyle);
