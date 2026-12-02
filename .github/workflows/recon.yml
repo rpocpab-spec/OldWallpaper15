@@ -6279,7 +6279,7 @@ jobs:
           true
 
       - name: otool
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w
@@ -6335,4 +6335,27 @@ jobs:
             wc -l ov.txt tv.txt
             { echo "### otool $b"; echo '~~~'; python3 ana.py $b; echo '~~~'; } | head -c 480000 >> "$GITHUB_STEP_SUMMARY"
           done
+          true
+
+      - name: otool diag
+        run: |
+          set +e; set -u
+          cd w
+          {
+            echo "### diag"; echo '~~~'
+            lipo -info apps/InCallService apps/MobilePhone 2>&1
+            for b in InCallService; do
+              otool -arch arm64e -ov apps/$b > ov.txt 2> ov.err
+              otool -arch arm64e -tV apps/$b > tv.txt 2> tv.err
+              wc -l ov.txt tv.txt ov.err tv.err
+              head -3 ov.err tv.err
+              grep -n 'Contents of' ov.txt | head -20
+              echo "--- ov head"; sed -n 1,60p ov.txt | cut -c1-150
+              echo "--- first instanceSize"; grep -n -m1 -B6 -A14 'baseMethods' ov.txt | cut -c1-150
+              echo "--- tv head"; sed -n 1,25p tv.txt | cut -c1-150
+              echo "--- sym"; nm -arch arm64e apps/$b 2>&1 | head -5
+              echo "--- ipsw macho"; ipsw macho info --objc apps/$b 2>&1 | head -30
+            done
+            echo '~~~'
+          } | head -c 200000 >> "$GITHUB_STEP_SUMMARY"
           true
