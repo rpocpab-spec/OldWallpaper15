@@ -6498,10 +6498,7 @@ jobs:
               m = re.match(r'^([0-9a-f]{16})\t', l)
               if m: idx[int(m.group(1), 16)] = i
           starts = set(a for _, _, a in methods)
-          total = 0
-          print('## bodies')
-          for c, n, a in sel:
-              if not re.search(m_re, n) or a not in idx or total > 420000: continue
+          def body(c, n, a):
               out = ['-[%s %s] @%x' % (c, n, a)]
               i = idx[a]; k = 0; pages = {}
               while i < len(tv) and k < 400:
@@ -6522,8 +6519,24 @@ jobs:
                       if r: l += ' ; ' + r
                   if re.match(r'(stp|ldp|pacibsp|autibsp|retab|ret$)', l) or 'objc_retain' in l or 'objc_release' in l or 'autorelease' in l: continue
                   out.append(l[:170])
+              return out
+          total = 0
+          print('## bodies')
+          for c, n, a in sel:
+              if not re.search(m_re, n) or a not in idx or total > 300000: continue
+              out = body(c, n, a)
               total += sum(len(x) for x in out)
               print('\n'.join(out))
+          hunt_re = {'InCallService': r'effectWithStyle|initWithEffect|effectForBlurEffect|_UIBackdropView|initWithPrivateStyle|initWithSettings|setBackgroundEffectView|backdropView|setBlursBackground|UIBlurEffect|UIVisualEffectView|_setDrawsAsBackdropOverlay',
+                     'MobilePhone': r'setBarStyle|setBarTintColor|setTranslucent|setBackgroundImage:forBarPosition|setShadowImage|setTitleTextAttributes|setLargeTitle|prefersLargeTitles|UINavigationBarAppearance|setStandardAppearance|setScrollEdgeAppearance|setBackdropStyle|setBackIndicator|setBackButtonTitle|backBarButtonItem|setLeftItemsSupplementBackButton|setTintColor|configureWithOpaque|configureWithDefault'}[name]
+          print('## hunt')
+          total = 0
+          for c, n, a in methods:
+              if a not in idx or total > 300000: continue
+              out = body(c, n, a)
+              if any(re.search(hunt_re, x) for x in out[1:]):
+                  total += sum(len(x) for x in out)
+                  print('\n'.join(out))
           PY
           for b in InCallService MobilePhone; do
             otool -arch arm64e -ov apps/$b > ov.txt 2>ov.err
