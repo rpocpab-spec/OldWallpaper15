@@ -22,7 +22,7 @@ static uint64_t sSearchFlags;
 enum {
     OWSearchLoaded = 1, OWSearchGaveUp = 2, OWSearchFieldClass = 4, OWSearchHooked = 8,
     OWSearchInit = 16, OWSearchMoved = 32, OWSearchNoConstraint = 64, OWSearchAppeared = 128,
-    OWSearchFieldVisible = 256, OWSearchHeaderHit = 512, OWSearchHeaderRestyled = 1024,
+    OWSearchFieldVisible = 256, OWSearchHeaderHit = 512, OWSearchHeaderRestyled = 1024, OWSearchMetrics = 2048, OWSearchMic = 4096,
 };
 
 // След по шагам и защита от падения: отметки пишутся в настройки Spotlight и переживают его
@@ -430,6 +430,69 @@ static void OWHeaderRestyle(UIView *header) {
 %end
 %end
 
+// Поле поиска как в 13.4.1 (размеры из SpotlightUI 13.4.1, SPUITextField):
+//  - текст начинается с x=30, на 1 ниже, и сужен: ширина = ширина - (30 - x) - 4;
+//  - кнопка очистки сдвинута на 2 влево (в письме справа налево — на 1);
+//  - микрофон занимает место кнопки очистки, высота — высота его картинки dictation_mic_button,
+//    по вертикали он выровнен по центру кнопки очистки.
+// В iOS 17.4.1 для обычного телефона (без плавающего окна и нижнего поля) этих сдвигов нет.
+static BOOL OWFieldPlain(void) {
+    if ([UIApplication.sharedApplication userInterfaceLayoutDirection] == UIUserInterfaceLayoutDirectionRightToLeft) return NO;
+    Class defaults = NSClassFromString(@"SPUIDefaults");
+    for (NSString *name in @[@"enableFloatingWindow", @"bottomSearchFieldEnabled"]) {
+        SEL selector = NSSelectorFromString(name);
+        if ([defaults respondsToSelector:selector] && ((BOOL (*)(id, SEL))objc_msgSend)(defaults, selector)) return NO;
+    }
+    return YES;
+}
+
+static UIImage *OWFieldMicImage(void) {
+    SEL kit = NSSelectorFromString(@"kitImageNamed:");
+    if (![UIImage respondsToSelector:kit]) return nil;
+    return ((UIImage *(*)(id, SEL, NSString *))objc_msgSend)(UIImage.class, kit, @"dictation_mic_button");
+}
+
+static CGRect OWFieldUIKitClear(id field, CGRect bounds) {
+    struct objc_super sup = { field, NSClassFromString(@"SPUITextField") };
+    return ((CGRect (*)(struct objc_super *, SEL, CGRect))objc_msgSendSuper2)(&sup, NSSelectorFromString(@"clearButtonRectForBounds:"), bounds);
+}
+
+%group OWSearchFieldMetrics
+%hook SPUITextField
+- (CGRect)_shiftedBoundsForText:(CGRect)rect {
+    if (!OWFieldPlain()) return %orig;
+    OWSearchMark(OWSearchMetrics);
+    return CGRectMake(30, 1, rect.size.width - (30 - rect.origin.x) - 4, rect.size.height);
+}
+- (CGRect)clearButtonRectForBounds:(CGRect)bounds {
+    CGRect rect = %orig;
+    if (OWFieldPlain()) rect.origin.x -= 2;
+    return rect;
+}
+- (CGRect)rightViewRectForBounds:(CGRect)bounds {
+    UIImage *mic = OWFieldMicImage();
+    if (!mic || !OWFieldPlain()) return %orig;
+    CGRect clear = OWFieldUIKitClear(self, bounds);
+    CGFloat height = mic.size.height;
+    OWSearchMark(OWSearchMic);
+    return CGRectMake(clear.origin.x, clear.origin.y - 0.5 * (height - clear.size.height), clear.size.width, height);
+}
+- (void)resetMicrophoneButtonWithScale:(NSInteger)scale {
+    %orig;
+    UIImage *mic = OWFieldMicImage();
+    UIView *right = [(UITextField *)self rightView];
+    if (!mic || !OWFieldPlain() || ![right isKindOfClass:UIButton.class]) return;
+    UIButton *button = (UIButton *)right;
+    SEL config = NSSelectorFromString(@"configuration"), setConfig = NSSelectorFromString(@"setConfiguration:");
+    if ([button respondsToSelector:config] && [button respondsToSelector:setConfig] && ((id (*)(id, SEL))objc_msgSend)(button, config))
+        ((void (*)(id, SEL, id))objc_msgSend)(button, setConfig, nil);
+    [button setImage:[mic imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] forState:UIControlStateNormal];
+    button.contentMode = UIViewContentModeCenter;
+    [(UITextField *)self setNeedsLayout];
+}
+%end
+%end
+
 %ctor {
     if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) {
         %init(OWSearchSpringBoard);
@@ -466,4 +529,5 @@ static void OWHeaderRestyle(UIView *header) {
     %init(OWSearch);
     dlopen("/System/Library/PrivateFrameworks/SearchUI.framework/SearchUI", RTLD_NOW);
     if (NSClassFromString(@"SearchUITableHeaderViewShared")) %init(OWSearchHeaders);
+    if (NSClassFromString(@"SPUITextField")) %init(OWSearchFieldMetrics);
 }
