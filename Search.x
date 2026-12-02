@@ -315,6 +315,75 @@ static void OWSearchMove(UIViewController *controller) {
 %end
 %end
 
+
+// «Siri Suggestions» и другие заголовки секций. В 13.4.1 заголовок — SearchUITableHeaderView: шрифт
+// Headline с жирным начертанием (без заглавных букв), расстояние от верха до базовой линии 19.5,
+// от базовой линии до низа 8; у кнопки справа тот же шрифт, а верхний отступ на 8 меньше (11.5).
+// Отступы считает тот же метод SearchUIAutoLayout customBaselineInsets:font:, что и в 13.4.1.
+// На iPad заголовки в скруглённых секциях остаются системными.
+@interface SearchUITableHeaderView : UIView
+@end
+
+static id OWHeaderGet(id target, NSString *name) {
+    SEL sel = NSSelectorFromString(name);
+    if (![target respondsToSelector:sel]) return nil;
+    return ((id (*)(id, SEL))objc_msgSend)(target, sel);
+}
+
+static UIFont *OWHeaderFont(void) {
+    UIFont *base = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+    UIFontDescriptor *bold = [base.fontDescriptor fontDescriptorWithSymbolicTraits:UIFontDescriptorTraitBold];
+    return bold ? [UIFont fontWithDescriptor:bold size:0] : base;
+}
+
+static void OWHeaderInsets(id label, CGFloat top, CGFloat bottom) {
+    SEL set = NSSelectorFromString(@"setCustomAlignmentRectInsets:");
+    SEL calc = NSSelectorFromString(@"customBaselineInsets:font:");
+    Class layout = NSClassFromString(@"SearchUIAutoLayout");
+    if (!label || ![label respondsToSelector:set] || ![layout respondsToSelector:calc]) return;
+    UIFont *font = OWHeaderGet(label, @"font");
+    if (!font) return;
+    UIEdgeInsets insets = ((UIEdgeInsets (*)(Class, SEL, CGFloat, CGFloat, CGFloat, CGFloat, UIFont *))objc_msgSend)(layout, calc, top, 0, bottom, 0, font);
+    ((void (*)(id, SEL, UIEdgeInsets))objc_msgSend)(label, set, insets);
+}
+
+static void OWHeaderRestyle(UIView *header) {
+    id inset = OWHeaderGet(header, @"shouldUseInsetRoundedSections");
+    SEL flag = NSSelectorFromString(@"shouldUseInsetRoundedSections");
+    if ([header respondsToSelector:flag] && ((BOOL (*)(id, SEL))objc_msgSend)(header, flag)) return;
+    (void)inset;
+    UIFont *font = OWHeaderFont();
+    id title = OWHeaderGet(header, @"titleLabel");
+    id button = OWHeaderGet(header, @"headerOptionButton");
+    id buttonTitle = OWHeaderGet(button, @"titleLabel");
+    SEL setFont = NSSelectorFromString(@"setFont:");
+    BOOL changed = NO;
+    for (id label in @[title ?: NSNull.null, buttonTitle ?: NSNull.null]) {
+        if (label == NSNull.null || ![label respondsToSelector:setFont]) continue;
+        UIFont *current = OWHeaderGet(label, @"font");
+        if ([current isEqual:font]) continue;
+        ((void (*)(id, SEL, UIFont *))objc_msgSend)(label, setFont, font);
+        changed = YES;
+    }
+    if (!changed) return;
+    OWHeaderInsets(title, 19.5, 8);
+    OWHeaderInsets(buttonTitle, 11.5, 0);
+    [header setNeedsLayout];
+}
+
+%group OWSearchHeaders
+%hook SearchUITableHeaderView
+- (void)updateWithSection:(id)section isExpanded:(BOOL)expanded usesInsetRoundedSection:(BOOL)rounded {
+    %orig;
+    OWHeaderRestyle((UIView *)self);
+}
+- (void)layoutSubviews {
+    OWHeaderRestyle((UIView *)self);
+    %orig;
+}
+%end
+%end
+
 %ctor {
     if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) {
         %init(OWSearchSpringBoard);
@@ -345,4 +414,6 @@ static void OWSearchMove(UIViewController *controller) {
         || !NSClassFromString(@"SPUITextField")) return;
     OWSearchMark(OWSearchFieldClass | OWSearchHooked);
     %init(OWSearch);
+    dlopen("/System/Library/PrivateFrameworks/SearchUI.framework/SearchUI", RTLD_NOW);
+    if (NSClassFromString(@"SearchUITableHeaderView")) %init(OWSearchHeaders);
 }
