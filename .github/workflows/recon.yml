@@ -5947,7 +5947,7 @@ jobs:
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
       - name: separators
-        if: false
+        if: always()
         run: |
           set +e; set -u
           cd w; . ./lib.sh
