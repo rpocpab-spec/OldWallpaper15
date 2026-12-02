@@ -6268,6 +6268,22 @@ jobs:
             pick '(SearchUICollectionViewLayout[A-Za-z]* (init|initWith|layoutSectionFor|sectionLayout|section[A-Za-z]*|listSection|insets|contentInsets|cornerRadius|interGroupSpacing|headerItem|boundarySupplementary|configuration|layoutForSection|_?create[A-Za-z]*)|SearchUICollectionViewLayoutConfiguration [a-zA-Z]*|SearchUIResultsCollectionViewController (viewDidLoad|collectionView:|listConfiguration|setupCollectionView|createLayout|layout[A-Za-z]*)|SearchUICollectionViewController (viewDidLoad|createLayout|layout[A-Za-z]*|listConfiguration))' | rawu | head -c 260000
           } | head -c 800000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### cardhead ${{ matrix.ios }}"; echo '~~~'
+            f=/System/Library/Frameworks/ContactsUI.framework/ContactsUI
+            ipsw dyld disass "$D" --image $f < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s
+            ipsw class-dump "$D" $f < /dev/null > cd.h 2>/dev/null
+            echo "##### methods about header scroll, platter, back button"
+            awk '/^@interface/ {c=$2} /^[-+] / && c ~ /^CN(ContactHeader|ContactView|ContactContentNavigationItemUpdater|ContactContentViewController|ContactViewController|ContactContentDisplayViewController|ContactContentUnitaryViewController|CardSharedProfile|ContactNavigation)/ {print c": "$0}' cd.h | grep -iE 'sticky|pinned|stretch|collapse|compact|shrink|scroll|parallax|platter|backbar|backbutton|shared|poster|gradient|navigationitem|largeTitle|barbutton|updateNavigation' | cut -c1-230 | head -300
+            echo "##### interfaces"
+            for c in CNContactHeaderView CNContactHeaderStaticDisplayView CNContactHeaderDisplayView CNContactNavigationItemUpdater CNContactContentNavigationItemUpdater CNCardSharedProfileCell CNContactContentViewController; do
+              echo "## $c"
+              awk -v c="$c" '$0 ~ "^@interface "c" " || $0 ~ "^@interface "c"$" {f=1} f {print} /^@end/ {if (f) exit}' cd.h | cut -c1-210 | head -90
+            done
+            echo "##### bodies"
+            pick '(CNContactHeaderView (layoutSubviews|updateConstraints|setContentOffset|scrollViewDidScroll|_?updateFor[A-Za-z]*|sizeThatFits)|CNContactContentNavigationItemUpdater [a-zA-Z:]*|CNContactView (scrollViewDidScroll|layoutSubviews|_?update[A-Za-z]*Header[A-Za-z]*))' | rawu | head -c 200000
+          } | head -c 800000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
 
       - name: ifaces
