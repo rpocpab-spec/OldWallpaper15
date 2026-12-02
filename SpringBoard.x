@@ -1085,68 +1085,6 @@ static void OWCoverPage(UIView *effect) {
 %end
 %end
 
-// Переход после установки новых обоев, как на записи iOS 13: экран темнеет за 0,5 с, под чёрным
-// открывается домашний экран и проявляется за 0,5 с
-static UIWindow *sOWCurtain;
-
-static void OWGoHome(void) {
-    UIApplication *app = UIApplication.sharedApplication;
-    SEL press = NSSelectorFromString(@"_simulateHomeButtonPress");
-    if ([app respondsToSelector:press]) {
-        ((void (*)(id, SEL))objc_msgSend)(app, press);
-        return;
-    }
-    Class controllers = NSClassFromString(@"SBUIController");
-    SEL shared = NSSelectorFromString(@"sharedInstance"), single = NSSelectorFromString(@"handleHomeButtonSinglePressUp");
-    if (![controllers respondsToSelector:shared]) return;
-    id controller = ((id (*)(id, SEL))objc_msgSend)(controllers, shared);
-    if ([controller respondsToSelector:single]) ((BOOL (*)(id, SEL))objc_msgSend)(controller, single);
-}
-
-static void OWDropCurtain(UIWindow *curtain) {
-    curtain.hidden = YES;
-    if (sOWCurtain == curtain) sOWCurtain = nil;
-}
-
-static void OWShowCurtain(void) {
-    if (sOWCurtain) return;
-    UIWindowScene *scene = nil;
-    for (UIScene *one in UIApplication.sharedApplication.connectedScenes) {
-        if (![one isKindOfClass:UIWindowScene.class] || ((UIWindowScene *)one).screen != UIScreen.mainScreen) continue;
-        if (!scene || one.activationState == UISceneActivationStateForegroundActive) scene = (UIWindowScene *)one;
-    }
-    if (!scene) return;
-    UIWindow *curtain = [[UIWindow alloc] initWithWindowScene:scene];
-    sOWCurtain = curtain;
-    curtain.frame = UIScreen.mainScreen.bounds;
-    curtain.windowLevel = 2000;
-    UIViewController *black = [UIViewController new];
-    black.view.backgroundColor = UIColor.blackColor;
-    curtain.rootViewController = black;
-    curtain.alpha = 0;
-    curtain.hidden = NO;
-    [UIView animateWithDuration:0.5 delay:0 options:UIViewAnimationOptionCurveLinear animations:^{
-        curtain.alpha = 1;
-    } completion:^(BOOL finished) {
-        OWGoHome();
-        // под чёрным экраном успевает пройти системное сворачивание программы
-        [UIView animateWithDuration:0.5 delay:0.6 options:UIViewAnimationOptionCurveLinear animations:^{
-            curtain.alpha = 0;
-        } completion:^(BOOL done) {
-            OWDropCurtain(curtain);
-        }];
-    }];
-    // страховка: чёрный экран не может остаться
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        OWDropCurtain(curtain);
-    });
-}
-
-static void OWHomeRequested(CFNotificationCenterRef center, void *observer, CFStringRef name,
-                            const void *object, CFDictionaryRef info) {
-    dispatch_async(dispatch_get_main_queue(), ^{ OWShowCurtain(); });
-}
-
 %ctor {
     if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) return;
     %init(OWSpringBoard);
@@ -1158,8 +1096,6 @@ static void OWHomeRequested(CFNotificationCenterRef center, void *observer, CFSt
         CFSTR("com.local.oldwallpaper15/report"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, OWIconsRequested,
         CFSTR("com.local.oldwallpaper15/icons"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
-    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, OWHomeRequested,
-        CFSTR("com.local.oldwallpaper15/gohome"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
     // В режиме энергосбережения перспектива выключается
     [NSNotificationCenter.defaultCenter addObserverForName:NSProcessInfoPowerStateDidChangeNotification object:nil
         queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
