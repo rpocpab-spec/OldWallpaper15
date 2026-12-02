@@ -6286,26 +6286,70 @@ jobs:
           cat > ana.py <<'PY'
           import re, sys, collections
           name = sys.argv[1]
-          pats = {'InCallService': (r'PHInCall|PHAudioCall|PHCallView|PHVideoCall|PHBackground|PHStatusBar|PHInCallRoot', r'setBackgroundStyle|setCallForBackgroundImage|blursBackground|updateBackground|viewDidLoad|ViewDidLayout|viewWillLayout|_ensure|setWallpaperTunnelActive|initWithFrame|layoutSubviews|backgroundEffect|backgroundImage|setBlur'),
-                  'MobilePhone': (r'Recents|PHContact|MPRecents|NavigationController|PHNav', r'viewWillAppear|viewDidLoad|navigationItem|setupNav|updateNav|edit|Edit|clear|Clear|segmented|Segment|leftBar|rightBar|titleView|_update|setEditing|BackButton|backButton')}[name]
+          pats = {'InCallService': (r'PHInCall|PHAudioCall|PHCallView|PHVideoCall|PHBackground|PHStatusBar|PHBackdrop', r'setBackgroundStyle|setCallForBackgroundImage|blursBackground|updateBackground|viewDidLoad|iewDidLayout|iewWillLayout|_ensure|setWallpaperTunnelActive|initWith|layoutSubviews|backgroundEffect|backgroundImage|setBlur|Backdrop|backdrop|Blur|blur'),
+                  'MobilePhone': (r'Recents|PHContact|MPRecents|NavigationController|PHNav|PHApp|PHTab|MPApp|MobilePhone', r'viewWillAppear|viewDidLoad|navigationItem|setupNav|updateNav|[eE]dit|[cC]lear|egment|leftBar|rightBar|titleView|_update|setEditing|[bB]ackButton|[bB]ar[A-Z]|[tT]ranslucent|[aA]ppearance|[bB]ackground|[sS]eparator|[tT]ableView:viewFor|didFinishLaunching')}[name]
           cls_re, m_re = pats
+          import subprocess
+          def read_strings():
+              out = {}
+              try:
+                  lt = open('l.txt').read().split('\n')
+                  data = open(sys.argv[2], 'rb').read()
+                  sec = {}
+                  cur = {}
+                  for l in lt:
+                      l = l.strip()
+                      if l.startswith('sectname'): cur = {'n': l.split()[1]}
+                      elif l.startswith('addr') and cur is not None and 'n' in cur: cur['a'] = int(l.split()[1], 16)
+                      elif l.startswith('size') and 'n' in cur and 'a' in cur: cur['s'] = int(l.split()[1], 16)
+                      elif l.startswith('offset') and 'n' in cur and 's' in cur:
+                          cur['o'] = int(l.split()[1]); sec[cur['n']] = cur; cur = {}
+                  for nm in ('__objc_methname', '__objc_classname'):
+                      if nm in sec:
+                          c = sec[nm]; b = data[c['o']:c['o'] + c['s']]; p = 0
+                          while p < len(b):
+                              e = b.find(b'\0', p)
+                              if e < 0: break
+                              out[c['a'] + p] = b[p:e].decode('latin1'); p = e + 1
+              except Exception as ex:
+                  print('strings error', ex)
+              return out
+          strs = read_strings()
+          clsname = {}
           ov = open('ov.txt').read().split('\n')
-          cur = None; methods = []
-          for i, l in enumerate(ov):
-              m = re.search(r'_OBJC_CLASS_\$_(\w+)', l)
-              if m and re.match(r'^[0-9a-f]{16} ', l): cur = m.group(1)
-              m = re.match(r'^\s+name 0x[0-9a-f]+ (\S+)$', l)
-              if m and cur:
-                  for j in range(i + 1, min(i + 5, len(ov))):
-                      im = re.match(r'^\s+imp (0x[0-9a-f]+)', ov[j])
-                      if im:
-                          methods.append((cur, m.group(1), int(im.group(1), 16)))
-                          break
+          cur = None; caddr = 0; pend = None; methods = []; refs = {}; raw = []; sect = None
+          for l in ov:
+              m = re.match(r'^Contents of \((\S+)\) section', l)
+              if m: sect = m.group(1); continue
+              if sect == '__DATA_CONST,__objc_classlist':
+                  m = re.match(r'^[0-9a-f]{16} (0x[0-9a-f]+)$', l)
+                  if m: caddr = int(m.group(1), 16); continue
+                  m = re.match(r'^ {8}name\s+0x[0-9a-f]+ (\S+)$', l)
+                  if m:
+                      cur = m.group(1)
+                      clsname[caddr] = cur
+                      continue
+                  m = re.match(r'^ {12}name\s+0x[0-9a-f]+ (\S+)$', l)
+                  if m: pend = m.group(1); continue
+                  m = re.match(r'^ {12}imp\s+(0x[0-9a-f]+)', l)
+                  if m and cur and pend:
+                      methods.append((cur, pend, int(m.group(1), 16))); pend = None
+              elif sect in ('__DATA,__objc_selrefs', '__DATA,__objc_classrefs', '__DATA,__objc_superrefs'):
+                  m = re.match(r'^([0-9a-f]{16}) (.*)$', l)
+                  if m:
+                      toks = m.group(2).split()
+                      ptr = next((int(t, 16) for t in toks if re.match(r'^0x[0-9a-f]+$', t)), None)
+                      nm = toks[-1] if toks and not re.match(r'^0x[0-9a-f]+$', toks[-1]) else None
+                      if nm is None and ptr is not None: nm = strs.get(ptr) or clsname.get(ptr)
+                      raw.append(l)
+                      if nm: refs[int(m.group(1), 16)] = nm
           sel = [x for x in methods if re.search(cls_re, x[0])]
-          print('## classes', len(set(x[0] for x in sel)), 'methods', len(sel))
+          print('## raw refs sample', raw[:3], raw[-2:], 'strs', len(strs))
+          print('## all classes', len(set(x[0] for x in methods)), 'methods', len(methods), 'refs', len(refs))
+          print('## selected classes', len(set(x[0] for x in sel)), 'methods', len(sel))
           by = collections.OrderedDict()
           for c, n, a in sel: by.setdefault(c, []).append(n)
-          for c, ns in by.items(): print(c + ': ' + ' '.join(ns)[:400])
+          for c, ns in by.items(): print(c + ': ' + ' '.join(ns)[:500])
           tv = open('tv.txt').read().split('\n')
           idx = {}
           for i, l in enumerate(tv):
@@ -6317,15 +6361,21 @@ jobs:
           for c, n, a in sel:
               if not re.search(m_re, n) or a not in idx or total > 420000: continue
               out = ['-[%s %s] @%x' % (c, n, a)]
-              i = idx[a]; k = 0
-              while i < len(tv) and k < 260:
-                  l = tv[i]
-                  if k and int(re.match(r'^([0-9a-f]{16})', l).group(1), 16) in starts if re.match(r'^[0-9a-f]{16}', l) else False: break
-                  l = re.sub(r'^[0-9a-f]{16}\t', '', l).replace('\t', ' ')
-                  if not re.match(r'(stp|ldp|pacibsp|autibsp|retab|ret$)', l) and 'objc_retain' not in l and 'objc_release' not in l and 'autorelease' not in l:
-                      out.append(l[:170])
-                  if l.startswith('ret'): break
+              i = idx[a]; k = 0; pages = {}
+              while i < len(tv) and k < 400:
+                  m = re.match(r'^([0-9a-f]{16})\t(.*)$', tv[i])
+                  if not m: break
+                  if k and int(m.group(1), 16) in starts: break
+                  l = m.group(2).replace('\t', ' ')
                   i += 1; k += 1
+                  mm = re.match(r'adrp\s+(x\d+), \S+ ; (0x[0-9a-f]+)', l)
+                  if mm: pages[mm.group(1)] = int(mm.group(2), 16)
+                  mm = re.match(r'ldr\s+x\d+, \[(x\d+)(?:, #(0x[0-9a-f]+))?\]', l)
+                  if mm and mm.group(1) in pages:
+                      r = refs.get(pages[mm.group(1)] + int(mm.group(2) or '0', 16))
+                      if r: l += ' ; ' + r
+                  if re.match(r'(stp|ldp|pacibsp|autibsp|retab|ret$)', l) or 'objc_retain' in l or 'objc_release' in l or 'autorelease' in l: continue
+                  out.append(l[:170])
               total += sum(len(x) for x in out)
               print('\n'.join(out))
           PY
@@ -6425,6 +6475,7 @@ jobs:
           for b in InCallService MobilePhone; do
             otool -arch arm64e -ov apps/$b > ov.txt 2>ov.err
             otool -arch arm64e -tV apps/$b > tv.txt 2>tv.err
-            { echo "### otool $b"; echo '~~~'; python3 ana.py $b; echo '~~~'; } | head -c 480000 >> "$GITHUB_STEP_SUMMARY"
+            otool -arch arm64e -l apps/$b > l.txt 2>/dev/null
+            { echo "### otool $b"; echo '~~~'; python3 ana.py $b apps/$b; echo '~~~'; } | head -c 480000 >> "$GITHUB_STEP_SUMMARY"
           done
           true
