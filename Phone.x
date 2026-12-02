@@ -18,7 +18,7 @@ enum { OWPhoneLoaded = 1, OWPhoneTable = 2, OWPhoneList = 4, OWPhoneCard = 8, OW
 // экран вызова живёт в отдельной программе, у него своё состояние
 static const char *kOWCallState = "com.local.oldwallpaper15.incall";
 static int sCallToken = NOTIFY_TOKEN_INVALID;
-enum { OWCallLoaded = 1, OWCallClass = 2, OWCallAsked = 4, OWCallOff = 8, OWCallGlyphs = 16, OWCallVC = 32, OWCallBackdropBuilt = 64, OWCallImage = 128 };
+enum { OWCallLoaded = 1, OWCallClass = 2, OWCallAsked = 4, OWCallOff = 8, OWCallGlyphs = 16, OWCallVC = 32, OWCallBackdropBuilt = 64, OWCallImage = 128, OWCallLayout = 256, OWCallTiny = 512, OWCallNoImage = 1024 };
 static uint64_t sCallFlags;
 static NSString *const kOWCallPending = @"OWCallPending199";
 
@@ -657,12 +657,13 @@ static void OWCallHideGradients(UIView *root, UIView *keep, CGSize size, int dep
 }
 
 static void OWCallBackdrop(UIViewController *controller) {
+    OWCallMark(OWCallLayout);
     UIView *root = controller.view;
-    if (!root || root.bounds.size.width < 100) return;
+    if (!root || root.bounds.size.width < 100) { OWCallMark(OWCallTiny); return; }
     UIImageView *backdrop = (UIImageView *)[root viewWithTag:0x0F17];
     if (!backdrop) {
         UIImage *image = OWCallWallpaper();
-        if (!image) return;
+        if (!image) { OWCallMark(OWCallNoImage); return; }
         backdrop = [[UIImageView alloc] initWithImage:image];
         backdrop.tag = 0x0F17;
         backdrop.contentMode = UIViewContentModeScaleAspectFill;
