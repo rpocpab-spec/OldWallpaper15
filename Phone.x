@@ -943,6 +943,20 @@ static void OWRecentsItems(UIViewController *controller, BOOL editing) {
 %end
 %end
 
+%group OWPhonePlatter
+%hook CNContactViewController
+- (BOOL)displayNavigationButtonsShouldUsePlatterStyle {
+    OWPhoneMark(OWPhonePods);
+    return NO;
+}
+%end
+%hook CNContactHeaderEditView
+- (BOOL)shouldShowPoster {
+    return NO;
+}
+%end
+%end
+
 %group OWPhoneHeaderPoster
 %hook CNContactHeaderView
 - (void)layoutSubviews {
@@ -991,6 +1005,7 @@ static void OWRecentsItems(UIViewController *controller, BOOL editing) {
     if (NSClassFromString(@"CNContactContentViewController") && NSClassFromString(@"CNContactContentUnitaryViewController") && NSClassFromString(@"CNContactContentDisplayViewController") && NSClassFromString(@"CNContactView")) %init(OWPhoneCardRows);
     if (NSClassFromString(@"CNContactContentNavigationItemUpdater")) %init(OWPhoneNavItems);
     if (NSClassFromString(@"CNContactHeaderView")) %init(OWPhoneHeaderPoster);
+    if (NSClassFromString(@"CNContactViewController") && NSClassFromString(@"CNContactHeaderEditView")) %init(OWPhonePlatter);
     %init(OWPhoneStrings);
     if (NSClassFromString(@"CNAccountsAndGroupsViewController")) %init(OWPhoneGroups);
     if (NSClassFromString(@"CNActionView") && NSClassFromString(@"CNActionsView")) %init(OWPhoneButtonStyle);
