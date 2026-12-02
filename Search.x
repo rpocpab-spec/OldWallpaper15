@@ -96,6 +96,12 @@ static NSString *OWSearchBrief(id object) {
     if ([font isKindOfClass:UIFont.class]) extra = [NSString stringWithFormat:@" font=%@ %.1f", ((UIFont *)font).fontName, ((UIFont *)font).pointSize];
     id text = OWSearchGet(view, @"text");
     if ([text isKindOfClass:NSString.class] && [(NSString *)text length] && [(NSString *)text length] < 30) extra = [extra stringByAppendingFormat:@" text=%@", text];
+    if (view.layer.cornerRadius > 0) extra = [extra stringByAppendingFormat:@" r=%.1f", view.layer.cornerRadius];
+    if (view.backgroundColor) {
+        CGFloat r = 0, g = 0, b = 0, a = 0;
+        if ([view.backgroundColor getRed:&r green:&g blue:&b alpha:&a] && a > 0)
+            extra = [extra stringByAppendingFormat:@" bg=%.2f,%.2f,%.2f,%.2f", r, g, b, a];
+    }
     return [NSString stringWithFormat:@"%@ %@ hid=%d a=%.2f win=%d%@", NSStringFromClass([view class]),
         NSStringFromCGRect(view.frame), view.hidden, view.alpha, view.window != nil, extra];
 }
@@ -110,7 +116,7 @@ static UIView *OWSearchFindClass(UIView *view, NSString *name) {
 }
 
 static void OWSearchDump(UIView *view, NSInteger depth, NSMutableString *out) {
-    if (out.length > 14000) return;
+    if (out.length > 32000) return;
     [out appendFormat:@"%*s%@\n", (int)depth, "", OWSearchBrief(view)];
     if ([view isKindOfClass:UINavigationBar.class]) {
         for (UINavigationItem *item in ((UINavigationBar *)view).items)
