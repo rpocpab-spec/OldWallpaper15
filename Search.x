@@ -349,10 +349,6 @@ static void OWHeaderInsets(id label, CGFloat top, CGFloat bottom) {
 
 static void OWHeaderRestyle(UIView *header) {
     OWSearchMark(OWSearchHeaderHit);
-    id inset = OWHeaderGet(header, @"shouldUseInsetRoundedSections");
-    SEL flag = NSSelectorFromString(@"shouldUseInsetRoundedSections");
-    if ([header respondsToSelector:flag] && ((BOOL (*)(id, SEL))objc_msgSend)(header, flag)) return;
-    (void)inset;
     UIFont *font = OWHeaderFont();
     id title = OWHeaderGet(header, @"titleLabel");
     id button = OWHeaderGet(header, @"headerOptionButton");
@@ -374,6 +370,14 @@ static void OWHeaderRestyle(UIView *header) {
 }
 
 %group OWSearchHeaders
+// iPhone с iOS 17 рисует заголовок как строку списка (UIListContentConfiguration) в скруглённой секции;
+// в 13.4.1 его рисует метка — просим именно такой вариант
+%hook SearchUITableHeaderView
+- (void)updateWithSection:(id)section isExpanded:(BOOL)expanded usesInsetRoundedSection:(BOOL)rounded {
+    %orig(section, expanded, NO);
+    OWHeaderRestyle((UIView *)self);
+}
+%end
 // В iOS 17.4.1 заголовок раздела («Siri Suggestions») — общий класс SearchUITableHeaderViewShared:
 // его используют и таблица, и коллекция
 %hook SearchUITableHeaderViewShared
