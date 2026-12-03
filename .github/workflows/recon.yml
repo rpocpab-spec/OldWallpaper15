@@ -6955,7 +6955,7 @@ jobs:
           true
 
       - name: spot12
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -6977,6 +6977,30 @@ jobs:
             pick '[-+][[]SB[A-Za-z]*(Folder|Home|Icon)[A-Za-z]*(Controller|Manager) [A-Za-z_:]*([Ss]earch|[Pp]ulldown|[Ss]potlight)[A-Za-z_:]*' | rawu | head -c 150000
             echo "##### blur and scale users"
             using 'earchGestureProgress|searchProgress|setSearchProgress|pulldownProgress|SearchBlur|searchBlur' | rawu | head -c 150000
+          } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          true
+
+      - name: spot13
+        if: always()
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          rawu() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -Ev '^(stp|ldp|pacibsp|autibsp|retab|eor x16|tbz x16|brk|mov fp|add fp|sub sp|ret$)' | grep -Ev 'objc_(retain|release|autorelease|claim)|_stub$|^adrp' | cut -c1-130; }
+          pick() { awk -v k="$1" '/^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$/ {f=($0 ~ k)} f' img.s; }
+          dis() { ipsw dyld disass "$D" --image "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s; }
+          {
+            echo "### spot13 ${{ matrix.ios }}"; echo '~~~'
+            for IMG in /System/Library/PrivateFrameworks/SpotlightUIInternal.framework/SpotlightUIInternal /System/Library/PrivateFrameworks/SpotlightUI.framework/SpotlightUI; do
+              dis $IMG
+              echo "== $IMG lines: $(wc -l < img.s)"
+              echo "##### method names (present/animate/keyboard/bottom/offset)"
+              grep -E '^[-+][[]SPUI[A-Za-z]+ [^]]*([Aa]nimat|[Tt]ransition|[Pp]resent|[Kk]eyboard|[Bb]ottom|[Oo]ffset|[Ss]lide|[Tt]ranslat|[Pp]ulldown|[Pp]ullDown|[Pp]rogress|[Bb]lur)[^]]*[]]:' img.s | cut -c1-150 | head -250
+              echo "##### SPUISearchViewController bodies"
+              pick '[-+][[]SPUISearchViewController [A-Za-z_:]*([Aa]nimat|[Tt]ransition|[Pp]resent|[Kk]eyboard|[Bb]ottom|[Oo]ffset|[Ss]lide|[Pp]rogress|viewWillAppear|viewDidAppear|viewWillDisappear|viewDidLayout|setBottomSearchFieldEnabled|_update[A-Za-z]*Layout)' | rawu | head -c 160000
+              echo "##### SPUI container header presentation bodies"
+              pick '[-+][[]SPUI[A-Za-z]*(Container|Header|Presentation|Transition)[A-Za-z]* [A-Za-z_:]*([Aa]nimat|[Tt]ransition|[Pp]resent|[Oo]ffset|[Ss]lide|[Pp]rogress|[Bb]ottom)' | rawu | head -c 120000
+            done
           } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
