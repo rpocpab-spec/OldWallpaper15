@@ -6904,7 +6904,7 @@ jobs:
           true
 
       - name: spot10
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -6923,6 +6923,33 @@ jobs:
             pick '[-+][[]SearchUIRowModel (backgroundColor|setBackgroundColor:|sectionBackgroundStyle|fillsBackgroundWithContent)' | rawu | head -c 40000
             echo "##### users of SearchUIBackgroundColorView"
             using 'SearchUIBackgroundColorView' | rawu | head -c 60000
+          } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          true
+
+      - name: spot11
+        if: always()
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          rawu() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -Ev '^(stp|ldp|pacibsp|autibsp|retab|eor x16|tbz x16|brk|mov fp|add fp|sub sp|ret$)' | grep -Ev 'objc_(retain|release|autorelease|claim)|_stub$|^adrp' | cut -c1-130; }
+          pick() { awk -v k="$1" '/^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$/ {f=($0 ~ k)} f' img.s; }
+          using() { awk -v k="$1" '/^([-+][[]).*:$/ { if (hit) printf "%s", buf; buf=""; hit=0 } { buf = buf $0 "\n"; if ($0 ~ k) hit=1 } END { if (hit) printf "%s", buf }' img.s; }
+          dis() { ipsw dyld disass "$D" --image "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s; }
+          {
+            echo "### spot11 ${{ matrix.ios }}"; echo '~~~'
+            dis /System/Library/CoreServices/SpringBoard.app/SpringBoard
+            echo "== SpringBoard lines: $(wc -l < img.s)"
+            echo "##### method names (search related)"
+            grep -E '^[-+][[](SBSearchGesture|SBHomeScreenSpotlight[A-Za-z]*|SBSpotlight[A-Za-z]*|SBHSearch[A-Za-z]*|SBSearch[A-Za-z]*|SBRootFolderView|SBHomeScreenViewController|SBIconController|SBFolderController|SBRootFolderController|SBRootFolderView) [^]]*([Ss]earch|[Ss]potlight|[Pp]ulldown)[^]]*[]]:' img.s | cut -c1-140 | head -250
+            echo "##### SBSearchGesture"
+            pick '[-+][[]SBSearchGesture ' | rawu | head -c 150000
+            echo "##### SBRootFolderView pulldown"
+            pick '[-+][[]SBRootFolderView (_layoutSubviewsForPulldownSearch|_spotlightFirstIconRowOffset|setSearchGestureProgress|_updateSearch[A-Za-z:]*|_setSearch[A-Za-z:]*|searchGestureProgress)' | rawu | head -c 100000
+            echo "##### spotlight presenters animation"
+            pick '[-+][[](SBHomeScreenSpotlightViewController|SBSpotlightMultiplexingViewController|SBSpotlightPresentableViewController|SBSearchViewController|SBHSearchPresenter|SBHomeScreenSearchPresenter) [A-Za-z_:]*(nimat|rogress|ransform|lur|cale|lpha|ransition|resent|ismiss|iewDidLayout|ayoutSubviews|etSearch)[A-Za-z_:]*' | rawu | head -c 250000
+            echo "##### users of blur or scale transform in search"
+            using 'earchGestureProgress|setBlurProgress|setSearchProgress|transformForSearch|searchProgress' | rawu | head -c 150000
           } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
