@@ -1196,15 +1196,18 @@ static BOOL OWInContactHeader(UIView *view) {
     if (OWHideHeaderPart(me, 4)) hid = YES;
     // iOS 17 кладёт под шапку обычный UIView с градиентом на всю шапку; в 13.4.1 шапка на чёрном фоне
     for (UIView *sub in me.subviews) {
-        if (sub.class == UIView.class && !sub.hidden && sub.frame.origin.x == 0 && sub.frame.origin.y == 0
+        if (sub.class == UIView.class && sub.frame.origin.x == 0 && sub.frame.origin.y == 0
             && sub.frame.size.width >= me.bounds.size.width * 0.99 && sub.frame.size.height >= me.bounds.size.height * 0.8) {
-            sub.hidden = YES;
-            hid = YES;
+            // вместо градиента — сплошной фон темы (чёрный): без него при прокрутке вниз кнопки висят в воздухе
+            for (CALayer *layer in sub.layer.sublayers)
+                if ([layer isKindOfClass:CAGradientLayer.class] && !layer.hidden) layer.hidden = YES;
+            if (sub.hidden) sub.hidden = NO;
+            if (![sub.backgroundColor isEqual:UIColor.systemBackgroundColor]) { sub.backgroundColor = UIColor.systemBackgroundColor; hid = YES; }
         }
     }
     for (CALayer *layer in me.layer.sublayers)
         if ([layer isKindOfClass:CAGradientLayer.class] && !layer.hidden) { layer.hidden = YES; hid = YES; }
-    if (me.backgroundColor) { me.backgroundColor = nil; hid = YES; }
+    if (![me.backgroundColor isEqual:UIColor.systemBackgroundColor]) { me.backgroundColor = UIColor.systemBackgroundColor; hid = YES; }
     OWFixHeaderText(me, 6);
     if (hid) OWPhoneMark(OWPhoneHeader);
 }
