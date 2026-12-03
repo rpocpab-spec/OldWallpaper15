@@ -405,9 +405,16 @@ static void OWHeaderRestyle(UIView *header) {
         changed = YES;
     }
     if (OWHeaderFontWalk(header, font, 6)) changed = YES;
-    // основной цвет TemplateKit на тёмном размытом фоне (TLKVibrantDarkAppearance primaryColor): светлый, около 90% белого
+    // основной цвет TemplateKit 13.4.1 зависит от темы: TLKVibrantDarkAppearance primaryColor = белый 229/255,
+    // TLKVibrantLightAppearance primaryColor = белый 30/255 (в iOS 17 — чисто белый и чисто чёрный)
     if ([title respondsToSelector:NSSelectorFromString(@"setTextColor:")]) {
-        UIColor *light = [UIColor colorWithWhite:229.0 / 255.0 alpha:1];
+        static UIColor *light;
+        static dispatch_once_t lightOnce;
+        dispatch_once(&lightOnce, ^{
+            light = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+                return [UIColor colorWithWhite:(traits.userInterfaceStyle == UIUserInterfaceStyleDark ? 229.0 : 30.0) / 255.0 alpha:1];
+            }];
+        });
         id current = OWHeaderGet(title, @"textColor");
         if (![current isEqual:light]) {
             ((void (*)(id, SEL, UIColor *))objc_msgSend)(title, NSSelectorFromString(@"setTextColor:"), light);
@@ -599,6 +606,19 @@ static const CGFloat OWSearchPlatterRadius = 13;
     if (![platter isKindOfClass:UIView.class]) return;
     platter.layer.cornerRadius = OWSearchPlatterRadius;
     platter.layer.cornerCurve = kCACornerCurveContinuous;
+    // цвет плашки 13.4.1 по теме: TLKVibrantDarkAppearance platterColor = белый с альфой 0,14,
+    // TLKVibrantLightAppearance platterColor = белый с альфой 0,84 (в iOS 17 для светлой темы цвета нет — сплошной белый)
+    SEL setColor = NSSelectorFromString(@"setColor:");
+    if ([platter respondsToSelector:setColor]) {
+        static UIColor *color;
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            color = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+                return [UIColor colorWithWhite:1 alpha:traits.userInterfaceStyle == UIUserInterfaceStyleDark ? 0.14 : 0.84];
+            }];
+        });
+        ((void (*)(id, SEL, UIColor *))objc_msgSend)(platter, setColor, color);
+    }
 }
 %end
 %end
