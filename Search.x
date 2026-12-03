@@ -553,6 +553,24 @@ static UICollectionViewLayoutAttributes *OWInsetAttributes(UICollectionViewLayou
 %end
 %end
 
+// Плашки секций: в 13.4.1 их рисует UIKit как «inset rounded» секции таблицы (в SearchUI своего числа нет),
+// радиус — как у inset grouped списка iOS 13, 10 pt. В iOS 17.4.1 плашка — backgroundPlatterView ячейки.
+static const CGFloat OWSearchPlatterRadius = 10;
+
+%group OWSearchPlatter
+%hook SearchUICollectionViewCell
+- (void)layoutSubviews {
+    %orig;
+    SEL getter = NSSelectorFromString(@"backgroundPlatterView");
+    if (![self respondsToSelector:getter]) return;
+    UIView *platter = ((UIView *(*)(id, SEL))objc_msgSend)(self, getter);
+    if (![platter isKindOfClass:UIView.class]) return;
+    platter.layer.cornerRadius = OWSearchPlatterRadius;
+    platter.layer.cornerCurve = kCACornerCurveContinuous;
+}
+%end
+%end
+
 %ctor {
     if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) {
         %init(OWSearchSpringBoard);
@@ -591,4 +609,5 @@ static UICollectionViewLayoutAttributes *OWInsetAttributes(UICollectionViewLayou
     if (NSClassFromString(@"SearchUITableHeaderViewShared")) %init(OWSearchHeaders);
     if (NSClassFromString(@"SPUITextField")) %init(OWSearchFieldMetrics);
     if (NSClassFromString(@"SearchUICollectionViewLayout")) %init(OWSearchInset);
+    if (NSClassFromString(@"SearchUICollectionViewCell")) %init(OWSearchPlatter);
 }
