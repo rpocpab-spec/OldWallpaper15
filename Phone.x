@@ -1290,6 +1290,15 @@ static void OWCardShowBack(UIViewController *me);
 // экран правки: в 13.4.1 под фото обычная синяя кнопка-надпись «add photo» / «edit» (CNContactHeaderEditView
 // updateEditButtonTitle: PHOTO_ADD_LABEL / PHOTO_EDIT_LABEL, без плашки); в iOS 17 это серая таблетка
 static char sOWPlainEditKey;
+// фото контакта: в 13.4.1 кнопка и тап по фото вызывают -[CNContactPhotoView presentPhotoPicker] сразу,
+// без нового окна выбора iOS 17. Если у фото-вида такого метода нет, остаётся системное поведение
+static BOOL OWPresentOldPhotoPicker(id header) {
+    id photo = OWAsk(header, @"photoView");
+    SEL sel = NSSelectorFromString(@"presentPhotoPicker");
+    if (!photo || ![photo respondsToSelector:sel]) return NO;
+    ((void (*)(id, SEL))objc_msgSend)(photo, sel);
+    return YES;
+}
 %group OWPhoneEditButton
 %hook CNContactHeaderEditView
 - (void)layoutSubviews {
@@ -1307,6 +1316,12 @@ static char sOWPlainEditKey;
     ((void (*)(id, SEL, id))objc_msgSend)(button, NSSelectorFromString(@"setConfiguration:"), plain);
     objc_setAssociatedObject(button, &sOWPlainEditKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     OWPhoneMark(OWPhoneHeader);
+}
+- (void)didTapPhotoViewWhileEditing:(id)sender {
+    if (!OWPresentOldPhotoPicker(self)) %orig;
+}
+- (void)editButtonTappedWhileEditing:(id)sender {
+    if (!OWPresentOldPhotoPicker(self)) %orig;
 }
 %end
 %end
