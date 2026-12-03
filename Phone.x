@@ -1055,11 +1055,11 @@ static void OWRecentsItems(UIViewController *controller, BOOL editing) {
 // плашки включаются параметром shouldUsePlatterStyle: в 13.4.1 их нет
 - (void)updateDisplayNavigationItemsForController:(id)controller mode:(NSInteger)mode actionTarget:(id)target allowsEditing:(BOOL)allowsEditing editButtonEnabled:(BOOL)enabled isInSheet:(BOOL)sheet isShowingNavBar:(BOOL)navBar shouldShowBackButton:(BOOL)back shouldUsePlatterStyle:(BOOL)platter platterBackBarButtonItem:(id)item animated:(BOOL)animated {
     OWPhoneMark(OWPhonePods);
-    %orig(controller, mode, target, allowsEditing, enabled, sheet, navBar, back, NO, item, animated);
+    %orig(controller, mode, target, allowsEditing, enabled, sheet, navBar, (back || !sheet), NO, item, animated);
 }
 - (void)updateDisplayNavigationItemsForController:(id)controller mode:(NSInteger)mode actionTarget:(id)target allowsEditing:(BOOL)allowsEditing editRequiresAuthorization:(BOOL)authorization isInSheet:(BOOL)sheet isShowingNavBar:(BOOL)navBar shouldShowBackButton:(BOOL)back shouldUsePlatterStyle:(BOOL)platter platterBackBarButtonItem:(id)item animated:(BOOL)animated {
     OWPhoneMark(OWPhonePods);
-    %orig(controller, mode, target, allowsEditing, authorization, sheet, navBar, back, NO, item, animated);
+    %orig(controller, mode, target, allowsEditing, authorization, sheet, navBar, (back || !sheet), NO, item, animated);
 }
 - (void)updateEditingNavigationItemForController:(id)controller actionTarget:(id)target isInSheet:(BOOL)sheet isShowingNavBar:(BOOL)navBar shouldUsePlatterStyle:(BOOL)platter customEditButtonTitle:(id)title hasChanges:(BOOL)changes animated:(BOOL)animated {
     %orig(controller, target, sheet, navBar, NO, title, changes, animated);
@@ -1305,6 +1305,8 @@ static void OWCardSettle(UIView *view, int depth) {
 
 // на карточке с пользовательской кнопкой «назад» оставляем обычную стрелку с названием предыдущего экрана;
 // стрелка и «Edit» синие, а при прокрутке под панелью сплошной чёрный фон вместо градиента (как в 13.4.1)
+static char sOWCardItemKey;
+
 static void OWCardBar(UIViewController *me) {
     UINavigationController *nav = me.navigationController;
     if (!nav) return;
@@ -1316,6 +1318,7 @@ static void OWCardBar(UIViewController *me) {
     NSMutableArray *items = [NSMutableArray arrayWithObject:me.navigationItem];
     if (me.parentViewController) [items addObject:me.parentViewController.navigationItem];
     for (UINavigationItem *item in items) {
+        objc_setAssociatedObject(item, &sOWCardItemKey, plain, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         item.standardAppearance = plain;
         item.scrollEdgeAppearance = plain;
         item.compactAppearance = plain;
@@ -1348,6 +1351,25 @@ static void OWCardBack(UIViewController *me) {
     }
     OWPhoneMark(OWPhonePods);
 }
+
+// iOS 17 после нас снова ставит свои оформления (градиент под панелью при прокрутке); у элементов карточки
+// остаётся только сплошной чёрный фон из OWCardBar
+%group OWCardAppearance
+%hook UINavigationItem
+- (void)setStandardAppearance:(UINavigationBarAppearance *)appearance {
+    UINavigationBarAppearance *own = objc_getAssociatedObject(self, &sOWCardItemKey);
+    %orig(own ?: appearance);
+}
+- (void)setScrollEdgeAppearance:(UINavigationBarAppearance *)appearance {
+    UINavigationBarAppearance *own = objc_getAssociatedObject(self, &sOWCardItemKey);
+    %orig(own ?: appearance);
+}
+- (void)setCompactAppearance:(UINavigationBarAppearance *)appearance {
+    UINavigationBarAppearance *own = objc_getAssociatedObject(self, &sOWCardItemKey);
+    %orig(own ?: appearance);
+}
+%end
+%end
 
 %group OWPhoneCardBack
 %hook CNContactViewController
@@ -1454,7 +1476,7 @@ static BOOL OWHasPosterText(UIView *view, int depth) {
     if (NSClassFromString(@"CNContactViewController") && NSClassFromString(@"CNContactHeaderEditView")) %init(OWPhonePlatter);
     %init(OWPhonePosterRow);
     if (NSClassFromString(@"_UIButtonBarButton")) %init(OWPhonePlatterImages);
-    if (NSClassFromString(@"CNContactViewController")) %init(OWPhoneCardBack);
+    if (NSClassFromString(@"CNContactViewController")) { %init(OWPhoneCardBack); %init(OWCardAppearance); }
     if (NSClassFromString(@"CNCardSharedProfileCell")) %init(OWPhoneProfileCell);
     %init(OWPhoneStrings);
     if (NSClassFromString(@"CNAccountsAndGroupsViewController")) %init(OWPhoneGroups);
