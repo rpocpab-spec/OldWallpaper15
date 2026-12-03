@@ -1136,9 +1136,26 @@ static void OWCoverPage(UIView *effect) {
 %end
 %end
 
+// Вытягивание поиска вниз. В 13.4.1 (и в iOS 12) плашка поиска доходит до высоты шапки (94 pt, SBSearchGesture
+// searchHeaderHeight) и дальше не идёт, сколько ни тяни. В iOS 17 прогресс продолжает расти, плашка тянется
+// следом, а сверху нарастает размытие экрана. Ограничиваем прогресс единицей.
+%group OWPullDown
+%hook SBRootFolderView
+- (void)setPullDownSearchVisibilityProgress:(double)progress {
+    %orig(MIN(progress, 1.0));
+}
+%end
+%hook SBRootFolderController
+- (void)searchGesture:(id)gesture changedPercentComplete:(double)percent {
+    %orig(gesture, MIN(percent, 1.0));
+}
+%end
+%end
+
 %ctor {
     if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) return;
     %init(OWSpringBoard);
+    dispatch_async(dispatch_get_main_queue(), ^{ %init(OWPullDown); });
     // после загрузки всех твиков: этот перехват должен оказаться поверх чужого
     dispatch_async(dispatch_get_main_queue(), ^{ %init(OWListInset); });
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, OWChanged,
