@@ -360,6 +360,8 @@ static void OWCardFit(UITableView *tv) {
     if (fill.superview != tv) [tv insertSubview:fill atIndex:0];
 }
 
+static BOOL OWHasPosterText(UIView *view, int depth);   // определена ниже, нужна здесь (-Werror)
+
 %group OWPhoneCardRows
 %hook CNContactContentViewController
 - (BOOL)showsSharedProfile { return NO; }
