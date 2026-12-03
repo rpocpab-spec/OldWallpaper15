@@ -1,71 +1,6 @@
 name: recon
 on: workflow_dispatch
 jobs:
-  inc:
-    runs-on: macos-15-intel
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        ios: ['13.4.1']
-    steps:
-      - name: Install ipsw
-        run: |
-          brew tap blacktop/tap
-          brew trust --formula blacktop/tap/ipsw blacktop/tap/ipsw-frida || true
-          brew install blacktop/tap/ipsw && ipsw version
-      - name: InCallService incoming call UI
-        run: |
-          set +e; set -u
-          mkdir -p w && cd w
-          URL=$(ipsw download ipsw --device iPhone12,8 --version ${{ matrix.ios }} --urls | grep -Eo 'https?://[^ "]+\.ipsw' | head -1)
-          case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*|http://updates-http.cdn-apple.com/*|http://*.apple.com/*) ;; *) echo "not an Apple URL: $URL"; exit 1;; esac
-          curl -fsSL --retry 3 -o fw.ipsw "$URL"
-          DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1, $4}' | sort -n | tail -1 | awk '{print $2}')
-          unzip -q fw.ipsw "$DMG" -d fs && rm fw.ipsw
-          mkdir -p mnt apps
-          hdiutil attach "fs/$DMG" -mountpoint "$PWD/mnt" -nobrowse -readonly
-          cp mnt/Applications/InCallService.app/InCallService apps/InCallService 2> dbg.txt
-          for f in $(find mnt/Applications/InCallService.app mnt/System/Library/PrivateFrameworks/PhoneUI.framework mnt/System/Library/PrivateFrameworks/TelephonyUtilities.framework \( -path '*en.lproj/*.strings' -o -path '*English.lproj/*.strings' \) 2>/dev/null); do cp "$f" "lp_$(echo "$f" | sed 's#^mnt/##; s#/#_#g')"; done
-          hdiutil detach "$PWD/mnt" || true
-          rm -rf fs
-          ipsw class-dump apps/InCallService > ics.h 2> ics.err; [ -s ics.h ] || ipsw class-dump --arch arm64e apps/InCallService > ics.h 2> ics.err
-          {
-            echo "### inc ${{ matrix.ios }}"; echo '~~~'
-            wc -l ics.h; head -3 ics.err; tail -3 dbg.txt
-            echo "##### all PH classes"
-            grep -E '^@interface' ics.h | cut -c1-120 | head -400
-            echo "##### methods of incoming/answer/slider/info classes"
-            awk '/^@interface /{c=$2; f=(c ~ /^(PHAudioCallViewController|PHCallViewController|PHBottomBar|PHCallParticipantsView|PHInCallRootViewController|PHAudioCallControlsViewController|PHSlidingButton|PHDeclineWithMessageController|ICSCallDisplayStyleManager|PHBottomBarButton)$/)} f{print} /^@end/{f=0}' ics.h | cut -c1-170 | head -900
-            echo "##### binary selector strings"
-            strings -a apps/InCallService | grep -iE '(contact|info|incoming|slide|remind|decline|accept|answer|bottombar)' | grep -E '^[a-zA-Z_:]{5,70}$' | sort -u | head -500
-            echo "##### contacts/info selectors"
-            grep -nE '^- .*([cC]ontactsButton|showContacts|presentContacts|infoButton|[sS]howInfo|contactInfo|CNContact|[pP]ickContact)' ics.h | cut -c1-170 | head -80
-            echo "##### localized strings"
-            ls lp_* 2>&1 | head -20
-            for f in lp_*; do echo "== $f"; plutil -p "$f" 2>/dev/null | grep -iE '(slide to|remind|decline|accept|message|voicemail|answer|contacts)' | head -40; done
-          } | head -c 600000 >> "$GITHUB_STEP_SUMMARY"
-          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
-          true
-
-      - name: InCallService incoming UI disassembly
-        run: |
-          set +e; set -u
-          cd w
-          otool -tV apps/InCallService < /dev/null 2> dis.err > ic.s
-          pick() { awk -v k="$1" '/^[-+][[].*\]:$/ {f=($0 ~ k)} f' ic.s; }
-          {
-            echo "### ic ${{ matrix.ios }}"; echo '~~~'
-            echo "lines: $(wc -l < ic.s)"; head -2 dis.err
-            echo "##### labels"
-            grep -E '^[-+][[](PHBottomBar|PHSlidingButton|PHAudioCallViewController|PHCallViewController|PHInCallRootViewController|PHAudioCallControlsViewController) ' ic.s | sed -E 's/\]:$/]/' | head -400
-            echo "##### PHBottomBar bodies"
-            pick '^[-+][[]PHBottomBar (layoutSubviews|updateConstraints|_?[a-zA-Z]*[Bb]utton[A-Za-z:]*|_?layout[A-Za-z:]*|_?setupFor[A-Za-z:]*|_?update[A-Za-z:]*|setCurrentState[A-Za-z:]*|_?configure[A-Za-z:]*|initWith[A-Za-z:]*)\\]:' | cut -c1-150 | grep -vE '^[0-9a-f]+\s+(stp|ldp|ret|pacibsp)' | head -c 250000
-            echo "##### contacts / info button bodies"
-            pick '^[-+][[]PH(AudioCallViewController|AudioCallControlsViewController|CallViewController) (.*[cC]ontacts.*|.*[iI]nfo.*|.*[dD]etails.*)\\]:' | cut -c1-150 | head -c 100000
-          } | head -c 450000 >> "$GITHUB_STEP_SUMMARY"
-          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
-          true
   cnh:
     runs-on: macos-15-intel
     timeout-minutes: 60
@@ -95,55 +30,25 @@ jobs:
             ipsw extract --dyld --output out "$URL" < /dev/null || { curl -fsSL --retry 3 -o fw.ipsw "$URL" && ipsw extract --dyld --output out fw.ipsw < /dev/null; }
           fi
           find out -name 'dyld_shared_cache_arm64e*' | head -3
-      - name: Contact edit screen
+      - name: Photo picker presenter
         run: |
           set +e; set -u
           cd w
           D=$(find out -name dyld_shared_cache_arm64e | head -1)
           test -n "$D" || exit 1
           D="$PWD/$D"
-          IMG=/System/Library/Frameworks/ContactsUI.framework/ContactsUI
-          ipsw dyld disass "$D" --image "$IMG" < /dev/null 2> dis.err > ce.s
-          rawu() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -Ev '^(stp|ldp|pacibsp|autibsp|retab|eor x16|tbz x16|brk|mov fp|add fp|sub sp|ret$)' | grep -Ev 'objc_(retain|release|autorelease|claim)|_stub$|^adrp' | cut -c1-140; }
-          pick() { awk -v k="$1" '/^[-+][[].*\]:$/ {f=($0 ~ k)} f' ce.s; }
-          {
-            echo "### ed ${{ matrix.ios }}"; echo '~~~'
-            echo "lines: $(wc -l < ce.s)"
-            echo "##### edit classes with method counts"
-            grep -E '^[-+][[]CN[A-Za-z]*(Edit|Editing)[A-Za-z]* ' ce.s | sed -E 's/^[-+][[]([A-Za-z]+) .*/\1/' | sort | uniq -c | sort -rn | head -120
-            echo "##### edit-group / editing-property classes"
-            grep -E '^[-+][[]CN[A-Za-z]*(Group|Item|Cell)[A-Za-z]* ' ce.s | sed -E 's/^[-+][[]([A-Za-z]+) .*/\1/' | sort | uniq -c | sort -rn | grep -iE 'edit|add|delete|ringtone|tone|link|notes|name|photo|address|phone|email|url|social|instant|related|date|ringer|vibration' | head -120
-            echo "##### CNContactContentEditViewController labels"
-            grep -E '^[-+][[]CNContactContent(Edit|Unitary)[A-Za-z]* ' ce.s | sed -E 's/^([-+][[][A-Za-z]+ [^]]*)\]:/\1/' | head -250
-            echo "##### editing group building bodies"
-            pick '^[-+][[]CN[A-Za-z]*Edit[A-Za-z]* (_?[a-zA-Z]*[gG]roups[A-Za-z:]*|allEditing[A-Za-z:]*|editingGroups[A-Za-z:]*|setupEditing[A-Za-z:]*|_?display[A-Za-z:]*|[a-z]*PropertyKeys[A-Za-z:]*)\]:' | rawu | head -c 150000
-            echo "##### add-field / delete-contact / link strings in code"
-            grep -nE 'ADD_[A-Z_]+|DELETE_CONTACT|LINK_CONTACT|RINGTONE|TEXT_TONE|ADD_FIELD|ADD_PHONE|ADD_EMAIL|ADD_ADDRESS|ADD_URL|ADD_BIRTHDAY|ADD_DATE|ADD_RELATED|ADD_SOCIAL|ADD_INSTANT' ce.s | cut -c1-150 | head -120
-          } | head -c 500000 >> "$GITHUB_STEP_SUMMARY"
-          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
-          true
-      - name: Contact photo picker
-        run: |
-          set +e; set -u
-          cd w
-          D=$(find out -name dyld_shared_cache_arm64e | head -1)
-          test -n "$D" || exit 1
-          D="$PWD/$D"
-          IMG=/System/Library/Frameworks/ContactsUI.framework/ContactsUI
-          ipsw dyld disass "$D" --image "$IMG" < /dev/null 2> dis.err > cu.s
-          rawu() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -Ev '^(stp|ldp|pacibsp|autibsp|retab|eor x16|tbz x16|brk|mov fp|add fp|sub sp|ret$)' | grep -Ev 'objc_(retain|release|autorelease|claim)|_stub$|^adrp' | cut -c1-140; }
+          ipsw dyld disass "$D" --image /System/Library/Frameworks/ContactsUI.framework/ContactsUI < /dev/null 2> dis.err > cu.s
           pick() { awk -v k="$1" '/^[-+][[].*\]:$/ {f=($0 ~ k)} f' cu.s; }
           {
-            echo "### pp ${{ matrix.ios }}"; echo '~~~'
-            echo "lines: $(wc -l < cu.s)"; head -2 dis.err
-            echo "##### photo related method labels"
-            grep -E '^[-+][[](CNContactHeaderEditView|CNContactHeaderView|CNContactViewController|CNContactContentViewController|CNContactContentUnitaryViewController|CNPhotoPicker[A-Za-z]*|CNContactPhotoPicker[A-Za-z]*|CNContactPhotoActionSheet[A-Za-z]*|CNContactHeaderPhoto[A-Za-z]*) [^ ]*([pP]hoto|[pP]icker|ActionSheet|editButton|[tT]ake|[cC]hoose|[cC]amera|[lL]ibrary)[^ ]*\]:' cu.s | head -200
-            echo "##### photo picker classes present"
-            grep -E '^[-+][[]CN[A-Za-z]*Photo[A-Za-z]*(Picker|Edit|Action)[A-Za-z]* ' cu.s | sed -E 's/^[-+][[]([A-Za-z]+) .*/\1/' | sort -u | head -60
-            echo "##### edit button / photo tap bodies"
-            pick '^[-+][[]CNContactHeaderEditView (editButton[A-Za-z:]*|photoViewTapped[A-Za-z:]*|handleTap[A-Za-z:]*|editPhoto[A-Za-z:]*|photoView[A-Za-z:]*|didTap[A-Za-z:]*|presentPhoto[A-Za-z:]*)\]:' | rawu | head -c 90000
-            echo "##### who presents the picker / action sheet"
-            grep -nE 'CNPhotoPicker|presentPhotoPicker|actionSheet|UIAlertController|alertControllerWithTitle|TAKE_PHOTO|CHOOSE_PHOTO|PHOTO_ADD|PHOTO_EDIT|Take Photo|Choose Photo' cu.s | head -80 | cut -c1-170
+            echo "### pp2 ${{ matrix.ios }}"; echo '~~~'
+            echo "##### classes with presentPhotoPicker"
+            grep -E 'presentPhotoPicker|takePhoto|choosePhoto|presentPicker|showPhotoPicker' cu.s | grep -E '^[-+][[]' | head -30
+            echo "##### bodies"
+            pick '^[-+][[][A-Za-z]+ [A-Za-z:]*(presentPhotoPicker|[tT]akePhoto|[cC]hoosePhoto|presentPicker|showPhotoPicker|photoViewTapped|handleTap|photoTapped)[A-Za-z:]*\]:' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev '^(stp|ldp|pacibsp|retab|ret$)' | cut -c1-150 | head -c 120000
+            echo "##### CNPhotoPickerViewController / Actions labels"
+            grep -E '^[-+][[](CNPhotoPickerViewController|CNPhotoPickerActionsViewController|CNPhotoPickerNavigationViewController|CNPhotoPickerActionsModel|CNPhotoPickerCapabilities|CNPhotoPickerConfiguration) ' cu.s | head -200
+            echo "##### CNPhotoPickerCapabilities + Configuration bodies"
+            pick '^[-+][[](CNPhotoPickerCapabilities|CNPhotoPickerConfiguration) ' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev '^(stp|ldp|pacibsp|retab|ret$)' | cut -c1-150 | head -c 60000
           } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
