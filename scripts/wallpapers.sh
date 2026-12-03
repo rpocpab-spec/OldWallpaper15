@@ -184,6 +184,33 @@ else
     "$WORK/carpng" "$MAPS/Assets.car" "$OUT/Home" named AppIcon
     mv "$OUT/Home/AppIcon@2x.png" "$OUT/Home/Maps@2x.png"
 fi
+# значки всех системных приложений iOS 13.4.1 (по идентификатору приложения): картинка 60x60@2x лежит рядом с
+# приложением или в его Assets.car под именем значка; «Календарь» и «Часы» рисуются в самом твике
+mkdir -p "$OUT/Home/Icons"
+find "$WORK/mnt/Applications" "$WORK/mnt/private/var/staged_system_apps" -maxdepth 2 -type d -name '*.app' 2>/dev/null | while IFS= read -r APP; do
+    ID=$(plutil -extract CFBundleIdentifier raw -o - "$APP/Info.plist" 2>/dev/null) || continue
+    case "$ID" in com.apple.mobilecal|com.apple.mobiletimer) continue;; com.apple.*) ;; *) continue;; esac
+    NAME=$(plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw -o - "$APP/Info.plist" 2>/dev/null) || NAME=AppIcon
+    DEST="$OUT/Home/Icons/$ID@2x.png"
+    LOOSE=$(find "$APP" -maxdepth 1 -type f -name '*60x60@2x*.png' 2>/dev/null | head -1)
+    if [ -n "$LOOSE" ]; then
+        cp "$LOOSE" "$DEST"
+    elif [ -f "$APP/Assets.car" ]; then
+        TMP=$(mktemp -d)
+        if "$WORK/carpng" "$APP/Assets.car" "$TMP" named "$NAME" && [ -f "$TMP/$NAME@2x.png" ]; then
+            mv "$TMP/$NAME@2x.png" "$DEST"
+        else
+            echo "no icon $NAME in $APP" >&2
+        fi
+        rm -rf "$TMP"
+    else
+        echo "no icon files in $APP" >&2
+    fi
+done || true
+echo "app icons: $(ls "$OUT/Home/Icons" | wc -l)"
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    { echo "### app icons"; echo '~~~'; ls "$OUT/Home/Icons"; echo '~~~'; } >> "${GITHUB_STEP_SUMMARY:-}" || true
+fi
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     for f in "$OUT"/Home/*.png; do
         { echo "### home $(basename "$f")"; echo '~~~'; sips -g pixelWidth -g pixelHeight "$f"; sips -s format png "$f" --out "$WORK/small.png" >/dev/null; base64 -i "$WORK/small.png"; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY" || true
