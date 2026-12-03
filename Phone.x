@@ -1250,17 +1250,33 @@ static void OWShrinkHeaderViews(UIView *view, NSMutableArray *avatars, UILabel *
 %hook UITableView
 - (void)layoutSubviews {
     %orig;
-    UIView *header = self.tableHeaderView;
-    if (!header || ![NSStringFromClass(header.class) hasPrefix:@"CNContactHeader"]) return;
-    CGFloat d = self.contentOffset.y + self.adjustedContentInset.top;
-    CGFloat p = MAX(0, MIN(1, d / 90.0));
-    CGFloat scale = 1.0 - 0.38 * p;
+    UITableView *table = (UITableView *)self;
+    UIView *header = table.tableHeaderView;
+    if (!header || !header.window || ![NSStringFromClass(header.class) hasPrefix:@"CNContactHeader"]) return;
+    // на сколько шапка реально уехала вверх от положения покоя (в 13.4.1 аватарка при этом сжимается и держится под панелью)
+    CGFloat restY = [table convertPoint:CGPointZero toView:nil].y + table.adjustedContentInset.top;
+    CGFloat nowY = [header convertPoint:CGPointZero toView:nil].y;
+    CGFloat moved = MAX(0, restY - nowY);
+    CGFloat p = MAX(0, MIN(1, moved / 112.0));
     NSMutableArray *avatars = [NSMutableArray array];
     UILabel *name = nil;
     OWShrinkHeaderViews(header, avatars, &name, 6);
-    CGAffineTransform t = p > 0 ? CGAffineTransformMakeScale(scale, scale) : CGAffineTransformIdentity;
-    for (UIView *avatar in avatars) avatar.transform = t;
-    if (name) name.transform = t;
+    CGAffineTransform avatarT = CGAffineTransformIdentity, nameT = CGAffineTransformIdentity;
+    if (p > 0) {
+        CGFloat s = 1.0 - 0.64 * p;
+        avatarT = CGAffineTransformScale(CGAffineTransformMakeTranslation(0, 46.0 * p), s, s);
+        CGFloat n = 1.0 - 0.42 * p;
+        nameT = CGAffineTransformMakeScale(n, n);
+    }
+    for (UIView *avatar in avatars) if (!CGAffineTransformEqualToTransform(avatar.transform, avatarT)) avatar.transform = avatarT;
+    if (name && !CGAffineTransformEqualToTransform(name.transform, nameT)) name.transform = nameT;
+    // маленькую аватарку с именем в заголовке навигации в 13.4.1 нет — её роль играет сама шапка
+    for (UIResponder *up = table; up; up = up.nextResponder)
+        if ([up isKindOfClass:UIViewController.class]) {
+            UIView *titleView = ((UIViewController *)up).navigationItem.titleView;
+            if (titleView && !titleView.hidden && [NSStringFromClass(titleView.class) hasPrefix:@"CN"]) titleView.hidden = YES;
+            break;
+        }
 }
 %end
 %end
@@ -1492,6 +1508,8 @@ static void OWCardTable(UITableView *table) {
         fill.userInteractionEnabled = NO;
         [table insertSubview:fill atIndex:0];
     }
+    // родные линии строк идут на всю ширину (под «Add to Emergency» и «Block»); в 13.4.1 все линии со сдвигом — рисуем свои
+    if (table.separatorStyle != UITableViewCellSeparatorStyleNone) table.separatorStyle = UITableViewCellSeparatorStyleNone;
     UIColor *gray = UIColor.secondarySystemGroupedBackgroundColor;
     if (![fill.backgroundColor isEqual:gray]) fill.backgroundColor = gray;
     CGFloat height = MAX(bottom, table.contentSize.height) - top + 1500;
