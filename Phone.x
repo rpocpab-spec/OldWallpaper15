@@ -1115,6 +1115,30 @@ static BOOL OWInContactHeader(UIView *view) {
 %end
 %end
 
+// экран правки: в 13.4.1 под фото обычная синяя кнопка-надпись «add photo» / «edit» (CNContactHeaderEditView
+// updateEditButtonTitle: PHOTO_ADD_LABEL / PHOTO_EDIT_LABEL, без плашки); в iOS 17 это серая таблетка
+static char sOWPlainEditKey;
+%group OWPhoneEditButton
+%hook CNContactHeaderEditView
+- (void)layoutSubviews {
+    %orig;
+    id button = OWAsk(self, @"editButton");
+    Class cfgClass = NSClassFromString(@"UIButtonConfiguration");
+    if (![button isKindOfClass:UIButton.class] || !cfgClass || objc_getAssociatedObject(button, &sOWPlainEditKey)) return;
+    id old = OWAsk(button, @"configuration");
+    if (!old) return;
+    id plain = ((id (*)(id, SEL))objc_msgSend)(cfgClass, NSSelectorFromString(@"plainButtonConfiguration"));
+    if (!plain) return;
+    id title = OWAsk(old, @"title");
+    if (title) ((void (*)(id, SEL, id))objc_msgSend)(plain, NSSelectorFromString(@"setTitle:"), title);
+    ((void (*)(id, SEL, id))objc_msgSend)(plain, NSSelectorFromString(@"setBaseForegroundColor:"), UIColor.systemBlueColor);
+    ((void (*)(id, SEL, id))objc_msgSend)(button, NSSelectorFromString(@"setConfiguration:"), plain);
+    objc_setAssociatedObject(button, &sOWPlainEditKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    OWPhoneMark(OWPhoneHeader);
+}
+%end
+%end
+
 // подпись неактивного действия шапки (например «mail», когда у контакта нет почты): в 13.4.1 серая,
 // +[CNUIColorRepository contactStyleDefaultDisabledTextColor] = +[UIColor grayColor]
 %group OWPhoneDisabledAction
@@ -1278,6 +1302,7 @@ static BOOL OWHasPosterText(UIView *view, int depth) {
     if (NSClassFromString(@"CNContactStyle")) %init(OWPhoneCardStyle);
     if (NSClassFromString(@"CNContactContentViewController") && NSClassFromString(@"CNContactContentUnitaryViewController") && NSClassFromString(@"CNContactContentDisplayViewController") && NSClassFromString(@"CNContactView")) %init(OWPhoneCardRows);
     if (NSClassFromString(@"CNContactContentNavigationItemUpdater")) %init(OWPhoneNavItems);
+    if (NSClassFromString(@"CNContactHeaderEditView")) %init(OWPhoneEditButton);
     if (NSClassFromString(@"CNActionView")) %init(OWPhoneDisabledAction);
     if (NSClassFromString(@"CNContactHeaderView")) { %init(OWPhoneHeaderPoster); %init(OWPhoneHeaderLabels); }
     if (NSClassFromString(@"CNContactViewController") && NSClassFromString(@"CNContactHeaderEditView")) %init(OWPhonePlatter);
