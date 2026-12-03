@@ -6339,6 +6339,102 @@ jobs:
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
 
+      - name: bulkA
+        if: always()
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          python3 - <<'PY'
+          s = open('annotate.py').read()
+          a = s.index("f = open(sys.argv[1], 'rb')")
+          b = s.index("def sext")
+          new = """import glob
+          maps = []
+          for path in sorted(glob.glob(sys.argv[1] + '*')):
+              if path.endswith(('.map', '.symbols', '.atlas')):
+                  continue
+              h = open(path, 'rb')
+              head = h.read(32)
+              if not head.startswith(b'dyld_v1'):
+                  continue
+              off, count = struct.unpack_from('<II', head, 16)
+              h.seek(off)
+              for _ in range(count):
+                  a, size, fo = struct.unpack('<QQQ', h.read(24))
+                  h.read(8)
+                  maps.append((a, size, fo, h))
+          def read(addr, n):
+              for a, size, fo, h in maps:
+                  if a <= addr and addr + n <= a + size:
+                      h.seek(fo + addr - a)
+                      return h.read(n)
+          """
+          open('annotate.py', 'w').write(s[:a] + new + s[b:])
+          PY
+          pick() { awk -v k="$1" '/^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$/ {f=($0 ~ k)} f' img.s; }
+          rawu() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -Ev '^(stp|ldp|pacibsp|autibsp|retab|eor x16|tbz x16|brk|mov fp|add fp|sub sp|ret$)' | grep -Ev 'objc_(retain|release|autorelease|claim)|_stub$' | cut -c1-150; }
+          {
+            echo "### bulkA ${{ matrix.ios }}"; echo '~~~'
+            f=/System/Library/Frameworks/ContactsUI.framework/ContactsUI
+            ipsw dyld disass "$D" --image $f < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s
+            echo "##### font map"
+            awk '/^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$/ {fn=$0} /__got\._UIFont(TextStyle|Weight)|UIFontWeight|preferredFontForTextStyle|systemFontOfSize|boldSystemFont/ {sub(/^.*; /,""); print fn " -> " $0}' img.s | grep -E 'CN(Property|Labeled|ContactContent|ContactView|ContactHeader|ContactStyle|Contact[A-Za-z]*Cell|Action)' | sort -u | head -600
+            echo "##### bodies"
+            pick '[-+]\[(CNPropertyCell|CNPropertySimpleCell|CNPropertyGroupItem|CNPropertyNotesCell|CNPropertyPhoneNumberCell|CNPropertyTransportCell|CNPropertySimpleTransportCell|CNPropertyBaseCell|CNLabeledCell|CNContactContentViewController|CNContactContentDisplayViewController|CNContactContentEditViewController|CNContactContentUnitaryViewController|CNContactView|CNContactStyle|CNPropertyEditingCell|CNContactNameEditingCell|CNContactPhotoEditingCell|CNContactHeaderEditView|CNPropertyPlaceholderCell|CNContactActionsController|CNContactAddRemoveCell|CNActionCell|CNContactActionCell|CNContactNavigationController)[A-Za-z]* (layoutSubviews|init[A-Za-z:]*|update[A-Za-z:]*|configure[A-Za-z:]*|setup[A-Za-z:]*|_?apply[A-Za-z:]*|[a-zA-Z]*[Ff]ont[A-Za-z:]*|[a-zA-Z]*[Cc]olor[A-Za-z:]*|[a-zA-Z]*[Ii]nset[A-Za-z:]*|[a-zA-Z]*[Mm]argin[A-Za-z:]*|[a-zA-Z]*[Hh]eight[A-Za-z:]*|[a-zA-Z]*[Ss]pacing[A-Za-z:]*|[a-zA-Z]*[Ss]eparator[A-Za-z:]*|tableView:[A-Za-z:]*)\]' | rawu | head -c 700000
+          } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          true
+
+      - name: bulkB
+        if: always()
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          python3 - <<'PY'
+          s = open('annotate.py').read()
+          a = s.index("f = open(sys.argv[1], 'rb')")
+          b = s.index("def sext")
+          new = """import glob
+          maps = []
+          for path in sorted(glob.glob(sys.argv[1] + '*')):
+              if path.endswith(('.map', '.symbols', '.atlas')):
+                  continue
+              h = open(path, 'rb')
+              head = h.read(32)
+              if not head.startswith(b'dyld_v1'):
+                  continue
+              off, count = struct.unpack_from('<II', head, 16)
+              h.seek(off)
+              for _ in range(count):
+                  a, size, fo = struct.unpack('<QQQ', h.read(24))
+                  h.read(8)
+                  maps.append((a, size, fo, h))
+          def read(addr, n):
+              for a, size, fo, h in maps:
+                  if a <= addr and addr + n <= a + size:
+                      h.seek(fo + addr - a)
+                      return h.read(n)
+          """
+          open('annotate.py', 'w').write(s[:a] + new + s[b:])
+          PY
+          pick() { awk -v k="$1" '/^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$/ {f=($0 ~ k)} f' img.s; }
+          rawu() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -Ev '^(stp|ldp|pacibsp|autibsp|retab|eor x16|tbz x16|brk|mov fp|add fp|sub sp|ret$)' | grep -Ev 'objc_(retain|release|autorelease|claim)|_stub$' | cut -c1-150; }
+          {
+            echo "### bulkB ${{ matrix.ios }}"; echo '~~~'
+            : > img.s
+            for f in /System/Library/PrivateFrameworks/TelephonyUI.framework/TelephonyUI /System/Library/PrivateFrameworks/PhoneUI.framework/PhoneUI /System/Library/PrivateFrameworks/MobilePhoneUI.framework/MobilePhoneUI /System/Library/PrivateFrameworks/InCallServices.framework/InCallServices; do
+              echo "##### image $f"
+              ipsw dyld disass "$D" --image $f < /dev/null 2>/dev/null | python3 annotate.py "$D" >> img.s
+              ipsw class-dump "$D" $f < /dev/null 2>/dev/null | grep -E '^@interface ' | cut -c1-160 | head -250
+            done
+            echo "##### font map"
+            awk '/^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$/ {fn=$0} /__got\._UIFont(TextStyle|Weight)|UIFontWeight|preferredFontForTextStyle|systemFontOfSize|boldSystemFont|fontWithName/ {sub(/^.*; /,""); print fn " -> " $0}' img.s | grep -E '[-+]\[(TP|PH|MP|IC|TU)[A-Za-z]*' | sort -u | head -500
+            echo "##### bodies"
+            pick '[-+]\[(TPNumberPad|TPNumberPadButton|TPNumberPadLight|TPNumberPadDark|TPRevealingRingView|TPLCDView|TPDialerView|TPSuperDialerView|PHHandsetDialerView|PHHandsetDialerLCDView|PHHandsetDialerNumberPadView|PHAbstractDialerView|TPDialerDeleteButton|TPButton|TPBackgroundView|TPNumberPadStyleProvider)[A-Za-z]* ([a-zA-Z:]*)\]' | rawu | head -c 600000
+          } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          true
+
       - name: ifaces
         if: always()
         run: |
