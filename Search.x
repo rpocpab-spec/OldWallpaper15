@@ -407,7 +407,9 @@ static void OWHeaderRestyle(UIView *header) {
     if (OWHeaderFontWalk(header, font, 6)) changed = YES;
     // основной цвет TemplateKit на тёмном размытом фоне (TLKVibrantDarkAppearance primaryColor): светлый, около 90% белого
     if ([title respondsToSelector:NSSelectorFromString(@"setTextColor:")]) {
-        UIColor *light = [UIColor colorWithWhite:229.0 / 255.0 alpha:1];
+        // TLKVibrantDarkAppearance primaryColor = 229/255, TLKVibrantLightAppearance primaryColor = 30/255
+        BOOL darkTheme = header.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+        UIColor *light = [UIColor colorWithWhite:(darkTheme ? 229.0 : 30.0) / 255.0 alpha:1];
         id current = OWHeaderGet(title, @"textColor");
         if (![current isEqual:light]) {
             ((void (*)(id, SEL, UIColor *))objc_msgSend)(title, NSSelectorFromString(@"setTextColor:"), light);
@@ -589,6 +591,36 @@ static UICollectionViewLayoutAttributes *OWFullWidthHeader(UICollectionViewLayou
 // радиус — как у inset grouped списка iOS 13, 10 pt. В iOS 17.4.1 плашка — backgroundPlatterView ячейки.
 static const CGFloat OWSearchPlatterRadius = 13;
 
+// Цвет плашки по теме, как TLKAppearance platterColor в 13.4.1: в светлой теме (TLKVibrantLightAppearance) белый с альфой 0,84,
+// в тёмной (TLKVibrantDarkAppearance) белый с альфой 0,14 — это уже даёт родная плашка iOS 17 (TLKProminenceView), её не трогаем.
+// Цвет задаётся обычным backgroundColor плашки (SearchUIBackgroundColorView), без приватного setColor:
+static void OWSearchPlateTheme(UIView *plate) {
+    BOOL light = plate.traitCollection.userInterfaceStyle != UIUserInterfaceStyleDark;
+    SEL platterSel = NSSelectorFromString(@"platterView");
+    id inner = [plate respondsToSelector:platterSel] ? ((id (*)(id, SEL))objc_msgSend)(plate, platterSel) : nil;
+    UIColor *color = light ? [UIColor colorWithWhite:1 alpha:0.84] : UIColor.clearColor;
+    if (![plate.backgroundColor isEqual:color]) plate.backgroundColor = color;
+    if (light) {
+        plate.layer.cornerRadius = OWSearchPlatterRadius;
+        plate.layer.cornerCurve = kCACornerCurveContinuous;
+    }
+    if ([inner isKindOfClass:UIView.class] && ((UIView *)inner).hidden != light) ((UIView *)inner).hidden = light;
+}
+
+%group OWSearchPlateColor
+%hook SearchUIBackgroundColorView
+- (void)layoutSubviews {
+    %orig;
+    OWSearchPlateTheme((UIView *)(id)self);
+}
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    %orig;
+    OWSearchPlateTheme((UIView *)(id)self);
+    [(UIView *)(id)self setNeedsLayout];
+}
+%end
+%end
+
 %group OWSearchPlatter
 %hook SearchUICollectionViewCell
 // радиус углов плашки и содержимого: как у уведомлений в твике (kRadius = 13); iOS 17 передаёт сюда свои значения
@@ -678,5 +710,6 @@ static const CGFloat OWSearchPlatterRadius = 13;
     if (NSClassFromString(@"SPUITextField")) %init(OWSearchFieldMetrics);
     if (NSClassFromString(@"SearchUICollectionViewLayout")) %init(OWSearchInset);
     if (NSClassFromString(@"SearchUICollectionViewCell")) %init(OWSearchPlatter);
+    if (NSClassFromString(@"SearchUIBackgroundColorView")) %init(OWSearchPlateColor);
     if (NSClassFromString(@"SearchUIAppIconUtilities")) %init(OWSearchIcons);
 }
