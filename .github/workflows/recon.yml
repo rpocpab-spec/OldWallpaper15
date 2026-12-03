@@ -7935,6 +7935,7 @@ jobs:
 
   inc:
     runs-on: macos-15-intel
+    if: false
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -7980,7 +7981,6 @@ jobs:
 
   cnh:
     runs-on: macos-15-intel
-    if: false
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -7998,7 +7998,7 @@ jobs:
           brew tap blacktop/tap
           brew trust --formula blacktop/tap/ipsw blacktop/tap/ipsw-frida || true
           brew install blacktop/tap/ipsw && ipsw version
-      - name: Contact header sizing
+      - name: Contact photo picker
         run: |
           set +e; set -u
           cd w
@@ -8010,16 +8010,16 @@ jobs:
           rawu() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -Ev '^(stp|ldp|pacibsp|autibsp|retab|eor x16|tbz x16|brk|mov fp|add fp|sub sp|ret$)' | grep -Ev 'objc_(retain|release|autorelease|claim)|_stub$|^adrp' | cut -c1-140; }
           pick() { awk -v k="$1" '/^[-+][[].*\]:$/ {f=($0 ~ k)} f' cu.s; }
           {
-            echo "### cnh ${{ matrix.ios }}"; echo '~~~'
+            echo "### pp ${{ matrix.ios }}"; echo '~~~'
             echo "lines: $(wc -l < cu.s)"; head -2 dis.err
-            echo "##### labels"
-            grep -E '^[-+][[](CNContactHeaderView|CNContactHeaderViewSizeAttributes|CNContactHeaderDisplayView|CNContactView|CNContactContentViewController) [^ ]*(tatic|izeAttributes|ercentMaximized|HeaderView|updateSizeDependent|ShowingNavBar|shouldShowBelow|constrained|ContentOffset|didScroll|Scroll)[^ ]*\]:' cu.s | head -150
-            echo "##### CNContactHeaderView bodies"
-            pick '^[-+][[]CNContactHeaderView (updateSizeDependentAttributes|sizeAttributes|currentHeightPercentMaximized[A-Za-z:]*|setSizeAttributes:|updateConstraints|setConstrainedMaxHeight:enabled:|setShouldUseConstrainedMaxHeight:|minHeight|maxHeight|setShouldShowBelowNavigationTitle:|shouldShowBelowNavigationTitle)\]:' | rawu | head -c 150000
-            echo "##### SizeAttributes bodies"
-            pick '^[-+][[]CNContactHeaderViewSizeAttributes (displayAttributes|staticDisplayAttributes|staticCollapsedDisplayAttributes|photoHeightWithPercentMax:|photoTopMarginWithPercentMax:|valueBetweenMin:max:percentMax:|displayAttributesWithNavBar)[A-Za-z:]*\]:' | rawu | head -c 80000
-            echo "##### who uses static attributes / shouldUseStaticHeader"
-            grep -nE 'staticDisplayAttributes|staticCollapsedDisplayAttributes|shouldUseStaticHeader|staticHeaderPhotoAvatar' cu.s | grep -E 'selector|;|bl ' | head -60 | cut -c1-170
-          } | head -c 600000 >> "$GITHUB_STEP_SUMMARY"
+            echo "##### photo related method labels"
+            grep -E '^[-+][[](CNContactHeaderEditView|CNContactHeaderView|CNContactViewController|CNContactContentViewController|CNContactContentUnitaryViewController|CNPhotoPicker[A-Za-z]*|CNContactPhotoPicker[A-Za-z]*|CNContactPhotoActionSheet[A-Za-z]*|CNContactHeaderPhoto[A-Za-z]*) [^ ]*([pP]hoto|[pP]icker|ActionSheet|editButton|[tT]ake|[cC]hoose|[cC]amera|[lL]ibrary)[^ ]*\]:' cu.s | head -200
+            echo "##### photo picker classes present"
+            grep -E '^[-+][[]CN[A-Za-z]*Photo[A-Za-z]*(Picker|Edit|Action)[A-Za-z]* ' cu.s | sed -E 's/^[-+][[]([A-Za-z]+) .*/\1/' | sort -u | head -60
+            echo "##### edit button / photo tap bodies"
+            pick '^[-+][[]CNContactHeaderEditView (editButton[A-Za-z:]*|photoViewTapped[A-Za-z:]*|handleTap[A-Za-z:]*|editPhoto[A-Za-z:]*|photoView[A-Za-z:]*|didTap[A-Za-z:]*|presentPhoto[A-Za-z:]*)\]:' | rawu | head -c 90000
+            echo "##### who presents the picker / action sheet"
+            grep -nE 'CNPhotoPicker|presentPhotoPicker|actionSheet|UIAlertController|alertControllerWithTitle|TAKE_PHOTO|CHOOSE_PHOTO|PHOTO_ADD|PHOTO_EDIT|Take Photo|Choose Photo' cu.s | head -80 | cut -c1-170
+          } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
