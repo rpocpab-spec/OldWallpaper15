@@ -1142,6 +1142,35 @@ static void OWCoverPage(UIView *effect) {
 // Вытягивание поиска вниз. В 13.4.1 (и в iOS 12) плашка поиска доходит до высоты шапки (94 pt, SBSearchGesture
 // searchHeaderHeight) и дальше не идёт, сколько ни тяни. В iOS 17 прогресс продолжает расти, плашка тянется
 // следом, а сверху нарастает размытие экрана. Ограничиваем прогресс единицей.
+// Размытие фона поиска. В 13.4.1 SBSearchBackdropView берёт материал MaterialKit по номеру 14, а в 17.4.1 номера
+// сдвинулись (добавлены новые рецепты), и тот же номер даёт другой, более светлый материал. Нужный по имени —
+// MTMaterialRecipeSpotlightBackground; номер ищем в самой системе функцией MTStringFromMaterialRecipe.
+static long OWSpotlightRecipe(void) {
+    static long found = -1;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        void *handle = dlopen("/System/Library/PrivateFrameworks/MaterialKit.framework/MaterialKit", RTLD_NOW);
+        (void)handle;
+        NSString *(*name)(long) = (NSString *(*)(long))dlsym(RTLD_DEFAULT, "MTStringFromMaterialRecipe");
+        if (!name) return;
+        for (long i = 1; i < 80; i++) {
+            NSString *text = name(i);
+            if ([text isEqualToString:@"MTMaterialRecipeSpotlightBackground"]) { found = i; break; }
+        }
+    });
+    return found;
+}
+
+%group OWSearchMaterial
+%hook SBSearchBackdropView
++ (long)_builtInMaterialRecipeForStyle:(long)style {
+    long orig = %orig;
+    long wanted = OWSpotlightRecipe();
+    return (style == 0 && wanted > 0) ? wanted : orig;
+}
+%end
+%end
+
 %group OWPullDown
 // Смещение плашки при вытягивании в iOS 17 берётся не только из прогресса: пока идёт показ, SBRootFolderView
 // читает presentationOffset у searchPresenter (он следует за пальцем без предела). Ограничиваем его расстоянием до
@@ -1222,7 +1251,7 @@ static void OWPullClamp(UIView *root) {
 %ctor {
     if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) return;
     %init(OWSpringBoard);
-    dispatch_async(dispatch_get_main_queue(), ^{ %init(OWPullDown); });
+    dispatch_async(dispatch_get_main_queue(), ^{ %init(OWPullDown); if (NSClassFromString(@"SBSearchBackdropView")) %init(OWSearchMaterial); });
     // после загрузки всех твиков: этот перехват должен оказаться поверх чужого
     dispatch_async(dispatch_get_main_queue(), ^{ %init(OWListInset); });
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, OWChanged,
