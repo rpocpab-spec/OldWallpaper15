@@ -1415,12 +1415,12 @@ static void OWCardSettle(UIView *view, int depth) {
 static void OWCardBar(UIViewController *me) {
     UINavigationController *nav = me.navigationController;
     if (!nav) return;
-    nav.navigationBar.tintColor = UIColor.systemBlueColor;
+    if (![nav.navigationBar.tintColor isEqual:UIColor.systemBlueColor]) nav.navigationBar.tintColor = UIColor.systemBlueColor;
     NSMutableArray *items = [NSMutableArray arrayWithObject:me.navigationItem];
     if (me.parentViewController) [items addObject:me.parentViewController.navigationItem];
     for (UINavigationItem *item in items) {
         for (UIBarButtonItem *button in [(item.leftBarButtonItems ?: @[]) arrayByAddingObjectsFromArray:item.rightBarButtonItems ?: @[]])
-            button.tintColor = UIColor.systemBlueColor;
+            if (![button.tintColor isEqual:UIColor.systemBlueColor]) button.tintColor = UIColor.systemBlueColor;
     }
 }
 
@@ -1466,7 +1466,8 @@ static void OWCardBack(UIViewController *me) {
     if (me.isEditing) { OWCardFlag(me, NO); return; }
     if (!nav || nav.viewControllers.count < 2) return;
     OWCardFlag(me, YES);
-    OWCardBar(me);
+    BOOL moving = nav.transitionCoordinator != nil || me.transitionCoordinator != nil || me.parentViewController.transitionCoordinator != nil;
+    if (!moving) OWCardBar(me);
     NSMutableArray *items = [NSMutableArray arrayWithObject:me.navigationItem];
     if (me.parentViewController) [items addObject:me.parentViewController.navigationItem];
     for (UINavigationItem *item in items) {
@@ -1477,7 +1478,7 @@ static void OWCardBack(UIViewController *me) {
     // iOS 17 показывает у списка контактов стрелку без названия; в 13.4.1 рядом со стрелкой стоит название экрана
     NSUInteger at = [nav.viewControllers indexOfObject:me];
     if (at == NSNotFound && me.parentViewController) at = [nav.viewControllers indexOfObject:me.parentViewController];
-    if (at != NSNotFound && at > 0) {
+    if (!moving && at != NSNotFound && at > 0) {
         UIViewController *previous = nav.viewControllers[at - 1];
         UINavigationItem *back = previous.navigationItem;
         if (back.backButtonDisplayMode != UINavigationItemBackButtonDisplayModeDefault)
