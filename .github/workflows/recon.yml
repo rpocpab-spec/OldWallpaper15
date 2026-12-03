@@ -30,7 +30,7 @@ jobs:
             ipsw extract --dyld --output out "$URL" < /dev/null || { curl -fsSL --retry 3 -o fw.ipsw "$URL" && ipsw extract --dyld --output out fw.ipsw < /dev/null; }
           fi
           find out -name 'dyld_shared_cache_arm64e*' | head -3
-      - name: Photo picker presenter
+      - name: Edit screen and photo view bodies
         run: |
           set +e; set -u
           cd w
@@ -39,16 +39,15 @@ jobs:
           D="$PWD/$D"
           ipsw dyld disass "$D" --image /System/Library/Frameworks/ContactsUI.framework/ContactsUI < /dev/null 2> dis.err > cu.s
           pick() { awk -v k="$1" '/^[-+][[].*\]:$/ {f=($0 ~ k)} f' cu.s; }
+          clean() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev '^(stp|ldp|pacibsp|retab|ret$|adrp|mov fp|bl j__objc_(retain|release|autorelease))' | cut -c1-140; }
           {
-            echo "### pp2 ${{ matrix.ios }}"; echo '~~~'
-            echo "##### classes with presentPhotoPicker"
-            grep -E 'presentPhotoPicker|takePhoto|choosePhoto|presentPicker|showPhotoPicker' cu.s | grep -E '^[-+][[]' | head -30
-            echo "##### bodies"
-            pick '^[-+][[][A-Za-z]+ [A-Za-z:]*(presentPhotoPicker|[tT]akePhoto|[cC]hoosePhoto|presentPicker|showPhotoPicker|photoViewTapped|handleTap|photoTapped)[A-Za-z:]*\]:' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev '^(stp|ldp|pacibsp|retab|ret$)' | cut -c1-150 | head -c 120000
-            echo "##### CNPhotoPickerViewController / Actions labels"
-            grep -E '^[-+][[](CNPhotoPickerViewController|CNPhotoPickerActionsViewController|CNPhotoPickerNavigationViewController|CNPhotoPickerActionsModel|CNPhotoPickerCapabilities|CNPhotoPickerConfiguration) ' cu.s | head -200
-            echo "##### CNPhotoPickerCapabilities + Configuration bodies"
-            pick '^[-+][[](CNPhotoPickerCapabilities|CNPhotoPickerConfiguration) ' | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev '^(stp|ldp|pacibsp|retab|ret$)' | cut -c1-150 | head -c 60000
-          } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
+            echo "### ed2 ${{ matrix.ios }}"; echo '~~~'
+            echo "##### CNContactPhotoView bodies"
+            pick '^[-+][[]CNContactPhotoView (_?presentPhotoPicker|photoTapped|handleTap|_?handleTap[A-Za-z:]*|_?tap[A-Za-z:]*|_?photoPicker[A-Za-z:]*|_?edit[A-Za-z:]*)\]:' | clean | head -c 80000
+            echo "##### edit controller property group building"
+            grep -E '^[-+][[]CNContactContent(Edit|Unitary)ViewController ' cu.s | sed -E 's/\]:$/]/' | head -300
+            echo "##### edit-mode group order"
+            pick '^[-+][[]CNContactContentEditViewController (_?updateEditingGroups|_?buildEditingGroups|_?reloadDataSourceIfNeeded|_?setupEditingGroups|_?addGroups[A-Za-z:]*|_?setupDataSource|_?updateGroups[A-Za-z:]*|_?allEditingGroups|_?create[A-Za-z:]*Group[A-Za-z:]*|reloadDataPreservingChanges[A-Za-z:]*|_?editingGroupsForContact[A-Za-z:]*)\]:' | clean | head -c 200000
+          } | head -c 450000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
