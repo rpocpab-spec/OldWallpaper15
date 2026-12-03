@@ -1232,6 +1232,39 @@ static BOOL OWInContactHeader(UIView *view) {
 %end
 %end
 
+// плавное уменьшение аватарки и имени при прокрутке карточки вниз (как в 13.4.1)
+static void OWShrinkHeaderViews(UIView *view, NSMutableArray *avatars, UILabel **name, int depth) {
+    for (UIView *sub in view.subviews) {
+        NSString *cls = NSStringFromClass(sub.class);
+        if ([cls containsString:@"Action"]) continue;
+        if (([cls containsString:@"Avatar"] || [cls containsString:@"Photo"]) && ![cls containsString:@"Background"] && ![cls containsString:@"Gradient"]) { [avatars addObject:sub]; continue; }
+        if ([sub isKindOfClass:UILabel.class]) {
+            UILabel *label = (UILabel *)sub;
+            if (label.text.length && (!*name || label.font.pointSize > (*name).font.pointSize)) *name = label;
+        }
+        if (depth > 0) OWShrinkHeaderViews(sub, avatars, name, depth - 1);
+    }
+}
+
+%group OWPhoneHeaderShrink
+%hook UITableView
+- (void)layoutSubviews {
+    %orig;
+    UIView *header = self.tableHeaderView;
+    if (!header || ![NSStringFromClass(header.class) hasPrefix:@"CNContactHeader"]) return;
+    CGFloat d = self.contentOffset.y + self.adjustedContentInset.top;
+    CGFloat p = MAX(0, MIN(1, d / 90.0));
+    CGFloat scale = 1.0 - 0.38 * p;
+    NSMutableArray *avatars = [NSMutableArray array];
+    UILabel *name = nil;
+    OWShrinkHeaderViews(header, avatars, &name, 6);
+    CGAffineTransform t = p > 0 ? CGAffineTransformMakeScale(scale, scale) : CGAffineTransformIdentity;
+    for (UIView *avatar in avatars) avatar.transform = t;
+    if (name) name.transform = t;
+}
+%end
+%end
+
 // экран правки: в 13.4.1 под фото обычная синяя кнопка-надпись «add photo» / «edit» (CNContactHeaderEditView
 // updateEditButtonTitle: PHOTO_ADD_LABEL / PHOTO_EDIT_LABEL, без плашки); в iOS 17 это серая таблетка
 static char sOWPlainEditKey;
@@ -1579,7 +1612,7 @@ static BOOL OWHasPosterText(UIView *view, int depth) {
     if (NSClassFromString(@"CNContactContentNavigationItemUpdater")) %init(OWPhoneNavItems);
     if (NSClassFromString(@"CNContactHeaderEditView")) %init(OWPhoneEditButton);
     if (NSClassFromString(@"CNActionView")) %init(OWPhoneDisabledAction);
-    if (NSClassFromString(@"CNContactHeaderView")) { %init(OWPhoneHeaderPoster); %init(OWPhoneHeaderLabels); }
+    if (NSClassFromString(@"CNContactHeaderView")) { %init(OWPhoneHeaderPoster); %init(OWPhoneHeaderShrink); %init(OWPhoneHeaderLabels); }
     if (NSClassFromString(@"CNContactViewController") && NSClassFromString(@"CNContactHeaderEditView")) %init(OWPhonePlatter);
     %init(OWPhonePosterRow);
     if (NSClassFromString(@"_UIButtonBarButton")) %init(OWPhonePlatterImages);
