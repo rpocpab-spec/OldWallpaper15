@@ -3,6 +3,7 @@ on: workflow_dispatch
 jobs:
   recon:
     runs-on: macos-15-intel
+    if: false
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -7082,6 +7083,7 @@ jobs:
 
   apps:
     runs-on: macos-15-intel
+    if: false
     timeout-minutes: 60
     steps:
       - name: Install ipsw
@@ -7403,6 +7405,7 @@ jobs:
 
   apps17:
     runs-on: macos-15-intel
+    if: false
     timeout-minutes: 60
     steps:
       - name: Install ipsw
@@ -7775,4 +7778,67 @@ jobs:
           PY
             echo '~~~'
           } | head -c 300000 >> "$GITHUB_STEP_SUMMARY"
+          true
+
+  sbx:
+    runs-on: macos-15-intel
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        ios: ['13.4.1', '17.4.1']
+    steps:
+      - name: Install ipsw
+        run: |
+          brew tap blacktop/tap
+          brew trust --formula blacktop/tap/ipsw blacktop/tap/ipsw-frida || true
+          brew install blacktop/tap/ipsw && ipsw version
+      - name: Extract SpringBoard and material recipes
+        run: |
+          set +e; set -u
+          mkdir -p w && cd w
+          URL=$(ipsw download ipsw --device iPhone12,8 --version ${{ matrix.ios }} --urls | grep -Eo 'https?://[^ "]+\.ipsw' | head -1)
+          case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*|http://updates-http.cdn-apple.com/*|http://*.apple.com/*) ;; *) echo "not an Apple URL: $URL"; exit 1;; esac
+          curl -fsSL --retry 3 -o fw.ipsw "$URL"
+          DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1, $4}' | sort -n | tail -1 | awk '{print $2}')
+          unzip -q fw.ipsw "$DMG" -d fs && rm fw.ipsw
+          mkdir -p mnt apps mk
+          hdiutil attach "fs/$DMG" -mountpoint "$PWD/mnt" -nobrowse -readonly
+          cp mnt/System/Library/CoreServices/SpringBoard.app/SpringBoard apps/SpringBoard 2> dbg.txt
+          ls -laR mnt/System/Library/PrivateFrameworks/MaterialKit.framework 2>&1 | head -300 > mklist.txt
+          find mnt/System/Library -iname '*recipe*' 2>/dev/null | head -600 > recipes.txt
+          while read -r f; do [ -f "$f" ] && cp "$f" "mk/$(echo "$f" | sed 's#^mnt/##; s#/#_#g')"; done < recipes.txt
+          hdiutil detach "$PWD/mnt" || true
+          rm -rf fs
+          ls -la apps >> dbg.txt
+          { otool -arch arm64e -tV apps/SpringBoard > tv.txt 2> tv.err; [ -s tv.txt ] || otool -tV apps/SpringBoard > tv.txt 2> tv.err; } 
+          wc -l tv.txt >> dbg.txt; head -3 tv.err >> dbg.txt
+          {
+            echo "### sbx ${{ matrix.ios }}"; echo '~~~'
+            cat dbg.txt
+            echo "##### tv head"; sed -n 1,12p tv.txt | cut -c1-150
+            echo "##### MaterialKit dir"; cat mklist.txt
+            echo "##### recipe files"; cat recipes.txt | head -300
+            echo "##### recipe contents"
+            for f in mk/*; do echo "== $f"; plutil -p "$f" 2>&1 | head -80 | cut -c1-170; done | head -c 330000
+          } | head -c 600000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          true
+      - name: SpringBoard search code
+        if: always()
+        run: |
+          set +e; set -u
+          cd w
+          lab() { awk -v k="$1" '/^[-+][[].*\]:$/ {f=($0 ~ k)} f' tv.txt; }
+          body() { sed -E 's/^[0-9a-f]+[[:space:]]+//' | grep -Ev '^(stp|ldp|pacibsp|autibsp|retab|nop|brk|ret$|sub sp|add sp|mov fp|add fp)' | grep -Ev 'objc_(retain|release|autorelease|claim)|stack_chk' | cut -c1-160; }
+          {
+            echo "### sbx code ${{ matrix.ios }}"; echo '~~~'
+            echo "##### labels"
+            grep -E '^[-+][[].*\]:$' tv.txt | grep -E 'Search|PullDown|Pulldown|pullDown|Presentable|Presentation' | head -700 | cut -c1-150
+            echo "##### strings"
+            strings -a apps/SpringBoard | grep -E 'ullDown|ullToSearch|earchPresent|earchGesture|presentationOffset|SearchBackdrop|searchBackdrop' | sort -u | head -150
+            echo "##### bodies: pulldown, presentation, gesture, backdrop"
+            lab '^[-+][[][A-Za-z_]* [A-Za-z_:]*(ullDown|ullToSearch|resentationOffset|resentationState|earchGesture|setPresentation|_updateWith|earchBackdrop|backdropView|BackdropView)' | body | head -c 330000
+          } | head -c 700000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
