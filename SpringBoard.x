@@ -1167,6 +1167,23 @@ static long OWSpotlightRecipe(void) {
     long wanted = OWSpotlightRecipe();
     return (style == 0 && wanted > 0) ? wanted : orig;
 }
+// в 13.4.1 (и в iOS 12) подложка поиска заметно темнее: добавляем затемнение, которое растёт вместе с размытием
+- (void)setTransitionProgress:(double)progress {
+    %orig;
+    UIView *me = (UIView *)(id)self;
+    UIView *dim = [me viewWithTag:0x0F20];
+    if (!dim) {
+        dim = [[UIView alloc] initWithFrame:me.bounds];
+        dim.tag = 0x0F20;
+        dim.backgroundColor = UIColor.blackColor;
+        dim.userInteractionEnabled = NO;
+        dim.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [me addSubview:dim];
+    }
+    SEL toBlurSel = NSSelectorFromString(@"isTransitioningToBlurred");
+    BOOL toBlur = [(id)self respondsToSelector:toBlurSel] ? ((BOOL (*)(id, SEL))objc_msgSend)((id)self, toBlurSel) : YES;
+    dim.alpha = 0.4 * (toBlur ? progress : 1.0 - progress);
+}
 %end
 %end
 
