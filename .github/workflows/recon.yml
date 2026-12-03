@@ -6330,6 +6330,13 @@ jobs:
             done
           } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### spotlightinset ${{ matrix.ios }}"; echo '~~~'
+            f=/System/Library/PrivateFrameworks/SearchUI.framework/SearchUI
+            ipsw dyld disass "$D" --image $f < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s
+            pick '[-+]\[(SearchUIResultTableViewController (init[A-Za-z:]*|viewDidLoad|viewWillLayoutSubviews|viewDidLayoutSubviews|loadView|setShouldUseInsetRoundedSections:|shouldUseInsetRoundedSections|[a-zA-Z]*[Ii]nset[A-Za-z:]*|[a-zA-Z]*[Mm]argin[A-Za-z:]*|tableView:(willDisplayCell|willDisplayHeaderView|heightForHeaderInSection|viewForHeaderInSection|heightForFooterInSection|viewForFooterInSection)[A-Za-z:]*)|SearchUITableViewCell (init[A-Za-z:]*|layoutSubviews|setFrame:|[a-zA-Z]*[Ii]nset[A-Za-z:]*|[a-zA-Z]*[Mm]argin[A-Za-z:]*|[a-zA-Z]*[Rr]ounded[A-Za-z:]*|[a-zA-Z]*[Cc]orner[A-Za-z:]*|updateBackground[A-Za-z:]*|setBackgroundView:)|SearchUITableViewController [a-zA-Z:]*|SearchUIUtilities [a-zA-Z]*([Ii]nset|[Mm]argin|[Pp]latter|[Rr]ounded|[Cc]orner)[A-Za-z:]*|SearchUITableHeaderView (layoutSubviews|setUsesInsetRoundedSections:|layoutMargins|[a-zA-Z]*[Mm]argin[A-Za-z:]*))\]' | rawu | head -c 250000
+          } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
 
       - name: ifaces
