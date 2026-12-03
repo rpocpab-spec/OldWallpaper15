@@ -7889,6 +7889,7 @@ jobs:
 
   mk13:
     runs-on: macos-15-intel
+    if: false
     timeout-minutes: 60
     steps:
       - name: Restore firmware cache
@@ -7928,6 +7929,51 @@ jobs:
             awk '/^[-+][[]MTMaterialView (_recipeNameForTraitCollection|_configureWithRecipe|_recipeName|initWithRecipe|_materialRecipe)[^ ]*.*:$/ {f=1;n=0} f {print; n++; if (n>120) f=0}' mk.s | cut -c1-150 | head -c 150000
             echo "##### strings"
             ipsw dyld str "$D" --image "$IMG" < /dev/null 2>/dev/null | grep -iE 'spotlight|search|materialrecipe|\.recipe|bundle' | head -100 | cut -c1-150
+          } | head -c 600000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          true
+
+  cnh:
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        ios: ['17.4.1', '13.4.1']
+    steps:
+      - name: Restore firmware cache
+        id: dsc
+        uses: actions/cache@v4
+        with:
+          path: w/out
+          key: dsc-se2020-${{ matrix.ios }}-v1
+      - name: Install ipsw
+        run: |
+          brew tap blacktop/tap
+          brew trust --formula blacktop/tap/ipsw blacktop/tap/ipsw-frida || true
+          brew install blacktop/tap/ipsw && ipsw version
+      - name: Contact header sizing
+        run: |
+          set +e; set -u
+          cd w
+          D=$(find out -name dyld_shared_cache_arm64e | head -1)
+          test -n "$D" || exit 1
+          D="$PWD/$D"
+          IMG=/System/Library/Frameworks/ContactsUI.framework/ContactsUI
+          ipsw dyld disass "$D" --image "$IMG" < /dev/null 2> dis.err > cu.s
+          rawu() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -Ev '^(stp|ldp|pacibsp|autibsp|retab|eor x16|tbz x16|brk|mov fp|add fp|sub sp|ret$)' | grep -Ev 'objc_(retain|release|autorelease|claim)|_stub$|^adrp' | cut -c1-140; }
+          pick() { awk -v k="$1" '/^[-+][[].*\]:$/ {f=($0 ~ k)} f' cu.s; }
+          {
+            echo "### cnh ${{ matrix.ios }}"; echo '~~~'
+            echo "lines: $(wc -l < cu.s)"; head -2 dis.err
+            echo "##### labels"
+            grep -E '^[-+][[](CNContactHeaderView|CNContactHeaderViewSizeAttributes|CNContactHeaderDisplayView|CNContactView|CNContactContentViewController) [^ ]*(tatic|izeAttributes|ercentMaximized|HeaderView|updateSizeDependent|ShowingNavBar|shouldShowBelow|constrained|ContentOffset|didScroll|Scroll)[^ ]*\]:' cu.s | head -150
+            echo "##### CNContactHeaderView bodies"
+            pick '^[-+][[]CNContactHeaderView (updateSizeDependentAttributes|sizeAttributes|currentHeightPercentMaximized[A-Za-z:]*|setSizeAttributes:|updateConstraints|setConstrainedMaxHeight:enabled:|setShouldUseConstrainedMaxHeight:|minHeight|maxHeight|setShouldShowBelowNavigationTitle:|shouldShowBelowNavigationTitle)\]:' | rawu | head -c 150000
+            echo "##### SizeAttributes bodies"
+            pick '^[-+][[]CNContactHeaderViewSizeAttributes (displayAttributes|staticDisplayAttributes|staticCollapsedDisplayAttributes|photoHeightWithPercentMax:|photoTopMarginWithPercentMax:|valueBetweenMin:max:percentMax:|displayAttributesWithNavBar)[A-Za-z:]*\]:' | rawu | head -c 80000
+            echo "##### who uses static attributes / shouldUseStaticHeader"
+            grep -nE 'staticDisplayAttributes|staticCollapsedDisplayAttributes|shouldUseStaticHeader|staticHeaderPhotoAvatar' cu.s | grep -E 'selector|;|bl ' | head -60 | cut -c1-170
           } | head -c 600000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
