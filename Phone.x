@@ -1287,6 +1287,22 @@ static void OWTintBarLabels(UIView *view, int depth) {
 %end
 %end
 
+// всё, что твик меняет в шапке (круглые кнопки, цвета, скрытый постер), делается в layoutSubviews;
+// без принудительной раскладки до начала перехода первый кадр рисуется как в iOS 17 и потом меняется — мелькание
+static void OWCardSettle(UIView *view, int depth) {
+    [view setNeedsLayout];
+    [view layoutIfNeeded];
+    if (depth <= 0) return;
+    for (UIView *sub in view.subviews) {
+        NSString *name = NSStringFromClass(sub.class);
+        if ([name hasPrefix:@"CNContact"] || [name hasPrefix:@"CNAction"] || [sub isKindOfClass:UITableView.class]) OWCardSettle(sub, depth - 1);
+    }
+    if ([view isKindOfClass:UITableView.class]) {
+        UIView *header = ((UITableView *)view).tableHeaderView;
+        if (header) OWCardSettle(header, depth - 1);
+    }
+}
+
 // на карточке с пользовательской кнопкой «назад» оставляем обычную стрелку с названием предыдущего экрана;
 // стрелка и «Edit» синие, а при прокрутке под панелью сплошной чёрный фон вместо градиента (как в 13.4.1)
 static void OWCardBar(UIViewController *me) {
@@ -1338,6 +1354,8 @@ static void OWCardBack(UIViewController *me) {
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
     OWCardBack((UIViewController *)self);
+    UIView *root = ((UIViewController *)self).viewIfLoaded;
+    if (root) OWCardSettle(root, 6);
 }
 - (void)configureNavigationItem:(id)item {
     %orig;
