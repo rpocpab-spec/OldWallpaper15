@@ -1198,11 +1198,8 @@ static BOOL OWInContactHeader(UIView *view) {
     for (UIView *sub in me.subviews) {
         if (sub.class == UIView.class && sub.frame.origin.x == 0 && sub.frame.origin.y == 0
             && sub.frame.size.width >= me.bounds.size.width * 0.99 && sub.frame.size.height >= me.bounds.size.height * 0.8) {
-            // вместо градиента — сплошной фон темы (чёрный): без него при прокрутке вниз кнопки висят в воздухе
-            for (CALayer *layer in sub.layer.sublayers)
-                if ([layer isKindOfClass:CAGradientLayer.class] && !layer.hidden) layer.hidden = YES;
-            if (sub.hidden) sub.hidden = NO;
-            if (![sub.backgroundColor isEqual:UIColor.systemBackgroundColor]) { sub.backgroundColor = UIColor.systemBackgroundColor; hid = YES; }
+            // подложка с постером остаётся скрытой целиком; чёрный фон темы даёт сама шапка (см. ниже)
+            if (!sub.hidden) { sub.hidden = YES; hid = YES; }
         }
     }
     for (CALayer *layer in me.layer.sublayers)
