@@ -7933,8 +7933,54 @@ jobs:
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
 
+  inc:
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        ios: ['17.4.1', '13.4.1']
+    steps:
+      - name: Install ipsw
+        run: |
+          brew tap blacktop/tap
+          brew trust --formula blacktop/tap/ipsw blacktop/tap/ipsw-frida || true
+          brew install blacktop/tap/ipsw && ipsw version
+      - name: InCallService incoming call UI
+        run: |
+          set +e; set -u
+          mkdir -p w && cd w
+          URL=$(ipsw download ipsw --device iPhone12,8 --version ${{ matrix.ios }} --urls | grep -Eo 'https?://[^ "]+\.ipsw' | head -1)
+          case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*|http://updates-http.cdn-apple.com/*|http://*.apple.com/*) ;; *) echo "not an Apple URL: $URL"; exit 1;; esac
+          curl -fsSL --retry 3 -o fw.ipsw "$URL"
+          DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1, $4}' | sort -n | tail -1 | awk '{print $2}')
+          unzip -q fw.ipsw "$DMG" -d fs && rm fw.ipsw
+          mkdir -p mnt apps
+          hdiutil attach "fs/$DMG" -mountpoint "$PWD/mnt" -nobrowse -readonly
+          cp mnt/Applications/InCallService.app/InCallService apps/InCallService 2> dbg.txt
+          for f in $(find mnt/Applications/InCallService.app mnt/System/Library/PrivateFrameworks/PhoneUI.framework mnt/System/Library/PrivateFrameworks/TelephonyUtilities.framework \( -path '*en.lproj/*.strings' -o -path '*English.lproj/*.strings' \) 2>/dev/null); do cp "$f" "lp_$(echo "$f" | sed 's#^mnt/##; s#/#_#g')"; done
+          hdiutil detach "$PWD/mnt" || true
+          rm -rf fs
+          ipsw class-dump apps/InCallService > ics.h 2> ics.err; [ -s ics.h ] || ipsw class-dump --arch arm64e apps/InCallService > ics.h 2> ics.err
+          {
+            echo "### inc ${{ matrix.ios }}"; echo '~~~'
+            wc -l ics.h; head -3 ics.err; tail -3 dbg.txt
+            echo "##### all PH classes"
+            grep -E '^@interface' ics.h | cut -c1-120 | head -400
+            echo "##### methods of incoming/answer/slider/info classes"
+            awk '/^@interface /{c=$2; f=(c ~ /(Incoming|Answer|Slid|Remind|Decline|Accept|InfoButton|Info[A-Z]|BottomBar|ActionButton|ContactsButton|ContactPick|Ringing|CallDisplay|LockScreen|Unlock)/)} f&&(/^@interface /||/^- /||/^\+ /)' ics.h | cut -c1-150 | head -700
+            echo "##### contacts/info selectors"
+            grep -nE '^- .*([cC]ontactsButton|showContacts|presentContacts|infoButton|[sS]howInfo|contactInfo|CNContact|[pP]ickContact)' ics.h | cut -c1-170 | head -80
+            echo "##### localized strings"
+            ls lp_* 2>&1 | head -20
+            for f in lp_*; do echo "== $f"; plutil -p "$f" 2>/dev/null | grep -iE '(slide to|remind|decline|accept|message|voicemail|answer|contacts)' | head -40; done
+          } | head -c 600000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          true
+
   cnh:
     runs-on: macos-15-intel
+    if: false
     timeout-minutes: 60
     strategy:
       fail-fast: false
