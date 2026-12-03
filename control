@@ -1,9 +1,11 @@
-Package: com.local.oldwallpaper15
-Name: OldWallpaper13
-Version: 3.8
+Package: com.local.backto13
+Name: BackTo13
+Version: 4.0
 Architecture: iphoneos-arm64
-Description: Экран «Обои» как в iOS 13 для iOS 17 (экспериментальная версия)
+Description: iOS 17.4.1 как iOS 13.4.1: обои, экран блокировки, уведомления, поиск, телефон и контакты, камера, шторка и Пункт управления (бывший CC13)
 Maintainer: local
 Author: local
 Section: Tweaks
 Depends: mobilesubstrate, firmware (>= 17.0), firmware (<< 18.0)
+Conflicts: com.local.oldwallpaper15, com.example.cc12, com.example.nostretch17
+Replaces: com.local.oldwallpaper15, com.example.cc12, com.example.nostretch17
