@@ -6928,7 +6928,7 @@ jobs:
           true
 
       - name: spot11
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -6950,6 +6950,33 @@ jobs:
             pick '[-+][[](SBHomeScreenSpotlightViewController|SBSpotlightMultiplexingViewController|SBSpotlightPresentableViewController|SBSearchViewController|SBHSearchPresenter|SBHomeScreenSearchPresenter) [A-Za-z_:]*(nimat|rogress|ransform|lur|cale|lpha|ransition|resent|ismiss|iewDidLayout|ayoutSubviews|etSearch)[A-Za-z_:]*' | rawu | head -c 250000
             echo "##### users of blur or scale transform in search"
             using 'earchGestureProgress|setBlurProgress|setSearchProgress|transformForSearch|searchProgress' | rawu | head -c 150000
+          } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          true
+
+      - name: spot12
+        if: always()
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          rawu() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -Ev '^(stp|ldp|pacibsp|autibsp|retab|eor x16|tbz x16|brk|mov fp|add fp|sub sp|ret$)' | grep -Ev 'objc_(retain|release|autorelease|claim)|_stub$|^adrp' | cut -c1-130; }
+          pick() { awk -v k="$1" '/^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$/ {f=($0 ~ k)} f' img.s; }
+          using() { awk -v k="$1" '/^([-+][[]).*:$/ { if (hit) printf "%s", buf; buf=""; hit=0 } { buf = buf $0 "\n"; if ($0 ~ k) hit=1 } END { if (hit) printf "%s", buf }' img.s; }
+          dis() { ipsw dyld disass "$D" --image "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s; }
+          {
+            echo "### spot12 ${{ matrix.ios }}"; echo '~~~'
+            dis /System/Library/PrivateFrameworks/SpringBoardHome.framework/SpringBoardHome
+            echo "== SpringBoardHome lines: $(wc -l < img.s)"
+            echo "##### method names (search related)"
+            grep -E '^[-+][[][A-Za-z]+ [^]]*([Ss]earch|[Ss]potlight|[Pp]ulldown)[^]]*[]]:' img.s | cut -c1-150 | head -300
+            echo "##### SBSearchGesture"
+            pick '[-+][[]SBSearchGesture ' | rawu | head -c 120000
+            echo "##### SBRootFolderView search layout"
+            pick '[-+][[]SBRootFolderView [A-Za-z_:]*([Ss]earch|[Pp]ulldown|[Ss]potlight)[A-Za-z_:]*' | rawu | head -c 120000
+            echo "##### SBRootFolderController search"
+            pick '[-+][[]SB[A-Za-z]*(Folder|Home|Icon)[A-Za-z]*(Controller|Manager) [A-Za-z_:]*([Ss]earch|[Pp]ulldown|[Ss]potlight)[A-Za-z_:]*' | rawu | head -c 150000
+            echo "##### blur and scale users"
+            using 'earchGestureProgress|searchProgress|setSearchProgress|pulldownProgress|SearchBlur|searchBlur' | rawu | head -c 150000
           } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
