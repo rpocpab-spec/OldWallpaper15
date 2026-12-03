@@ -1112,6 +1112,24 @@ static BOOL OWInContactHeader(UIView *view) {
 %end
 %end
 
+// подпись неактивного действия шапки (например «mail», когда у контакта нет почты): в 13.4.1 серая,
+// +[CNUIColorRepository contactStyleDefaultDisabledTextColor] = +[UIColor grayColor]
+%group OWPhoneDisabledAction
+%hook CNActionView
+- (void)layoutSubviews {
+    %orig;
+    id label = OWAsk(self, @"titleLabel");
+    if ([label isKindOfClass:UILabel.class] && ((BOOL (*)(id, SEL))objc_msgSend)(self, NSSelectorFromString(@"disabled"))) {
+        UILabel *title = (UILabel *)label;
+        if (![title.textColor isEqual:UIColor.grayColor]) {
+            title.textColor = UIColor.grayColor;
+            OWPhoneMark(OWPhoneHeader);
+        }
+    }
+}
+%end
+%end
+
 // серые круглые плашки под кнопками верхней панели карточки (в 13.4.1 их нет): это картинки,
 // закрывающие кнопку целиком
 static BOOL OWHidePlatter(UIView *button, UIView *view, int depth) {
@@ -1257,6 +1275,7 @@ static BOOL OWHasPosterText(UIView *view, int depth) {
     if (NSClassFromString(@"CNContactStyle")) %init(OWPhoneCardStyle);
     if (NSClassFromString(@"CNContactContentViewController") && NSClassFromString(@"CNContactContentUnitaryViewController") && NSClassFromString(@"CNContactContentDisplayViewController") && NSClassFromString(@"CNContactView")) %init(OWPhoneCardRows);
     if (NSClassFromString(@"CNContactContentNavigationItemUpdater")) %init(OWPhoneNavItems);
+    if (NSClassFromString(@"CNActionView")) %init(OWPhoneDisabledAction);
     if (NSClassFromString(@"CNContactHeaderView")) { %init(OWPhoneHeaderPoster); %init(OWPhoneHeaderLabels); }
     if (NSClassFromString(@"CNContactViewController") && NSClassFromString(@"CNContactHeaderEditView")) %init(OWPhonePlatter);
     %init(OWPhonePosterRow);
