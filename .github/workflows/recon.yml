@@ -6710,7 +6710,7 @@ jobs:
           true
 
       - name: spot4
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -6733,6 +6733,37 @@ jobs:
               pick '(SearchUIAppIconsRowView|SearchUIHomeScreenAppIconView|SearchUIAppIconImage) ' | rawu | head -c 250000
               echo "##### table and cells"
               pick '(SearchUITableViewController|SearchUITableView|SearchUITableViewCell|SearchUITableHeaderView|SearchUITableRowView|SearchUIPlatterView|SearchUIBackgroundColorManager) [a-zA-Z:]*(Inset|inset|Radius|radius|ayoutSubviews|Margin|margin|Spacing|Platter|platter|Corner|corner|Header|header|Height|height|Background|background)[A-Za-z:]*' | rawu | head -c 300000
+            fi
+          } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          true
+
+      - name: spot5
+        if: always()
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          rawu() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -Ev '^(stp|ldp|pacibsp|autibsp|retab|eor x16|tbz x16|brk|mov fp|add fp|sub sp|ret$)' | grep -Ev 'objc_(retain|release|autorelease|claim)|_stub$' | cut -c1-150; }
+          pick() { awk -v k="$1" '/^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$/ {f=($0 ~ k)} f' img.s; }
+          {
+            echo "### spot5"; echo '~~~'
+            SU=/System/Library/PrivateFrameworks/SearchUI.framework/SearchUI
+            ipsw class-dump "$D" $SU < /dev/null 2>/dev/null > su.h
+            echo "##### cell interface"
+            awk '/^@interface SearchUITableViewCell /{f=1} f{print} /^@end/{f=0}' su.h | cut -c1-140 | head -60
+            echo "##### platter names in SearchUI"
+            grep -nE 'Platter|platter' su.h | cut -c1-150 | head -40
+            ipsw dyld disass "$D" --image $SU < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s
+            echo "##### SearchUI code with platter or corners"
+            pick '(SearchUIBackgroundView|SearchUITableViewCell|SearchUITableViewController) [a-zA-Z:]*(latter|orner|ackground|nset|ayout|adius)[A-Za-z:]*|[Pp]latter[A-Za-z]* ' | rawu | head -c 300000
+            for TK in $(grep -E 'TemplateKit|TLK' all_images2.txt | head -5); do
+              ipsw class-dump "$D" $TK < /dev/null 2>/dev/null | grep -E '^@interface TLK[A-Za-z]*(Platter|Background|Visual|Highlight)' | cut -c1-140
+            done
+            TK=$(for f in $(grep -E '^/System/Library/PrivateFrameworks/[A-Za-z0-9]+\.framework/[A-Za-z0-9]+$' all_images2.txt | grep -iE 'TemplateKit'); do echo $f; done | head -1)
+            echo "##### TemplateKit=$TK"
+            if [ -n "$TK" ]; then
+              ipsw dyld disass "$D" --image $TK < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s
+              pick '(TLKPlatterView|TLKPlatter[A-Za-z]*|TLKBackground[A-Za-z]*|TLKVisualEffect[A-Za-z]*) [a-zA-Z:]*(orner|adius|ayout|nit|ackground|ask)[A-Za-z:]*' | rawu | head -c 300000
             fi
           } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
