@@ -6308,7 +6308,7 @@ jobs:
             echo "##### CNContactStyle colours"
             pick 'CNContactStyle [a-zA-Z]*Color' | rawu | head -c 120000
             echo "##### block / destructive cells"
-            pick '[-+]\[[A-Za-z]*Block[A-Za-z]* (init[A-Za-z:]*|configure[A-Za-z:]*|setup[A-Za-z:]*|update[A-Za-z:]*|layoutSubviews|tintColor|textColor|titleColor)' | rawu | head -c 60000
+            pick '[A-Za-z]*Block[A-Za-z]* (init[A-Za-z:]*|configure[A-Za-z:]*|setup[A-Za-z:]*|update[A-Za-z:]*|layoutSubviews|tintColor|textColor|titleColor)' | rawu | head -c 60000
             echo "##### list of Block classes"
             ipsw class-dump "$D" $f < /dev/null 2>/dev/null | grep -E '^@interface [A-Za-z]*(Block|Action)[A-Za-z]*Cell' | cut -c1-200
           } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
