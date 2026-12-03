@@ -6758,6 +6758,9 @@ jobs:
           { ls mnt 2>&1 | head -20; ls mnt/Applications 2>&1 | head -80; } > dbg.txt
           cp mnt/Applications/MobilePhone.app/MobilePhone apps/MobilePhone 2>> dbg.txt
           cp mnt/Applications/InCallService.app/InCallService apps/InCallService 2>> dbg.txt
+          for d in Applications/MobilePhone.app Applications/InCallService.app System/Library/Frameworks/Contacts.framework System/Library/PrivateFrameworks/ContactsUI.framework System/Library/PrivateFrameworks/TelephonyUtilities.framework System/Library/PrivateFrameworks/PhoneUI.framework System/Library/PrivateFrameworks/MobilePhoneUI.framework System/Library/PrivateFrameworks/ContactsFoundation.framework; do
+            find "mnt/$d" \( -path '*en.lproj/*.strings' -o -path '*English.lproj/*.strings' -o -path '*en.lproj/*.stringsdict' \) 2>/dev/null | while read -r f; do cp "$f" "lp_$(echo "$f" | sed 's#^mnt/##; s#/#_#g')"; done
+          done
           hdiutil detach "$PWD/mnt" || true
           rm -rf fs
           ls -la apps >> dbg.txt
@@ -6776,6 +6779,9 @@ jobs:
             done
             echo "##### MobilePhone recents methods"
             awk '/^@interface .*Recents.*(ViewController|Controller)/{f=1} f&&/^- /{print} /^@end/{f=0}' MobilePhone.h | cut -c1-140 | head -150
+            echo "##### localized labels mobile/phone"
+            ls lp_* 2>&1 | head -60
+            for f in lp_*; do echo "== $f"; plutil -p "$f" 2>/dev/null | grep -iE '(mobile|phone|iPhone)' | head -40; done
             echo "##### InCallService call view methods"
             awk '/^@interface (PHAudioCallViewController|PH[A-Za-z]*Background[A-Za-z]*) /{f=1;print} f&&/^- /{print} /^@end/{f=0}' InCallService.h | cut -c1-140 | head -150
           } | head -c 900000 >> "$GITHUB_STEP_SUMMARY"
