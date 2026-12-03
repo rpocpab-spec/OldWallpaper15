@@ -6770,7 +6770,7 @@ jobs:
           true
 
       - name: spot6
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -6789,6 +6789,45 @@ jobs:
             pick 'SearchUIAppIconsRowView (layoutSubviews|sizeThatFits:|contentLayoutSizeFittingSize:forArrangedSubview:|layoutFrameForArrangedSubview:withProposedContentFrame:|systemLayoutSizeFittingSize:)' | rawu | head -c 60000
             echo "##### icon view layout"
             pick 'SearchUIHomeScreenAppIconView (layoutSubviews|init|setVariant:|updateWithRowModel:)' | rawu | head -c 120000
+          } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          true
+
+      - name: spot7
+        if: always()
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          rawu() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -Ev '^(stp|ldp|pacibsp|autibsp|retab|eor x16|tbz x16|brk|mov fp|add fp|sub sp|ret$)' | grep -Ev 'objc_(retain|release|autorelease|claim)|_stub$' | cut -c1-150; }
+          pick() { awk -v k="$1" '/^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$/ {f=($0 ~ k)} f' img.s; }
+          using() { awk -v k="$1" '/^([-+][[]).*:$/ { if (hit) printf "%s", buf; buf=""; hit=0 } { buf = buf $0 "\n"; if ($0 ~ k) hit=1 } END { if (hit) printf "%s", buf }' img.s; }
+          dis() { ipsw dyld disass "$D" --image "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s; }
+          {
+            echo "### spot7 ${{ matrix.ios }}"; echo '~~~'
+            dis /System/Library/PrivateFrameworks/SpotlightUI.framework/SpotlightUI
+            echo "##### SPUISearchHeader"
+            pick 'SPUISearchHeader (init|initWith|layoutSubviews|updateConstraints|_setupConstraints|setupConstraints|showCancelButton|topPadding|bottomPadding|leadingPadding|trailingPadding|cancelButton|searchField)' | rawu | head -c 150000
+            echo "##### SPUITextField"
+            pick 'SPUITextField (leftViewRectForBounds|clearButtonRectForBounds|rightViewRectForBounds|_shiftedBoundsForText|textRectForBounds|placeholderRectForBounds|editingRectForBounds|applyMetrics|textFieldHeight|backgroundCornerRadius|intrinsicContentSize|layoutSubviews|init)' | rawu | head -c 150000
+            dis /System/Library/PrivateFrameworks/SearchUI.framework/SearchUI
+            echo "##### SearchUITableHeaderView"
+            pick 'SearchUITableHeaderView (init|initWith|updateWith|layoutSubviews|setupConstraints|updateConstraints|titleLabel|font|setTitle)' | rawu | head -c 100000
+            echo "##### SearchUIAutoLayout"
+            pick 'SearchUIAutoLayout (customBaselineInsets|baselineInsets|insets)' | rawu | head -c 40000
+            echo "##### SearchUIUtilities standard insets"
+            pick 'SearchUIUtilities (standardTableCellContentInset|standardTableCellContentInsets|idealPlatterWidth|sectionContentInset|appIconItemSize|isWideScreen)' | rawu | head -c 40000
+            echo "##### row view"
+            pick 'SearchUIAppIconsRowView (init|updateWithResultsForRow|sizeThatFits|gridArrangement)' | rawu | head -c 80000
+            echo "##### spacing helper"
+            pick 'SearchUISpacingHelper' | rawu | head -c 40000
+            echo "##### platter users of cornerRadius in SearchUI"
+            using 'ornerRadius' | rawu | head -c 60000
+            dis /System/Library/PrivateFrameworks/PlatterKit.framework/PlatterKit
+            echo "##### PlatterKit cornerRadius"
+            using 'ornerRadius' | rawu | head -c 100000
+            dis /System/Library/PrivateFrameworks/UserNotificationsUIKit.framework/UserNotificationsUIKit
+            echo "##### UserNotificationsUIKit cornerRadius"
+            using 'ornerRadius' | rawu | head -c 100000
           } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
