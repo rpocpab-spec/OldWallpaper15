@@ -1216,6 +1216,19 @@ static void OWPullClamp(UIView *root) {
     %orig(gesture, MIN(percent, 1.0));
 }
 %end
+// iOS 17.4.1 (SpringBoard.framework): SBIconController получает тот же жест и передаёт
+// searchHeaderHeight * percent прозрачному окну Spotlight без ограничения — оно и уезжает за пальцем
+%hook SBIconController
+- (void)searchGesture:(id)gesture changedPercentComplete:(double)percent {
+    %orig(gesture, MIN(percent, 1.0));
+}
+%end
+%hook SBSpotlightTransientOverlayInteractiveGestureTransaction
+- (void)updatePresentationWithProgress:(double)progress translation:(double)translation {
+    if (progress > 1.0) translation = translation / progress;
+    %orig(MIN(progress, 1.0), translation);
+}
+%end
 %end
 
 %ctor {
