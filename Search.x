@@ -389,55 +389,6 @@ static BOOL OWHeaderFontWalk(UIView *view, UIFont *font, int depth) {
     return changed;
 }
 
-// Кнопка «Show More / Show Less»: в 13.4.1 это текст (SEARCH_RESULTS_SHOW_MORE_BUTTON_TITLE / _SHOW_LESS_BUTTON_TITLE,
-// setTitle:forState: в -[SearchUITableHeaderView updateHeaderButtonVisibility]); по просьбе вместо надписи — стрелка,
-// которая переворачивается при раскрытии. Стрелки в прошивке нет: это отступление от 13.4.1 по запросу.
-static char sOWArrowKey;
-
-static NSString *OWHeaderString(UIView *header, NSString *key) {
-    NSString *text = [[NSBundle bundleForClass:header.class] localizedStringForKey:key value:@"" table:nil];
-    return text.length ? text : nil;
-}
-
-static void OWHeaderArrow(UIView *header, id button) {
-    if (![button isKindOfClass:UIButton.class]) return;
-    UIButton *arrow = (UIButton *)button;
-    NSString *more = OWHeaderString(header, @"SEARCH_RESULTS_SHOW_MORE_BUTTON_TITLE");
-    NSString *less = OWHeaderString(header, @"SEARCH_RESULTS_SHOW_LESS_BUTTON_TITLE");
-    if (!more || !less) return;
-    SEL getConfig = NSSelectorFromString(@"configuration");
-    SEL setConfig = NSSelectorFromString(@"setConfiguration:");
-    id config = [arrow respondsToSelector:getConfig] ? ((id (*)(id, SEL))objc_msgSend)(arrow, getConfig) : nil;
-    NSString *title = [arrow titleForState:UIControlStateNormal];
-    if (!title.length && config) title = OWHeaderGet(config, @"title");
-    BOOL isMore = [title isEqualToString:more], isLess = [title isEqualToString:less];
-    NSNumber *known = objc_getAssociatedObject(arrow, &sOWArrowKey);
-    if (!isMore && !isLess && !known) return;
-    BOOL expanded = (isMore || isLess) ? isLess : known.boolValue;
-    UIImage *image = [UIImage systemImageNamed:@"chevron.down" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:13 weight:UIImageSymbolWeightSemibold]];
-    if (!image) return;
-    if (isMore || isLess) {
-        UIColor *color = [arrow titleColorForState:UIControlStateNormal];
-        if (color) arrow.tintColor = color;
-        if (config && [arrow respondsToSelector:setConfig]) {
-            ((void (*)(id, SEL, id))objc_msgSend)(config, NSSelectorFromString(@"setTitle:"), nil);
-            ((void (*)(id, SEL, id))objc_msgSend)(config, NSSelectorFromString(@"setImage:"), image);
-            ((void (*)(id, SEL, id))objc_msgSend)(arrow, setConfig, config);
-        }
-        [arrow setTitle:nil forState:UIControlStateNormal];
-        [arrow setImage:image forState:UIControlStateNormal];
-        arrow.accessibilityLabel = isMore ? more : less;
-        arrow.imageView.contentMode = UIViewContentModeCenter;
-    }
-    CGAffineTransform target = expanded ? CGAffineTransformMakeRotation(M_PI) : CGAffineTransformIdentity;
-    if (known && known.boolValue != expanded) {
-        [UIView animateWithDuration:0.25 animations:^{ arrow.imageView.transform = target; }];
-    } else if (!CGAffineTransformEqualToTransform(arrow.imageView.transform, target)) {
-        arrow.imageView.transform = target;
-    }
-    objc_setAssociatedObject(arrow, &sOWArrowKey, @(expanded), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-}
-
 static void OWHeaderRestyle(UIView *header) {
     OWSearchMark(OWSearchHeaderHit);
     UIFont *font = OWHeaderFont();
@@ -463,7 +414,6 @@ static void OWHeaderRestyle(UIView *header) {
             changed = YES;
         }
     }
-    OWHeaderArrow(header, button);
     if (!changed) return;
     OWSearchMark(OWSearchHeaderRestyled);
     OWHeaderInsets(title, 19.5, 8);
