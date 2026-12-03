@@ -6709,6 +6709,35 @@ jobs:
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
 
+      - name: spot4
+        if: always()
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          rawu() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -Ev '^(stp|ldp|pacibsp|autibsp|retab|eor x16|tbz x16|brk|mov fp|add fp|sub sp|ret$)' | grep -Ev 'objc_(retain|release|autorelease|claim)|_stub$' | cut -c1-150; }
+          pick() { awk -v k="$1" '/^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$/ {f=($0 ~ k)} f' img.s; }
+          ipsw dyld info "$D" -l < /dev/null 2>/dev/null | grep -oE '/[A-Za-z0-9_./+-]+' | sort -u > all_images2.txt
+          findimg2() {
+            for f in $(grep -E '^/System/Library/(PrivateFrameworks|Frameworks)/[A-Za-z0-9]+\.framework/[A-Za-z0-9]+$' all_images2.txt | grep -iE "$2" | head -200); do
+              ipsw class-dump "$D" $f < /dev/null 2>/dev/null | grep -qE "^@interface $1" && { echo $f; return; }
+            done
+          }
+          {
+            echo "### spot4"; echo '~~~'
+            SU=$(findimg2 SearchUIAppIconsRowView 'Search|Spotlight')
+            echo "##### SearchUI=$SU"
+            if [ -n "$SU" ]; then
+              ipsw class-dump "$D" $SU < /dev/null 2>/dev/null | grep -E '^@interface SearchUI(AppIcon|Table|Header|Row|Cell|Background|Platter|Home|Section)' | cut -c1-140 | head -80
+              ipsw dyld disass "$D" --image $SU < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s
+              echo "##### app icons row"
+              pick '(SearchUIAppIconsRowView|SearchUIHomeScreenAppIconView|SearchUIAppIconImage) ' | rawu | head -c 250000
+              echo "##### table and cells"
+              pick '(SearchUITableViewController|SearchUITableView|SearchUITableViewCell|SearchUITableHeaderView|SearchUITableRowView|SearchUIPlatterView|SearchUIBackgroundColorManager) [a-zA-Z:]*(Inset|inset|Radius|radius|ayoutSubviews|Margin|margin|Spacing|Platter|platter|Corner|corner|Header|header|Height|height|Background|background)[A-Za-z:]*' | rawu | head -c 300000
+            fi
+          } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          true
+
       - name: ifaces
         if: always()
         run: |
