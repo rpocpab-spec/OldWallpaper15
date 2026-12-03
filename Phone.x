@@ -1091,6 +1091,21 @@ static void OWRecentsItems(UIViewController *controller, BOOL editing) {
 - (BOOL)shouldShowPoster {
     return NO;
 }
+// нажатие на фото и на «add photo» в iOS 17 открывает редактор постера; в 13.4.1 открывается обычный выбор фото
+// (в 17.4.1 это -[CNContactHeaderEditView editAvatar])
+- (void)presentPosterAndAvatarEditorWithMode:(long long)mode isEditing:(BOOL)editing {
+    SEL avatar = NSSelectorFromString(@"editAvatar");
+    if ([self respondsToSelector:avatar]) {
+        OWPhoneMark(OWPhonePoster);
+        ((void (*)(id, SEL))objc_msgSend)(self, avatar);
+        return;
+    }
+    %orig;
+}
+- (void)editPoster {
+    SEL avatar = NSSelectorFromString(@"editAvatar");
+    if ([self respondsToSelector:avatar]) ((void (*)(id, SEL))objc_msgSend)(self, avatar);
+}
 %end
 %end
 
