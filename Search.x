@@ -501,69 +501,6 @@ static CGRect OWFieldUIKitClear(id field, CGRect bounds) {
 %end
 %end
 
-// Окно результатов. В 13.4.1 это плоская таблица на всю ширину (SearchUIResultTableViewController, секции без
-// скруглений); в iOS 17 то же окно — коллекция с составным layout: ячейки-карточки с боковыми отступами и скруглёнными углами
-// (SearchUICollectionViewCell: maskedCorners, sectionBackgroundStyle, платформа backgroundPlatterView).
-// Здесь ячейки и заголовки растягиваются на всю ширину, скругления снимаются.
-static void OWWidenAttributes(UICollectionViewLayoutAttributes *attributes, UICollectionView *view) {
-    if (!attributes || !view || attributes.representedElementCategory == UICollectionElementCategoryDecorationView) return;
-    CGFloat width = view.bounds.size.width;
-    if (width < 100) return;
-    CGRect frame = attributes.frame;
-    // только строки и заголовки секций на всю ширину (горизонтальные ряды и сетки остаются как есть)
-    if (frame.size.width < width * 0.7 || frame.size.width >= width - 0.5) return;
-    frame.origin.x = 0;
-    frame.size.width = width;
-    attributes.frame = frame;
-    OWSearchMark(OWSearchWide);
-}
-
-%group OWSearchWindow
-%hook SearchUICollectionViewLayout
-- (UICollectionViewLayoutAttributes *)layoutAttributesForItemAtIndexPath:(NSIndexPath *)path {
-    UICollectionViewLayoutAttributes *attributes = %orig;
-    if (!attributes) return attributes;
-    attributes = [attributes copy];
-    OWWidenAttributes(attributes, ((UICollectionViewLayout *)self).collectionView);
-    return attributes;
-}
-- (UICollectionViewLayoutAttributes *)layoutAttributesForSupplementaryViewOfKind:(NSString *)kind atIndexPath:(NSIndexPath *)path {
-    UICollectionViewLayoutAttributes *attributes = %orig;
-    if (!attributes) return attributes;
-    attributes = [attributes copy];
-    OWWidenAttributes(attributes, ((UICollectionViewLayout *)self).collectionView);
-    return attributes;
-}
-- (NSArray *)layoutAttributesForElementsInRect:(CGRect)rect {
-    NSArray *original = %orig;
-    if (![original isKindOfClass:NSArray.class]) return original;
-    UICollectionView *view = ((UICollectionViewLayout *)self).collectionView;
-    NSMutableArray *result = [NSMutableArray arrayWithCapacity:original.count];
-    for (UICollectionViewLayoutAttributes *attributes in original) {
-        UICollectionViewLayoutAttributes *copy = [attributes copy];
-        OWWidenAttributes(copy, view);
-        [result addObject:copy];
-    }
-    return result;
-}
-%end
-%hook SearchUICollectionViewCell
-- (void)setMaskedCorners:(NSUInteger)corners {
-    %orig(0);
-}
-- (void)layoutSubviews {
-    %orig;
-    UIView *me = (UIView *)self;
-    if (me.layer.cornerRadius != 0) { me.layer.cornerRadius = 0; OWSearchMark(OWSearchCorners); }
-    UIView *platter = [me valueForKey:@"backgroundPlatterView"];
-    if ([platter isKindOfClass:UIView.class] && platter.layer.cornerRadius != 0) {
-        platter.layer.cornerRadius = 0;
-        OWSearchMark(OWSearchCorners);
-    }
-}
-%end
-%end
-
 %ctor {
     if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) {
         %init(OWSearchSpringBoard);
