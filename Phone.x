@@ -810,7 +810,7 @@ static void OWCallBackdrop(UIViewController *controller) {
     %orig;
     OWCallBackdrop((UIViewController *)self);
     // кнопки info («i») справа вверху в 13.4.1 нет
-    UIView *info = [self valueForKey:@"_callDetailsViewButton"];
+    UIView *info = [(id)self valueForKey:@"_callDetailsViewButton"];
     if ([info isKindOfClass:UIView.class]) { info.hidden = YES; info.alpha = 0; info.userInteractionEnabled = NO; }
 }
 %end
