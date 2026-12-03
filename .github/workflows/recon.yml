@@ -7846,6 +7846,7 @@ jobs:
 
   sbf:
     runs-on: macos-15-intel
+    if: false
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -7883,5 +7884,46 @@ jobs:
             echo "##### bodies"
             pick '^[-+][[][A-Za-z_]* [A-Za-z_:]*(ullDown|ullToSearch|resentationOffset|resentationState|earchGesture|earchPresent|setPresentation|earchBackdrop|_setSearch|earchTransition|SearchProgress|searchPull)' | rawu | head -c 400000
           } | head -c 800000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          true
+
+  mk13:
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - name: Restore firmware cache
+        id: dsc
+        uses: actions/cache@v4
+        with:
+          path: w/out
+          key: dsc-se2020-13.4.1-v1
+      - name: Install ipsw
+        run: |
+          brew tap blacktop/tap
+          brew trust --formula blacktop/tap/ipsw blacktop/tap/ipsw-frida || true
+          brew install blacktop/tap/ipsw && ipsw version
+      - name: MaterialKit recipe table
+        run: |
+          set +e; set -u
+          cd w
+          D=$(find out -name dyld_shared_cache_arm64e | head -1)
+          test -n "$D" || exit 1
+          D="$PWD/$D"
+          IMG=/System/Library/PrivateFrameworks/MaterialKit.framework/MaterialKit
+          ipsw dyld disass "$D" --image "$IMG" < /dev/null 2> dis.err > mk.s
+          {
+            echo "### mk13"; echo '~~~'
+            echo "lines: $(wc -l < mk.s)"
+            echo "##### MTStringFromMaterialRecipe raw"
+            awk '/^_MTStringFromMaterialRecipe:/ {f=1;n=0} f {print; n++; if (n>150) exit}' mk.s | cut -c1-150
+            echo "##### materialViewWithRecipe:configuration: raw"
+            awk '/^[-+][[]MTMaterialView materialViewWithRecipe:configuration:\]:/ {f=1;n=0} f {print; n++; if (n>80) exit}' mk.s | cut -c1-150
+            echo "##### labels with Recipe"
+            grep -E '^(_[A-Za-z_]*Recipe[A-Za-z_]*|[-+][[][A-Za-z]* [A-Za-z_:]*[Rr]ecipe[A-Za-z_:]*\]):' mk.s | head -200
+            echo "##### recipe bodies raw"
+            awk '/^[-+][[]MTMaterialView (_recipeNameForTraitCollection|_configureWithRecipe|_recipeName|initWithRecipe|_materialRecipe)[^ ]*.*:$/ {f=1;n=0} f {print; n++; if (n>120) f=0}' mk.s | cut -c1-150 | head -c 150000
+            echo "##### strings"
+            ipsw dyld str "$D" --image "$IMG" < /dev/null 2>/dev/null | grep -iE 'spotlight|search|materialrecipe|\.recipe|bundle' | head -100 | cut -c1-150
+          } | head -c 600000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
