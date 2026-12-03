@@ -1518,6 +1518,19 @@ static BOOL OWIsCardController(UIViewController *controller) {
                 back.backButtonDisplayMode = UINavigationItemBackButtonDisplayModeDefault;
             NSString *title = back.title.length ? back.title : previous.title;
             if (title.length && ![back.backButtonTitle isEqualToString:title]) back.backButtonTitle = title;
+            // явная кнопка «назад» с названием предыдущего экрана: навигационная панель строит её сразу при добавлении
+            // карточки, и стрелка плавно переходит из прежней, а не появляется только после перехода
+            if (title.length && ![back.backBarButtonItem.title isEqualToString:title])
+                back.backBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:title style:UIBarButtonItemStylePlain target:nil action:nil];
+        }
+        // и сама карточка до начала перехода не должна прятать эту кнопку
+        NSMutableArray *cardItems = [NSMutableArray arrayWithObject:controller.navigationItem];
+        for (UIViewController *child in controller.childViewControllers) [cardItems addObject:child.navigationItem];
+        for (UINavigationItem *item in cardItems) {
+            objc_setAssociatedObject(item, &sOWCardItemKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if (item.hidesBackButton) item.hidesBackButton = NO;
+            if (item.leftBarButtonItem) item.leftBarButtonItem = nil;
+            if (item.leftItemsSupplementBackButton) item.leftItemsSupplementBackButton = NO;
         }
         UINavigationBar *bar = ((UINavigationController *)self).navigationBar;
         if (![bar.tintColor isEqual:UIColor.systemBlueColor]) bar.tintColor = UIColor.systemBlueColor;
