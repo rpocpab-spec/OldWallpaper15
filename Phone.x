@@ -816,14 +816,6 @@ static void OWCallBackdrop(UIViewController *controller) {
 %end
 // любой экран звонка (классы PH*, CNK*) на весь экран: хук на конкретный класс не срабатывал
 %hook UIViewController
-// «Контакты» во время звонка: как в 13.4.1 список открывается на весь экран, а не листом iOS 17
-- (void)presentViewController:(UIViewController *)controller animated:(BOOL)animated completion:(void (^)(void))completion {
-    UIViewController *top = [controller isKindOfClass:UINavigationController.class] ? ((UINavigationController *)controller).topViewController : controller;
-    NSString *cn = NSStringFromClass(top.class);
-    if ([cn containsString:@"ContactPicker"] || [cn containsString:@"CNContactList"] || [cn containsString:@"CNContactNavigation"])
-        controller.modalPresentationStyle = UIModalPresentationFullScreen;
-    %orig(controller, animated, completion);
-}
 - (void)viewDidLayoutSubviews {
     %orig;
     NSString *name = NSStringFromClass(self.class);
@@ -1290,15 +1282,6 @@ static void OWCardShowBack(UIViewController *me);
 // экран правки: в 13.4.1 под фото обычная синяя кнопка-надпись «add photo» / «edit» (CNContactHeaderEditView
 // updateEditButtonTitle: PHOTO_ADD_LABEL / PHOTO_EDIT_LABEL, без плашки); в iOS 17 это серая таблетка
 static char sOWPlainEditKey;
-// фото контакта: в 13.4.1 кнопка и тап по фото вызывают -[CNContactPhotoView presentPhotoPicker] сразу,
-// без нового окна выбора iOS 17. Если у фото-вида такого метода нет, остаётся системное поведение
-static BOOL OWPresentOldPhotoPicker(id header) {
-    id photo = OWAsk(header, @"photoView");
-    SEL sel = NSSelectorFromString(@"presentPhotoPicker");
-    if (!photo || ![photo respondsToSelector:sel]) return NO;
-    ((void (*)(id, SEL))objc_msgSend)(photo, sel);
-    return YES;
-}
 %group OWPhoneEditButton
 %hook CNContactHeaderEditView
 - (void)layoutSubviews {
@@ -1316,12 +1299,6 @@ static BOOL OWPresentOldPhotoPicker(id header) {
     ((void (*)(id, SEL, id))objc_msgSend)(button, NSSelectorFromString(@"setConfiguration:"), plain);
     objc_setAssociatedObject(button, &sOWPlainEditKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     OWPhoneMark(OWPhoneHeader);
-}
-- (void)didTapPhotoViewWhileEditing:(id)sender {
-    if (!OWPresentOldPhotoPicker(self)) %orig;
-}
-- (void)editButtonTappedWhileEditing:(id)sender {
-    if (!OWPresentOldPhotoPicker(self)) %orig;
 }
 %end
 %end
