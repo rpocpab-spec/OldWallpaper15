@@ -492,6 +492,9 @@ static void OWPublishCall(UIImage *image, NSString *key) {
     NSString *own = [@"OW15" stringByAppendingString:key];
     CFPreferencesSetAppValue((__bridge CFStringRef)own, (__bridge CFPropertyListRef)data, CFSTR("com.apple.InCallService"));
     CFPreferencesAppSynchronize(CFSTR("com.apple.InCallService"));
+    // Safari читает обои из своего домена
+    CFPreferencesSetAppValue((__bridge CFStringRef)own, (__bridge CFPropertyListRef)data, CFSTR("com.apple.mobilesafari"));
+    CFPreferencesAppSynchronize(CFSTR("com.apple.mobilesafari"));
 }
 
 // тему системы знает только SpringBoard: экран звонка сам всегда тёмный и читать системную настройку
@@ -499,6 +502,8 @@ static void OWPublishCall(UIImage *image, NSString *key) {
 static void OWPublishStyle(BOOL dark) {
     CFPreferencesSetAppValue(CFSTR("OW15Style"), dark ? CFSTR("dark") : CFSTR("light"), CFSTR("com.apple.InCallService"));
     CFPreferencesAppSynchronize(CFSTR("com.apple.InCallService"));
+    CFPreferencesSetAppValue(CFSTR("OW15Style"), dark ? CFSTR("dark") : CFSTR("light"), CFSTR("com.apple.mobilesafari"));
+    CFPreferencesAppSynchronize(CFSTR("com.apple.mobilesafari"));
 }
 
 static void OWWatchStyle(void) {
