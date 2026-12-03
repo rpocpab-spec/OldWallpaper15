@@ -501,6 +501,47 @@ static CGRect OWFieldUIKitClear(id field, CGRect bounds) {
 %end
 %end
 
+// Окно результатов: в 13.4.1 ширина плашки секции = ширина экрана − 16, то есть по 8 pt с каждой стороны
+// (+[SearchUI idealPlatterWidthForOrientation:] = _referenceBounds.width − 16; -[SearchUITableViewController
+// updateLayoutMarginsWithSize:orientation:] ставит _sectionContentInset = (ширина − платформа) / 2, не меньше 8).
+// В iOS 17 строки и заголовки секций лежат в SearchUICollectionViewLayout со своими отступами.
+static const CGFloat OWSearchSideInset = 8;
+
+static UICollectionViewLayoutAttributes *OWInsetAttributes(UICollectionViewLayoutAttributes *attributes, UICollectionView *view) {
+    if (!attributes || !view || attributes.representedElementCategory == UICollectionElementCategoryDecorationView) return attributes;
+    CGFloat width = view.bounds.size.width;
+    if (width < 100) return attributes;
+    CGRect frame = attributes.frame;
+    // только плашки секций и заголовки на всю ширину; горизонтальные ряды и сетки остаются как есть
+    if (frame.size.width < width * 0.7) return attributes;
+    CGFloat target = width - 2 * OWSearchSideInset;
+    if (fabs(frame.origin.x - OWSearchSideInset) < 0.5 && fabs(frame.size.width - target) < 0.5) return attributes;
+    UICollectionViewLayoutAttributes *copy = [attributes copy];
+    frame.origin.x = OWSearchSideInset;
+    frame.size.width = target;
+    copy.frame = frame;
+    OWSearchMark(OWSearchWide);
+    return copy;
+}
+
+%group OWSearchInset
+%hook SearchUICollectionViewLayout
+- (UICollectionViewLayoutAttributes *)layoutAttributesForItemAtIndexPath:(NSIndexPath *)path {
+    return OWInsetAttributes(%orig, ((UICollectionViewLayout *)self).collectionView);
+}
+- (UICollectionViewLayoutAttributes *)layoutAttributesForSupplementaryViewOfKind:(NSString *)kind atIndexPath:(NSIndexPath *)path {
+    return OWInsetAttributes(%orig, ((UICollectionViewLayout *)self).collectionView);
+}
+- (NSArray *)layoutAttributesForElementsInRect:(CGRect)rect {
+    NSArray *original = %orig;
+    UICollectionView *view = ((UICollectionViewLayout *)self).collectionView;
+    NSMutableArray *result = [NSMutableArray arrayWithCapacity:original.count];
+    for (UICollectionViewLayoutAttributes *attributes in original) [result addObject:OWInsetAttributes(attributes, view)];
+    return result;
+}
+%end
+%end
+
 %ctor {
     if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) {
         %init(OWSearchSpringBoard);
@@ -538,5 +579,5 @@ static CGRect OWFieldUIKitClear(id field, CGRect bounds) {
     dlopen("/System/Library/PrivateFrameworks/SearchUI.framework/SearchUI", RTLD_NOW);
     if (NSClassFromString(@"SearchUITableHeaderViewShared")) %init(OWSearchHeaders);
     if (NSClassFromString(@"SPUITextField")) %init(OWSearchFieldMetrics);
-    // OWSearchWindow отключена в 3.7: в 13.4.1 секции — вставные плашки со скруглением, а не строки на всю ширину
+    if (NSClassFromString(@"SearchUICollectionViewLayout")) %init(OWSearchInset);
 }
