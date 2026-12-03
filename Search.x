@@ -301,31 +301,8 @@ static void OWSearchMove(UIViewController *controller) {
 }
 %end
 
-// по скриншоту 13.4.1 между полем и «Cancel» 11,5 pt (в iOS 17 около 25)
-static void OWSearchTightenCancel(UIView *header) {
-    id constraint = OWSearchGet(header, @"cancelButtonTrailingConstraint");
-    UIView *field = OWSearchView(header, @"searchField");
-    UIView *cancel = OWSearchView(header, @"cancelButton");
-    if (![constraint isKindOfClass:NSLayoutConstraint.class] || !field || !cancel || cancel.alpha < 0.5) return;
-    NSLayoutConstraint *c = constraint;
-    if (!c.active) return;
-    BOOL fieldFirst = c.firstItem == field && c.secondItem == cancel;
-    BOOL cancelFirst = c.firstItem == cancel && c.secondItem == field;
-    if (!fieldFirst && !cancelFirst) return;
-    CGRect f = [header convertRect:field.bounds fromView:field];
-    CGRect b = [header convertRect:cancel.bounds fromView:cancel];
-    CGFloat gap = b.origin.x - CGRectGetMaxX(f);
-    if (fabs(gap - 11.5) < 0.5 || gap < 0 || gap > 60) return;
-    c.constant += fieldFirst ? (gap - 11.5) : -(gap - 11.5);
-    [header setNeedsLayout];
-}
-
 // отступы и «Cancel» — как в SPUISearchHeader iOS 13.4.1 на телефоне
 %hook SPUISearchHeader
-- (void)layoutSubviews {
-    %orig;
-    if (sSearchTop) OWSearchTightenCancel((UIView *)(id)self);
-}
 - (double)topPadding {
     return OWSearchLandscape(self) ? 7 : 4;
 }
@@ -506,12 +483,6 @@ static CGRect OWFieldUIKitClear(id field, CGRect bounds) {
     OWSearchMark(OWSearchMetrics);
     return CGRectMake(30, 1, rect.size.width - (30 - rect.origin.x) - 4, rect.size.height);
 }
-// лупа в 13.4.1 ближе к левому краю поля (по скриншоту — на 8,5 pt)
-- (CGRect)leftViewRectForBounds:(CGRect)bounds {
-    CGRect rect = %orig;
-    if (OWFieldPlain()) rect.origin.x -= 8.5;
-    return rect;
-}
 - (CGRect)clearButtonRectForBounds:(CGRect)bounds {
     CGRect rect = %orig;
     if (OWFieldPlain()) rect.origin.x -= 2;
@@ -605,19 +576,6 @@ static const CGFloat OWSearchPlatterRadius = 13;
 // В iOS 17.4.1 иконки ставятся от края на (preferredHorizontalPlatterInsetForAppIcons + standardTableCellContentInset)
 // с промежутком (ширина экрана − 2·отступ − 4·размер) / 3. Подбираем отступ так, чтобы края и промежутки совпали:
 // отступ от края экрана = 8 + g / 2.
-// ряд иконок в 13.4.1 выше на 4 pt снизу (по скриншоту)
-%group OWSearchRow
-%hook SearchUIAppIconsRowView
-- (CGSize)sizeThatFits:(CGSize)size {
-    CGSize fit = %orig;
-    Class utils = NSClassFromString(@"SearchUIUtilities");
-    SEL ipad = NSSelectorFromString(@"isIpad");
-    if ([utils respondsToSelector:ipad] && !((BOOL (*)(id, SEL))objc_msgSend)((id)utils, ipad)) fit.height += 4;
-    return fit;
-}
-%end
-%end
-
 %group OWSearchIcons
 %hook SearchUIAppIconUtilities
 + (double)preferredHorizontalPlatterInsetForAppIcons {
@@ -635,9 +593,8 @@ static const CGFloat OWSearchPlatterRadius = 13;
     UIScreen *screen = UIScreen.mainScreen;
     CGFloat width = [screen respondsToSelector:reference] ? ((CGRect (*)(id, SEL))objc_msgSend)(screen, reference).size.width : screen.bounds.size.width;
     if (per < 2 || icon.width <= 0 || width < 200) return original;
-    // по скриншоту 13.4.1: расстояния от края экрана до крайних иконок и между иконками равны (27 pt на 375 pt)
-    double edge = (width - per * icon.width) / (per + 1);
-    double inset = edge - cell;
+    double gap = (width - 2 * OWSearchSideInset - per * icon.width) / per;
+    double inset = OWSearchSideInset + gap / 2 - cell;
     return inset > 0 ? inset : 0;
 }
 %end
@@ -683,5 +640,4 @@ static const CGFloat OWSearchPlatterRadius = 13;
     if (NSClassFromString(@"SearchUICollectionViewLayout")) %init(OWSearchInset);
     if (NSClassFromString(@"SearchUICollectionViewCell")) %init(OWSearchPlatter);
     if (NSClassFromString(@"SearchUIAppIconUtilities")) %init(OWSearchIcons);
-    if (NSClassFromString(@"SearchUIAppIconsRowView")) %init(OWSearchRow);
 }
