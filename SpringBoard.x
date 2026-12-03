@@ -768,23 +768,38 @@ static UIImage *OWCalendarIcon(UIImage *mask) {
     }];
 }
 
-// ---------- Значок «Карт» из iOS 13.4.1 ----------
-static BOOL OWIsMaps(id icon) {
-    return [OWSend(icon, @"applicationBundleID") isEqual:@"com.apple.Maps"];
-}
-
-static UIImage *OWMapsIcon(UIImage *mask) {
-    if (![mask isKindOfClass:UIImage.class] || mask.size.width < 20) return mask;
-    static UIImage *old;
-    if (!old) old = [UIImage imageWithContentsOfFile:@"/var/jb/Library/OldWallpaper15/Home/Maps@2x.png"];
-    if (!old) return mask;
+// ---------- Значки системных приложений из iOS 13.4.1 ----------
+// Картинки лежат в /var/jb/Library/OldWallpaper15/Home/Icons/<bundle id>@2x.png (их достаёт scripts/wallpapers.sh
+// из прошивки). «Календарь» (число на значке) и «Часы» (живые стрелки) рисуются отдельно.
+static UIImage *OWOldIcon(id icon, id image) {
+    if (![image isKindOfClass:UIImage.class] || ((UIImage *)image).size.width < 20) return image;
+    UIImage *mask = image;
+    NSString *bundle = OWSend(icon, @"applicationBundleID");
+    if (![bundle isKindOfClass:NSString.class] || !bundle.length) return image;
+    if ([bundle isEqualToString:@"com.apple.mobilecal"] || [bundle isEqualToString:@"com.apple.mobiletimer"]) return image;
+    static NSMutableDictionary *cache;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ cache = [NSMutableDictionary dictionary]; });
+    id old;
+    @synchronized (cache) {
+        old = cache[bundle];
+        if (!old) {
+            NSString *path = [NSString stringWithFormat:@"/var/jb/Library/OldWallpaper15/Home/Icons/%@@2x.png", bundle];
+            if (![NSFileManager.defaultManager fileExistsAtPath:path] && [bundle isEqualToString:@"com.apple.Maps"])
+                path = @"/var/jb/Library/OldWallpaper15/Home/Maps@2x.png";
+            old = [UIImage imageWithContentsOfFile:path] ?: NSNull.null;
+            cache[bundle] = old;
+        }
+    }
+    if (![old isKindOfClass:UIImage.class]) return image;
+    UIImage *picture = old;
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
     format.scale = mask.scale;
     format.opaque = NO;
     return [[[UIGraphicsImageRenderer alloc] initWithSize:mask.size format:format]
         imageWithActions:^(UIGraphicsImageRendererContext *context) {
         CGRect all = CGRectMake(0, 0, mask.size.width, mask.size.height);
-        [old drawInRect:all];
+        [picture drawInRect:all];
         // форма значка берётся с картинки системы
         [mask drawInRect:all blendMode:kCGBlendModeDestinationIn alpha:1];
     }];
@@ -794,12 +809,10 @@ static UIImage *OWMapsIcon(UIImage *mask) {
 
 %hook SBApplicationIcon
 - (id)unmaskedIconImageWithInfo:(OWIconInfo)info {
-    id image = %orig;
-    return OWIsMaps(self) ? OWMapsIcon(image) : image;
+    return OWOldIcon(self, %orig);
 }
 - (id)generateIconImageWithInfo:(OWIconInfo)info {
-    id image = %orig;
-    return OWIsMaps(self) ? OWMapsIcon(image) : image;
+    return OWOldIcon(self, %orig);
 }
 %end
 
