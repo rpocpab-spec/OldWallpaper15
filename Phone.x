@@ -809,10 +809,21 @@ static void OWCallBackdrop(UIViewController *controller) {
 - (void)viewDidLayoutSubviews {
     %orig;
     OWCallBackdrop((UIViewController *)self);
+    // кнопки info («i») справа вверху в 13.4.1 нет
+    UIView *info = [self valueForKey:@"_callDetailsViewButton"];
+    if ([info isKindOfClass:UIView.class]) { info.hidden = YES; info.alpha = 0; info.userInteractionEnabled = NO; }
 }
 %end
 // любой экран звонка (классы PH*, CNK*) на весь экран: хук на конкретный класс не срабатывал
 %hook UIViewController
+// «Контакты» во время звонка: как в 13.4.1 список открывается на весь экран, а не листом iOS 17
+- (void)presentViewController:(UIViewController *)controller animated:(BOOL)animated completion:(void (^)(void))completion {
+    UIViewController *top = [controller isKindOfClass:UINavigationController.class] ? ((UINavigationController *)controller).topViewController : controller;
+    NSString *cn = NSStringFromClass(top.class);
+    if ([cn containsString:@"ContactPicker"] || [cn containsString:@"CNContactList"] || [cn containsString:@"CNContactNavigation"])
+        controller.modalPresentationStyle = UIModalPresentationFullScreen;
+    %orig(controller, animated, completion);
+}
 - (void)viewDidLayoutSubviews {
     %orig;
     NSString *name = NSStringFromClass(self.class);
