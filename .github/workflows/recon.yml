@@ -6183,7 +6183,7 @@ jobs:
           true
 
       - name: cardedit
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -6340,7 +6340,7 @@ jobs:
           true
 
       - name: bulkA
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -6386,7 +6386,7 @@ jobs:
           true
 
       - name: bulkB
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -6436,7 +6436,7 @@ jobs:
           true
 
       - name: final1
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -6479,6 +6479,63 @@ jobs:
             pick '(SearchUI idealPlatter[A-Za-z:]*|SearchUIAutoLayout [a-zA-Z]*(Rounded|Scaled|scaled)[A-Za-z:]*|SearchUICollectionViewLayoutConfiguration [a-zA-Z:]*|SearchUICollectionViewLayout [a-zA-Z]*([Ii]nset|[Mm]argin|Section)[A-Za-z:]*|SearchUIResultsCollectionViewController [a-zA-Z]*([Ii]nset|[Mm]argin|Platter)[A-Za-z:]*|SPUISearchViewController [a-zA-Z]*([Ii]nset|[Mm]argin|[Ll]ayout|Platter)[A-Za-z:]*|SPUISearchHeader [a-zA-Z]*([Ii]nset|[Mm]argin|[Ll]ayout|Height|Platter)[A-Za-z:]*|SPUITextField [a-zA-Z]*(Rect|Inset|Height|Color|Font)[A-Za-z:]*)' | rawu | head -c 350000
             echo "##### TLK classes"
             pick '(TLKSectionHeaderView|TLKTextButton|TLKLabel|TLKFont[A-Za-z]*|TLKColor[A-Za-z]*|TLKAppearance|TLKUtilities|TLKPlatter[A-Za-z]*|TLKVibrantView|TLKProminenceView) (init[A-Za-z:]*|layoutSubviews|setup[A-Za-z:]*|[a-zA-Z]*[Ff]ont[A-Za-z:]*|[a-zA-Z]*[Cc]olor[A-Za-z:]*|update[A-Za-z:]*|tlk_[A-Za-z:]*|standard[A-Za-z:]*|[a-zA-Z]*Inset[A-Za-z:]*|[a-zA-Z]*Appearance[A-Za-z:]*)' | rawu | head -c 450000
+          } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          true
+
+      - name: findtlk
+        if: always()
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          python3 - <<'PY'
+          s = open('annotate.py').read()
+          a = s.index("f = open(sys.argv[1], 'rb')")
+          b = s.index("def sext")
+          new = """import glob
+          maps = []
+          for path in sorted(glob.glob(sys.argv[1] + '*')):
+              if path.endswith(('.map', '.symbols', '.atlas')):
+                  continue
+              h = open(path, 'rb')
+              head = h.read(32)
+              if not head.startswith(b'dyld_v1'):
+                  continue
+              off, count = struct.unpack_from('<II', head, 16)
+              h.seek(off)
+              for _ in range(count):
+                  a, size, fo = struct.unpack('<QQQ', h.read(24))
+                  h.read(8)
+                  maps.append((a, size, fo, h))
+          def read(addr, n):
+              for a, size, fo, h in maps:
+                  if a <= addr and addr + n <= a + size:
+                      h.seek(fo + addr - a)
+                      return h.read(n)
+          """
+          open('annotate.py', 'w').write(s[:a] + new + s[b:])
+          PY
+          pick() { awk -v k="$1" '/^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$/ {f=($0 ~ k)} f' img.s; }
+          rawu() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -Ev '^(stp|ldp|pacibsp|autibsp|retab|eor x16|tbz x16|brk|mov fp|add fp|sub sp|ret$)' | grep -Ev 'objc_(retain|release|autorelease|claim)|_stub$' | cut -c1-150; }
+          {
+            echo "### findtlk ${{ matrix.ios }}"; echo '~~~'
+            echo "##### objc --class"; ipsw dyld objc --class TLKLabel "$D" < /dev/null 2>&1 | head -30
+            echo "##### str"; ipsw dyld str "$D" TLKSectionHeaderView < /dev/null 2>&1 | head -15
+            ipsw dyld info "$D" -l < /dev/null 2>/dev/null | grep -oE '/[A-Za-z0-9_./+-]+' | sort -u > all_images.txt
+            wc -l all_images.txt
+            grep -iE 'tlk|textlayout|TableLayout|CardKit|TouchLink' all_images.txt | head -20
+            FOUND=''
+            for f in $(grep -E '^/System/Library/(PrivateFrameworks|Frameworks)/[A-Za-z0-9]+\.framework/[A-Za-z0-9]+$' all_images.txt | grep -iE 'Kit|UI|Card|Search|Spotlight|Siri|Lookup|Suggest|Text|Layout|Tab|List' | head -300); do
+              ipsw class-dump "$D" $f < /dev/null 2>/dev/null | grep -qE '^@interface TLKLabel' && { FOUND=$f; break; }
+            done
+            echo "FOUND=$FOUND"
+            if [ -n "$FOUND" ]; then
+              ipsw class-dump "$D" $FOUND < /dev/null > tlk.h 2>/dev/null
+              grep -E '^@interface TLK' tlk.h | cut -c1-130 | head -150
+              ipsw dyld disass "$D" --image $FOUND < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s
+              echo "##### TLK bodies"
+              pick '(TLKSectionHeaderView|TLKTextButton|TLKLabel|TLKStackView|TLKTableViewCell|TLKPlatter[A-Za-z]*|TLKAppearance|TLKUtilities|TLKFontUtilities|TLKColor[A-Za-z]*) (init[A-Za-z:]*|layoutSubviews|setup[A-Za-z:]*|[a-zA-Z]*[Ff]ont[A-Za-z:]*|[a-zA-Z]*[Cc]olor[A-Za-z:]*|update[A-Za-z:]*|tlk_[A-Za-z:]*|standard[A-Za-z:]*|[a-zA-Z]*Inset[A-Za-z:]*|[a-zA-Z]*Appearance[A-Za-z:]*|setStyle:|setHeaderType:)' | rawu | head -c 600000
+            fi
           } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
