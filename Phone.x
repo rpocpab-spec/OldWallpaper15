@@ -280,6 +280,86 @@ static void OWKillHeaderBackdrop(UIView *view, UIView *except, int depth) {
     }
 }
 
+// нижний край видимых подписей и кнопок шапки (в координатах шапки)
+static CGFloat OWContentBottom(UIView *root, UIView *view, int depth) {
+    CGFloat bottom = 0;
+    for (UIView *sub in view.subviews) {
+        if (sub.hidden || sub.alpha < 0.01) continue;
+        NSString *name = NSStringFromClass(sub.class);
+        if ([name containsString:@"Poster"] || [name containsString:@"Gradient"] || [name containsString:@"Background"]) continue;
+        BOOL leaf = sub.subviews.count == 0 || [sub isKindOfClass:UILabel.class] || [sub isKindOfClass:UIControl.class];
+        if (leaf && sub.bounds.size.height > 1) bottom = MAX(bottom, CGRectGetMaxY([root convertRect:sub.bounds fromView:sub]));
+        else if (depth > 0) bottom = MAX(bottom, OWContentBottom(root, sub, depth - 1));
+    }
+    return bottom;
+}
+
+// у круглой заглушки с буквой в 13.4.1 один цвет, без градиента
+static void OWFlatAvatar(UIView *view, int depth) {
+    static char kFlat;
+    NSString *name = NSStringFromClass(view.class);
+    if ([name containsString:@"Avatar"] || [name containsString:@"Monogram"]) {
+        NSMutableArray *queue = [NSMutableArray arrayWithObject:view.layer];
+        while (queue.count) {
+            CALayer *layer = queue.firstObject;
+            [queue removeObjectAtIndex:0];
+            if ([layer isKindOfClass:CAGradientLayer.class] && !objc_getAssociatedObject(layer, &kFlat)) {
+                CAGradientLayer *gradient = (CAGradientLayer *)layer;
+                NSArray *colors = gradient.colors;
+                if (colors.count >= 2) {
+                    CGColorRef first = (__bridge CGColorRef)colors.firstObject, last = (__bridge CGColorRef)colors.lastObject;
+                    const CGFloat *a = CGColorGetComponents(first), *b = CGColorGetComponents(last);
+                    if (CGColorGetNumberOfComponents(first) == CGColorGetNumberOfComponents(last) && CGColorGetNumberOfComponents(first) >= 2) {
+                        size_t n = CGColorGetNumberOfComponents(first);
+                        CGFloat mix[5] = {0};
+                        for (size_t i = 0; i < n && i < 5; i++) mix[i] = (a[i] + b[i]) / 2;
+                        CGColorRef flat = CGColorCreate(CGColorGetColorSpace(first), mix);
+                        if (flat) {
+                            gradient.colors = @[(__bridge id)flat, (__bridge id)flat];
+                            CGColorRelease(flat);
+                            OWPhoneMark(OWPhoneHeader);
+                        }
+                    }
+                }
+                objc_setAssociatedObject(layer, &kFlat, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+            for (CALayer *sub in layer.sublayers) [queue addObject:sub];
+        }
+    }
+    if (depth > 0) for (UIView *sub in view.subviews) OWFlatAvatar(sub, depth - 1);
+}
+
+// пустая полоса под кнопками шапки и фон под последней строкой — в цвет плашек
+static void OWCardFit(UITableView *tv) {
+    static char kFill, kHeight;
+    UIView *header = tv.tableHeaderView;
+    if (header && header.bounds.size.height > 0) {
+        OWFlatAvatar(header, 6);
+        CGFloat bottom = OWContentBottom(header, header, 6);
+        CGFloat want = bottom + 8;
+        NSNumber *done = objc_getAssociatedObject(header, &kHeight);
+        if (bottom > 40 && header.bounds.size.height > want + 6 && (!done || fabs(done.doubleValue - want) > 1)) {
+            CGRect frame = header.frame;
+            frame.size.height = want;
+            header.frame = frame;
+            tv.tableHeaderView = header;
+            objc_setAssociatedObject(header, &kHeight, @(want), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            OWPhoneMark(OWPhoneBand);
+        }
+    }
+    UIView *fill = objc_getAssociatedObject(tv, &kFill);
+    if (!fill) {
+        fill = [UIView new];
+        fill.userInteractionEnabled = NO;
+        fill.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+        [tv insertSubview:fill atIndex:0];
+        objc_setAssociatedObject(tv, &kFill, fill, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    CGRect frame = CGRectMake(0, tv.contentSize.height, tv.bounds.size.width, 3000);
+    if (!CGRectEqualToRect(fill.frame, frame)) fill.frame = frame;
+    if (fill.superview != tv) [tv insertSubview:fill atIndex:0];
+}
+
 %group OWPhoneCardRows
 %hook CNContactContentViewController
 - (BOOL)showsSharedProfile { return NO; }
@@ -297,6 +377,7 @@ static void OWKillHeaderBackdrop(UIView *view, UIView *except, int depth) {
     UITableView *tv = (UITableView *)self;
     if (tv.sectionHeaderTopPadding != 0) tv.sectionHeaderTopPadding = 0;
     OWSectionLines(tv);
+    OWCardFit(tv);
     OWKillHeaderBackdrop(tv.superview, tv, 5);
 }
 %end
@@ -1191,16 +1272,48 @@ static void OWTintBarLabels(UIView *view, int depth) {
 %end
 %end
 
-// на карточке с пользовательской кнопкой «назад» оставляем обычную стрелку с названием предыдущего экрана
+// на карточке с пользовательской кнопкой «назад» оставляем обычную стрелку с названием предыдущего экрана;
+// стрелка и «Edit» синие, а при прокрутке под панелью сплошной чёрный фон вместо градиента (как в 13.4.1)
+static void OWCardBar(UIViewController *me) {
+    UINavigationController *nav = me.navigationController;
+    if (!nav) return;
+    nav.navigationBar.tintColor = UIColor.systemBlueColor;
+    UINavigationBarAppearance *plain = [UINavigationBarAppearance new];
+    [plain configureWithOpaqueBackground];
+    plain.backgroundColor = UIColor.systemBackgroundColor;
+    plain.shadowColor = nil;
+    NSMutableArray *items = [NSMutableArray arrayWithObject:me.navigationItem];
+    if (me.parentViewController) [items addObject:me.parentViewController.navigationItem];
+    for (UINavigationItem *item in items) {
+        item.standardAppearance = plain;
+        item.scrollEdgeAppearance = plain;
+        item.compactAppearance = plain;
+        for (UIBarButtonItem *button in [(item.leftBarButtonItems ?: @[]) arrayByAddingObjectsFromArray:item.rightBarButtonItems ?: @[]])
+            button.tintColor = UIColor.systemBlueColor;
+    }
+}
+
 static void OWCardBack(UIViewController *me) {
     UINavigationController *nav = me.navigationController;
     if (!nav || nav.viewControllers.count < 2 || me.isEditing) return;
+    OWCardBar(me);
     NSMutableArray *items = [NSMutableArray arrayWithObject:me.navigationItem];
     if (me.parentViewController) [items addObject:me.parentViewController.navigationItem];
     for (UINavigationItem *item in items) {
         if (item.leftBarButtonItem) item.leftBarButtonItem = nil;
         if (item.hidesBackButton) item.hidesBackButton = NO;
         if (item.leftItemsSupplementBackButton) item.leftItemsSupplementBackButton = NO;
+    }
+    // iOS 17 показывает у списка контактов стрелку без названия; в 13.4.1 рядом со стрелкой стоит название экрана
+    NSUInteger at = [nav.viewControllers indexOfObject:me];
+    if (at == NSNotFound && me.parentViewController) at = [nav.viewControllers indexOfObject:me.parentViewController];
+    if (at != NSNotFound && at > 0) {
+        UIViewController *previous = nav.viewControllers[at - 1];
+        UINavigationItem *back = previous.navigationItem;
+        if (back.backButtonDisplayMode != UINavigationItemBackButtonDisplayModeDefault)
+            back.backButtonDisplayMode = UINavigationItemBackButtonDisplayModeDefault;
+        NSString *name = previous.navigationItem.title.length ? previous.navigationItem.title : previous.title;
+        if (name.length && ![back.backButtonTitle isEqualToString:name]) back.backButtonTitle = name;
     }
     OWPhoneMark(OWPhonePods);
 }
