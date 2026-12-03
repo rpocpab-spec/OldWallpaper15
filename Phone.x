@@ -363,6 +363,12 @@ static void OWCardFit(UITableView *tv) {
 %group OWPhoneCardRows
 %hook CNContactContentViewController
 - (BOOL)showsSharedProfile { return NO; }
+- (CGFloat)tableView:(UITableView *)table heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+    CGFloat height = %orig;
+    UITableViewCell *cell = [table cellForRowAtIndexPath:indexPath];
+    if (cell && (cell.hidden || OWHasPosterText(cell.contentView, 5))) return 0.001;
+    return height;
+}
 - (BOOL)showsGroupMembership { return NO; }
 - (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(long long)section {
     CGFloat height = %orig;
@@ -382,6 +388,12 @@ static void OWCardFit(UITableView *tv) {
 }
 %end
 %hook CNContactContentDisplayViewController
+- (CGFloat)tableView:(UITableView *)table heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+    CGFloat height = %orig;
+    UITableViewCell *cell = [table cellForRowAtIndexPath:indexPath];
+    if (cell && (cell.hidden || OWHasPosterText(cell.contentView, 5))) return 0.001;
+    return height;
+}
 - (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(long long)section {
     CGFloat height = %orig;
     if (section == 0) { OWPhoneMark(OWPhoneBand); return 0.001; }
@@ -1393,11 +1405,13 @@ static void OWCardTable(UITableView *table) {
     for (NSInteger s = 0; s < table.numberOfSections; s++) {
         NSInteger rows = [table numberOfRowsInSection:s];
         if (rows < 1) continue;
-        CGRect first = [table rectForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:s]];
+        NSIndexPath *firstPath = [NSIndexPath indexPathForRow:0 inSection:s];
+        CGRect first = [table rectForRowAtIndexPath:firstPath];
         CGRect last = [table rectForRowAtIndexPath:[NSIndexPath indexPathForRow:rows - 1 inSection:s]];
+        UITableViewCell *firstCell = [table cellForRowAtIndexPath:firstPath];
+        if (first.size.height < 2 || firstCell.hidden) continue;   // скрытая строка постера
         top = MIN(top, first.origin.y);
         bottom = MAX(bottom, CGRectGetMaxY(last));
-        [edges addObject:@(first.origin.y)];
         [edges addObject:@(CGRectGetMaxY(last))];
     }
     if (top == CGFLOAT_MAX) return;
@@ -1418,8 +1432,8 @@ static void OWCardTable(UITableView *table) {
         if (old.tag == kOWCardLineTag) [old removeFromSuperview];
     CGFloat line = 1.0 / UIScreen.mainScreen.scale;
     for (NSUInteger i = 0; i < edges.count; i++) {
-        CGFloat y = [edges[i] doubleValue] - (i % 2 ? line : 0);
-        UIView *view = [[UIView alloc] initWithFrame:CGRectMake(0, y, table.bounds.size.width, line)];
+        CGFloat y = [edges[i] doubleValue] - line;
+        UIView *view = [[UIView alloc] initWithFrame:CGRectMake(16, y, table.bounds.size.width - 16, line)];
         view.tag = kOWCardLineTag;
         view.userInteractionEnabled = NO;
         view.backgroundColor = table.separatorColor ?: UIColor.separatorColor;
@@ -1450,17 +1464,17 @@ static BOOL OWHasPosterText(UIView *view, int depth) {
 %hook CNCardSharedProfileCell
 - (CGSize)sizeThatFits:(CGSize)size {
     CGSize result = %orig;
-    result.height = 0;
+    result.height = 0.001;
     return result;
 }
 - (CGSize)systemLayoutSizeFittingSize:(CGSize)size withHorizontalFittingPriority:(UILayoutPriority)horizontal verticalFittingPriority:(UILayoutPriority)vertical {
     CGSize result = %orig;
-    result.height = 0;
+    result.height = 0.001;
     return result;
 }
 - (CGSize)intrinsicContentSize {
     CGSize result = %orig;
-    result.height = 0;
+    result.height = 0.001;
     return result;
 }
 - (void)layoutSubviews {
@@ -1479,7 +1493,17 @@ static BOOL OWHasPosterText(UIView *view, int depth) {
     if (cell.hidden || !OWHasPosterText(cell.contentView, 5)) return;
     cell.hidden = YES;
     CGRect frame = cell.frame;
-    if (frame.size.height > 0) { frame.size.height = 0; cell.frame = frame; }
+    if (frame.size.height > 1) {
+        frame.size.height = 0;
+        cell.frame = frame;
+        // таблица оставляла на месте строки пустую полосу 44 pt: просим пересчитать высоты
+        UIView *host = cell.superview;
+        while (host && ![host isKindOfClass:UITableView.class]) host = host.superview;
+        if (host) dispatch_async(dispatch_get_main_queue(), ^{
+            [(UITableView *)host beginUpdates];
+            [(UITableView *)host endUpdates];
+        });
+    }
     OWPhoneMark(OWPhonePoster);
 }
 %end
