@@ -1110,7 +1110,12 @@ static UIImage *OWStack(NSArray *shots, CGSize size) {
         UIImage *tile = i == 0 ? OWDynamicTile() : nil;
         UIImageView *v = [[UIImageView alloc] initWithFrame:CGRectMake(x, 15, size.width, size.height)];
         NSString *first = i ? OWFiles(i == 1 ? kStillsDir : kLiveDir).firstObject : nil;
-        if (first) tile = [UIImage imageWithContentsOfFile:OWSibling(first, @"thumb") ?: first];
+        if (first) {
+            // у снимков есть пара светлый/тёмный: плитка показывает вариант текущей темы
+            NSString *shown = nil;
+            if (i == 1 && OWDarkNow()) shown = OWSibling(first, @"darkthumb") ?: OWSibling(first, @"dark");
+            tile = [UIImage imageWithContentsOfFile:shown ?: (OWSibling(first, @"thumb") ?: first)];
+        }
         v.image = tile ?: OWArt(i == 0 ? 2 : i * 3, i == 0, size);
         v.contentMode = UIViewContentModeScaleAspectFill;
         v.clipsToBounds = YES;
@@ -1130,6 +1135,11 @@ static UIImage *OWStack(NSArray *shots, CGSize size) {
         [c.contentView addSubview:l];
     }
     return c;
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (previous.userInterfaceStyle != self.traitCollection.userInterfaceStyle) [self.tableView reloadData];
 }
 
 - (void)openKind:(UIButton *)sender {
