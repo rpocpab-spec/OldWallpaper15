@@ -7782,6 +7782,7 @@ jobs:
 
   sbx:
     runs-on: macos-15-intel
+    if: false
     timeout-minutes: 80
     strategy:
       fail-fast: false
@@ -7840,5 +7841,47 @@ jobs:
             echo "##### bodies: pulldown, presentation, gesture, backdrop"
             lab '^[-+][[][A-Za-z_]* [A-Za-z_:]*(ullDown|ullToSearch|resentationOffset|resentationState|earchGesture|setPresentation|_updateWith|earchBackdrop|backdropView|BackdropView)' | body | head -c 330000
           } | head -c 700000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          true
+
+  sbf:
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        ios: ['17.4.1', '13.4.1']
+    steps:
+      - name: Restore firmware cache
+        id: dsc
+        uses: actions/cache@v4
+        with:
+          path: w/out
+          key: dsc-se2020-${{ matrix.ios }}-v1
+      - name: Install ipsw
+        run: |
+          brew tap blacktop/tap
+          brew trust --formula blacktop/tap/ipsw blacktop/tap/ipsw-frida || true
+          brew install blacktop/tap/ipsw && ipsw version
+      - name: Disassemble SpringBoard framework
+        run: |
+          set +e; set -u
+          cd w
+          D=$(find out -name dyld_shared_cache_arm64e | head -1)
+          echo "cache: $D"; test -n "$D" || exit 1
+          D="$PWD/$D"
+          IMG=/System/Library/PrivateFrameworks/SpringBoard.framework/SpringBoard
+          ipsw dyld disass "$D" --image "$IMG" < /dev/null 2> dis.err > sb.s
+          wc -l sb.s; head -3 dis.err
+          rawu() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -Ev '^(stp|ldp|pacibsp|autibsp|retab|eor x16|tbz x16|brk|mov fp|add fp|sub sp|ret$)' | grep -Ev 'objc_(retain|release|autorelease|claim)|_stub$|^adrp' | cut -c1-140; }
+          pick() { awk -v k="$1" '/^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$/ {f=($0 ~ k)} f' sb.s; }
+          {
+            echo "### sbf ${{ matrix.ios }}"; echo '~~~'
+            echo "lines: $(wc -l < sb.s)"; head -3 dis.err
+            echo "##### labels with Search/PullDown/Presentable"
+            grep -E '^[-+][[].*:$' sb.s | grep -E 'Search|PullDown|Pulldown|pullDown|Presentable|Presentation|SpotlightPresent' | cut -c1-150 | head -800
+            echo "##### bodies"
+            pick '^[-+][[][A-Za-z_]* [A-Za-z_:]*(ullDown|ullToSearch|resentationOffset|resentationState|earchGesture|earchPresent|setPresentation|earchBackdrop|_setSearch|earchTransition|SearchProgress|searchPull)' | rawu | head -c 400000
+          } | head -c 800000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
