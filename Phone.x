@@ -1055,11 +1055,11 @@ static void OWRecentsItems(UIViewController *controller, BOOL editing) {
 // плашки включаются параметром shouldUsePlatterStyle: в 13.4.1 их нет
 - (void)updateDisplayNavigationItemsForController:(id)controller mode:(NSInteger)mode actionTarget:(id)target allowsEditing:(BOOL)allowsEditing editButtonEnabled:(BOOL)enabled isInSheet:(BOOL)sheet isShowingNavBar:(BOOL)navBar shouldShowBackButton:(BOOL)back shouldUsePlatterStyle:(BOOL)platter platterBackBarButtonItem:(id)item animated:(BOOL)animated {
     OWPhoneMark(OWPhonePods);
-    %orig(controller, mode, target, allowsEditing, enabled, sheet, navBar, (back || !sheet), NO, item, animated);
+    %orig(controller, mode, target, allowsEditing, enabled, sheet, navBar, back, NO, item, animated);
 }
 - (void)updateDisplayNavigationItemsForController:(id)controller mode:(NSInteger)mode actionTarget:(id)target allowsEditing:(BOOL)allowsEditing editRequiresAuthorization:(BOOL)authorization isInSheet:(BOOL)sheet isShowingNavBar:(BOOL)navBar shouldShowBackButton:(BOOL)back shouldUsePlatterStyle:(BOOL)platter platterBackBarButtonItem:(id)item animated:(BOOL)animated {
     OWPhoneMark(OWPhonePods);
-    %orig(controller, mode, target, allowsEditing, authorization, sheet, navBar, (back || !sheet), NO, item, animated);
+    %orig(controller, mode, target, allowsEditing, authorization, sheet, navBar, back, NO, item, animated);
 }
 - (void)updateEditingNavigationItemForController:(id)controller actionTarget:(id)target isInSheet:(BOOL)sheet isShowingNavBar:(BOOL)navBar shouldUsePlatterStyle:(BOOL)platter customEditButtonTitle:(id)title hasChanges:(BOOL)changes animated:(BOOL)animated {
     %orig(controller, target, sheet, navBar, NO, title, changes, animated);
