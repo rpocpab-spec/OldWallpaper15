@@ -1140,8 +1140,43 @@ static void OWCoverPage(UIView *effect) {
 // searchHeaderHeight) и дальше не идёт, сколько ни тяни. В iOS 17 прогресс продолжает расти, плашка тянется
 // следом, а сверху нарастает размытие экрана. Ограничиваем прогресс единицей.
 %group OWPullDown
+// Смещение плашки при вытягивании в iOS 17 берётся не только из прогресса: пока идёт показ, SBRootFolderView
+// читает presentationOffset у searchPresenter (он следует за пальцем без предела). Ограничиваем его расстоянием до
+// первой строки иконок, на которое плашка сдвигается при прогрессе 1.
+static double sOWPullCap = 0;
+static NSMutableSet *sOWPullPatched;
+
+static void OWPatchPresenter(id presenter) {
+    if (!presenter) return;
+    Class cls = object_getClass(presenter);
+    if (!sOWPullPatched) sOWPullPatched = [NSMutableSet set];
+    NSString *key = NSStringFromClass(cls);
+    if ([sOWPullPatched containsObject:key]) return;
+    [sOWPullPatched addObject:key];
+    SEL sel = NSSelectorFromString(@"presentationOffset");
+    Method method = class_getInstanceMethod(cls, sel);
+    if (!method) return;
+    char *type = method_copyReturnType(method);
+    BOOL isDouble = type && type[0] == 'd';
+    free(type);
+    if (!isDouble) return;
+    double (*orig)(id, SEL) = (double (*)(id, SEL))method_getImplementation(method);
+    method_setImplementation(method, imp_implementationWithBlock(^double(id me) {
+        double value = orig(me, sel);
+        return sOWPullCap > 0 ? MIN(value, sOWPullCap) : value;
+    }));
+}
+
 %hook SBRootFolderView
 - (void)setPullDownSearchVisibilityProgress:(double)progress {
+    SEL rowSel = NSSelectorFromString(@"_spotlightFirstIconRowOffset");
+    if ([(id)self respondsToSelector:rowSel]) {
+        double cap = ((double (*)(id, SEL))objc_msgSend)((id)self, rowSel);
+        if (cap > 0) sOWPullCap = cap;
+    }
+    SEL presenterSel = NSSelectorFromString(@"searchPresenter");
+    if ([(id)self respondsToSelector:presenterSel])
+        OWPatchPresenter(((id (*)(id, SEL))objc_msgSend)((id)self, presenterSel));
     %orig(MIN(progress, 1.0));
 }
 %end
