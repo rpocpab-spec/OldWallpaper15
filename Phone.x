@@ -1246,6 +1246,8 @@ static void OWShrinkHeaderViews(UIView *view, NSMutableArray *avatars, UILabel *
     }
 }
 
+static void OWCardShowBack(UIViewController *me);
+
 %group OWPhoneHeaderShrink
 %hook UITableView
 - (void)layoutSubviews {
@@ -1273,6 +1275,7 @@ static void OWShrinkHeaderViews(UIView *view, NSMutableArray *avatars, UILabel *
     // маленькую аватарку с именем в заголовке навигации в 13.4.1 нет — её роль играет сама шапка
     for (UIResponder *up = table; up; up = up.nextResponder)
         if ([up isKindOfClass:UIViewController.class]) {
+            OWCardShowBack((UIViewController *)up);
             UIView *titleView = ((UIViewController *)up).navigationItem.titleView;
             if (titleView && !titleView.hidden && [NSStringFromClass(titleView.class) hasPrefix:@"CN"]) titleView.hidden = YES;
             break;
@@ -1397,6 +1400,27 @@ static void OWCardFlag(UIViewController *me, BOOL on) {
         objc_setAssociatedObject(item, &sOWCardItemKey, on ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+// стрелка «назад» в панели: при прокрутке и в первые кадры перехода система выставляет ей нулевую прозрачность
+static void OWCardShowBackViews(UIView *view, CGFloat limit, int depth) {
+    for (UIView *sub in view.subviews) {
+        NSString *name = NSStringFromClass(sub.class);
+        BOOL back = [name containsString:@"BackButton"] || [name containsString:@"BackIndicator"]
+            || ([name isEqualToString:@"_UIButtonBarButton"] && CGRectGetMidX([sub convertRect:sub.bounds toView:nil]) < limit);
+        if (back) {
+            if (sub.hidden) sub.hidden = NO;
+            if (sub.alpha < 1) sub.alpha = 1;
+        }
+        if (depth > 0) OWCardShowBackViews(sub, limit, depth - 1);
+    }
+}
+
+static void OWCardShowBack(UIViewController *me) {
+    UINavigationController *nav = me.navigationController;
+    if (!nav || nav.viewControllers.count < 2 || me.isEditing) return;
+    UINavigationBar *bar = nav.navigationBar;
+    OWCardShowBackViews(bar, bar.bounds.size.width * 0.45, 6);
+}
+
 static void OWCardBack(UIViewController *me) {
     UINavigationController *nav = me.navigationController;
     if (me.isEditing) { OWCardFlag(me, NO); return; }
@@ -1421,6 +1445,7 @@ static void OWCardBack(UIViewController *me) {
         NSString *name = previous.navigationItem.title.length ? previous.navigationItem.title : previous.title;
         if (name.length && ![back.backButtonTitle isEqualToString:name]) back.backButtonTitle = name;
     }
+    OWCardShowBack(me);
     OWPhoneMark(OWPhonePods);
 }
 
