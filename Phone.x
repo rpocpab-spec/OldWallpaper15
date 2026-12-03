@@ -1623,26 +1623,8 @@ static BOOL OWHasPosterText(UIView *view, int depth) {
 %end
 
 
-%ctor {
-    NSString *bundle = NSBundle.mainBundle.bundleIdentifier;
-    if ([bundle isEqualToString:@"com.apple.InCallService"]) {
-        OWSnapshotStart();
-        OWCallStart();
-        return;
-    }
-    BOOL contacts = [bundle isEqualToString:@"com.apple.MobileAddressBook"];
-    if (![bundle isEqualToString:@"com.apple.mobilephone"] && !contacts) return;
-    notify_register_check(kOWPhoneState, &sPhoneToken);
-    sPhoneFlags = 0;
-    OWPhoneMark(OWPhoneLoaded);
-    OWSnapshotStart();
-    %init(OWPhone);
-    if (!contacts && NSClassFromString(@"DialerController")) %init(OWPhoneKeypadIcon);
-    if (!contacts) %init(OWPhoneTabIcons);
-    if (!contacts) OWRecentsStart();
-    if (!contacts) %init(OWPhoneRecentsBar);
-    if (!contacts) %init(OWPhoneRecentsItems);
-    if (!contacts && NSClassFromString(@"MPRecentsTableViewController")) %init(OWRecentsNavFix);
+// карточка контакта (ContactsUI): общая для приложений «Телефон»/«Контакты» и экрана звонка (InCallService)
+static void OWInitCardGroups(void) {
     if ([NSUserDefaults.standardUserDefaults integerForKey:kOWCardPending] >= 3) {
         OWPhoneMark(OWPhoneCardOff);
         [NSUserDefaults.standardUserDefaults setInteger:0 forKey:kOWCardPending];
@@ -1666,4 +1648,30 @@ static BOOL OWHasPosterText(UIView *view, int depth) {
     if (NSClassFromString(@"CNActionView") && NSClassFromString(@"CNActionsView")) %init(OWPhoneButtonStyle);
     if (NSClassFromString(@"CNContactContentDisplayViewController")) %init(OWPhoneSeparators);
     if (NSClassFromString(@"CNContactContentUnitaryViewController")) %init(OWPhoneSeparatorsUnitary);
+}
+
+%ctor {
+    NSString *bundle = NSBundle.mainBundle.bundleIdentifier;
+    if ([bundle isEqualToString:@"com.apple.InCallService"]) {
+        OWSnapshotStart();
+        OWCallStart();
+        notify_register_check(kOWPhoneState, &sPhoneToken);
+        sPhoneFlags = 0;
+        OWInitCardGroups();
+        return;
+    }
+    BOOL contacts = [bundle isEqualToString:@"com.apple.MobileAddressBook"];
+    if (![bundle isEqualToString:@"com.apple.mobilephone"] && !contacts) return;
+    notify_register_check(kOWPhoneState, &sPhoneToken);
+    sPhoneFlags = 0;
+    OWPhoneMark(OWPhoneLoaded);
+    OWSnapshotStart();
+    %init(OWPhone);
+    if (!contacts && NSClassFromString(@"DialerController")) %init(OWPhoneKeypadIcon);
+    if (!contacts) %init(OWPhoneTabIcons);
+    if (!contacts) OWRecentsStart();
+    if (!contacts) %init(OWPhoneRecentsBar);
+    if (!contacts) %init(OWPhoneRecentsItems);
+    if (!contacts && NSClassFromString(@"MPRecentsTableViewController")) %init(OWRecentsNavFix);
+    OWInitCardGroups();
 }
