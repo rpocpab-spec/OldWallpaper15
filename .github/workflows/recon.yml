@@ -6299,6 +6299,20 @@ jobs:
             pick '(CNActionView (init|initWith|layoutSubviews|setEnabled|_?update[A-Za-z]*|setTintColor|tintColorDidChange|setStyle|_?applyStyle[A-Za-z]*|titleLabel|setTitle|setHighlighted|setDisabled)|CNContactStyle (actionTextColor|actionTitleColor|actionDisabledColor|disabledActionColor|[a-zA-Z]*[Dd]isabled[A-Za-z]*|[a-zA-Z]*action[A-Za-z]*Color)|CNUIColorRepository [a-zA-Z]*[Dd]isabled[A-Za-z]*|CNUIColorRepository [a-zA-Z]*action[A-Za-z]*)' | rawu | head -c 150000
           } | head -c 500000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### cardcolors ${{ matrix.ios }}"; echo '~~~'
+            f=/System/Library/Frameworks/ContactsUI.framework/ContactsUI
+            ipsw dyld disass "$D" --image $f < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s
+            echo "##### disabled/quick action colours"
+            pick '(\+\[CNActionView (contentColor|borderColor|colorBy)[A-Za-z:]*|\+\[CNUIColorRepository [A-Za-z]*(quickAction|QuickAction)[A-Za-z]*)' | rawu | head -c 60000
+            echo "##### CNContactStyle colours"
+            pick '[-+]\[CNContactStyle [a-zA-Z]*Color\]' | rawu | head -c 120000
+            echo "##### block / destructive cells"
+            pick '[-+]\[[A-Za-z]*Block[A-Za-z]* (init[A-Za-z:]*|configure[A-Za-z:]*|setup[A-Za-z:]*|update[A-Za-z:]*|layoutSubviews|tintColor|textColor|titleColor)\]' | rawu | head -c 60000
+            echo "##### list of Block classes"
+            ipsw class-dump "$D" $f < /dev/null 2>/dev/null | grep -E '^@interface [A-Za-z]*(Block|Action)[A-Za-z]*Cell' | cut -c1-200
+          } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
 
       - name: ifaces
