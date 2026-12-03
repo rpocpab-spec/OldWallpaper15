@@ -6315,8 +6315,8 @@ jobs:
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           {
             echo "### tlk ${{ matrix.ios }}"; echo '~~~'
-            ipsw dyld info "$D" -l < /dev/null 2>/dev/null | grep -iE 'TLK|TextLayout|TouchLink|SearchUI|SearchFoundation' | head -20
-            for f in $(ipsw dyld info "$D" -l < /dev/null 2>/dev/null | grep -oE '/System/Library/[A-Za-z/]*(TLK|TextLayout|TouchLink|SearchUI|Search)[A-Za-z]*\.framework/[A-Za-z]+' | sort -u | head -12); do
+            ipsw dyld info "$D" -l < /dev/null 2>/dev/null | grep -iE 'TL[A-Z]|TLK|CardKit|Suggest|Spotlight|TextLayout|TouchLink' | head -40
+            for f in $(ipsw dyld info "$D" -l < /dev/null 2>/dev/null | grep -oE '/System/Library/[A-Za-z/]*\.framework/[A-Za-z0-9]+' | grep -iE 'TL[A-Z]|TLK|CardKit|Suggest|Spotlight|TextLayout|TouchLink|Platter|Material|Search' | sort -u | head -60); do
               ipsw class-dump "$D" $f < /dev/null > tlk.h 2>/dev/null
               if grep -qE '^@interface TLK(Label|SectionHeaderView|TextButton)' tlk.h; then
                 echo "##### image $f"
