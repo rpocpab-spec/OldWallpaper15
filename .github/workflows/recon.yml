@@ -6484,7 +6484,7 @@ jobs:
           true
 
       - name: findtlk
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -6536,6 +6536,55 @@ jobs:
               echo "##### TLK bodies"
               pick '(TLKSectionHeaderView|TLKTextButton|TLKLabel|TLKStackView|TLKTableViewCell|TLKPlatter[A-Za-z]*|TLKAppearance|TLKUtilities|TLKFontUtilities|TLKColor[A-Za-z]*) (init[A-Za-z:]*|layoutSubviews|setup[A-Za-z:]*|[a-zA-Z]*[Ff]ont[A-Za-z:]*|[a-zA-Z]*[Cc]olor[A-Za-z:]*|update[A-Za-z:]*|tlk_[A-Za-z:]*|standard[A-Za-z:]*|[a-zA-Z]*Inset[A-Za-z:]*|[a-zA-Z]*Appearance[A-Za-z:]*|setStyle:|setHeaderType:)' | rawu | head -c 600000
             fi
+          } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          true
+
+      - name: tlk2
+        if: always()
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          python3 - <<'PY'
+          s = open('annotate.py').read()
+          a = s.index("f = open(sys.argv[1], 'rb')")
+          b = s.index("def sext")
+          new = """import glob
+          maps = []
+          for path in sorted(glob.glob(sys.argv[1] + '*')):
+              if path.endswith(('.map', '.symbols', '.atlas')):
+                  continue
+              h = open(path, 'rb')
+              head = h.read(32)
+              if not head.startswith(b'dyld_v1'):
+                  continue
+              off, count = struct.unpack_from('<II', head, 16)
+              h.seek(off)
+              for _ in range(count):
+                  a, size, fo = struct.unpack('<QQQ', h.read(24))
+                  h.read(8)
+                  maps.append((a, size, fo, h))
+          def read(addr, n):
+              for a, size, fo, h in maps:
+                  if a <= addr and addr + n <= a + size:
+                      h.seek(fo + addr - a)
+                      return h.read(n)
+          """
+          open('annotate.py', 'w').write(s[:a] + new + s[b:])
+          PY
+                    rawu() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -Ev '^(stp|ldp|pacibsp|autibsp|retab|eor x16|tbz x16|brk|mov fp|add fp|sub sp|ret$)' | grep -Ev 'objc_(retain|release|autorelease|claim)|_stub$' | cut -c1-150; }
+          pick() { awk -v k="$1" '/^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$/ {f=($0 ~ k)} f' img.s; }
+          {
+            echo "### tlk2 ${{ matrix.ios }}"; echo '~~~'
+            for f in /System/Library/PrivateFrameworks/TemplateKit.framework/TemplateKit /System/Library/PrivateFrameworks/PhoneUI.framework/PhoneUI /System/Library/PrivateFrameworks/MobilePhoneUI.framework/MobilePhoneUI /System/Library/PrivateFrameworks/TelephonyUI.framework/TelephonyUI; do
+              echo "##### IMAGE $f"
+              ipsw dyld disass "$D" --image $f < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s
+              wc -l img.s
+              case $f in
+                *TemplateKit) pick '(TLKVibrantDarkAppearance|TLKVibrantLightAppearance|TLKDarkAppearance|TLKLightAppearance|TLKAppearance|TLKLabel|TLKTextButton|TLKSectionHeaderView) (primaryColor|secondaryColor|tertiaryColor|bezelColor|[a-zA-Z]*Color|init[A-Za-z:]*|setup[A-Za-z:]*|set[A-Za-z]*[Ff]ont:|set[A-Za-z]*Color:|updateColors|updateFont|appearanceDidChange|setAppearance:)' | rawu | head -c 300000;;
+                *) pick '(RecentsViewController|RecentsTableViewCell|RecentsController|TPRecentsCell|TPFavoritesEntryCell|TPFavoritesViewController|MPRecentsTableViewCell|MPVoicemail[A-Za-z]*Cell|VoicemailTableViewCell|MPVoicemailPlayer[A-Za-z]*|PHRecents[A-Za-z]*|PHVoicemail[A-Za-z]*|PHFavorites[A-Za-z]*|PHBottomBar[A-Za-z]*|TPNumberPad[A-Za-z]*Cell) (layoutSubviews|init[A-Za-z:]*|[a-zA-Z]*[Ff]ont[A-Za-z:]*|[a-zA-Z]*[Cc]olor[A-Za-z:]*|update[A-Za-z:]*|configure[A-Za-z:]*|setup[A-Za-z:]*|tableView:[A-Za-z:]*|[a-zA-Z]*Inset[A-Za-z:]*|[a-zA-Z]*[Hh]eight[A-Za-z:]*)' | rawu | head -c 250000;;
+              esac
+            done
           } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
