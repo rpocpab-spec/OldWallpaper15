@@ -7916,6 +7916,10 @@ jobs:
             echo "lines: $(wc -l < mk.s)"
             echo "##### MTStringFromMaterialRecipe raw"
             awk '/^_MTStringFromMaterialRecipe:/ {f=1;n=0} f {print; n++; if (n>150) exit}' mk.s | cut -c1-150
+            echo "##### CoreMaterialRecipeForStyle raw"
+            awk '/^_MTCoreMaterialRecipeForMaterialRecipeAndUserInterfaceStyle:/ {f=1;n=0} f {print; n++; if (n>420) exit}' mk.s | cut -c1-150
+            echo "##### CoreMaterialRecipeForMaterialRecipe raw"
+            awk '/^_MTCoreMaterialRecipeForMaterialRecipe:/ {f=1;n=0} f {print; n++; if (n>60) exit}' mk.s | cut -c1-150
             echo "##### materialViewWithRecipe:configuration: raw"
             awk '/^[-+][[]MTMaterialView materialViewWithRecipe:configuration:\]:/ {f=1;n=0} f {print; n++; if (n>80) exit}' mk.s | cut -c1-150
             echo "##### labels with Recipe"
