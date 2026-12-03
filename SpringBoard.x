@@ -465,9 +465,12 @@ static void OWWriteReport(void) {
     [out appendString:OWCameraReport()];
     [out appendString:OWPhoneReport()];
     [out appendString:OWSearchSummary()];
+    [out appendString:OWPullReport()];
     [out writeToFile:[kOWDir stringByAppendingPathComponent:@"status.txt"] atomically:YES
             encoding:NSUTF8StringEncoding error:nil];
 }
+
+static NSString *OWPullReport(void);
 
 static NSString *OWReadText(NSString *name) {
     return [NSString stringWithContentsOfFile:[kOWDir stringByAppendingPathComponent:name] encoding:NSUTF8StringEncoding error:nil];
@@ -1167,7 +1170,35 @@ static void OWPatchPresenter(id presenter) {
     }));
 }
 
+static NSString *sOWPullInfo = @"";
+static NSString *OWPullReport(void) {
+    return [NSString stringWithFormat:@"pulldown: cap=%.1f %@\n", sOWPullCap, sOWPullInfo];
+}
+
+// В iOS 17 весь вид поиска (вместе с клавиатурой) едет за пальцем и дальше выдвинутого положения. Выдвинутое
+// положение — origin.y = 0, поэтому всё, что ниже, возвращаем на 0.
+static void OWPullClamp(UIView *root) {
+    NSMutableString *info = [NSMutableString string];
+    for (NSString *name in @[@"searchPresentableView", @"searchPulldownWrapperView"]) {
+        SEL sel = NSSelectorFromString(name);
+        if (![root respondsToSelector:sel]) continue;
+        UIView *view = ((UIView *(*)(id, SEL))objc_msgSend)(root, sel);
+        if (![view isKindOfClass:UIView.class]) continue;
+        [info appendFormat:@"%@ %@ y=%.1f ty=%.1f; ", name, NSStringFromClass(view.class), view.frame.origin.y, view.transform.ty];
+        if (![name isEqualToString:@"searchPresentableView"]) continue;
+        CGAffineTransform t = view.transform;
+        if (t.ty > 0) { t.ty = 0; view.transform = t; }
+        CGRect f = view.frame;
+        if (f.origin.y > 0) { f.origin.y = 0; view.frame = f; }
+    }
+    sOWPullInfo = info;
+}
+
 %hook SBRootFolderView
+- (void)layoutSubviews {
+    %orig;
+    OWPullClamp((UIView *)self);
+}
 - (void)setPullDownSearchVisibilityProgress:(double)progress {
     SEL rowSel = NSSelectorFromString(@"_spotlightFirstIconRowOffset");
     if ([(id)self respondsToSelector:rowSel]) {
@@ -1178,6 +1209,7 @@ static void OWPatchPresenter(id presenter) {
     if ([(id)self respondsToSelector:presenterSel])
         OWPatchPresenter(((id (*)(id, SEL))objc_msgSend)((id)self, presenterSel));
     %orig(MIN(progress, 1.0));
+    OWPullClamp((UIView *)self);
 }
 %end
 %hook SBRootFolderController
