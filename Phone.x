@@ -1479,6 +1479,28 @@ static void OWCardBack(UIViewController *me) {
     if (hides && objc_getAssociatedObject(self, &sOWCardItemKey)) hides = NO;
     %orig(hides);
 }
+// карточка периодически ставит свою левую кнопку, и стрелка «назад» на пару кадров пропадала, пока мы её снимали:
+// не даём поставить её совсем
+- (void)setLeftBarButtonItem:(UIBarButtonItem *)item animated:(BOOL)animated {
+    if (item && objc_getAssociatedObject(self, &sOWCardItemKey)) item = nil;
+    %orig(item, animated);
+}
+- (void)setLeftBarButtonItem:(UIBarButtonItem *)item {
+    if (item && objc_getAssociatedObject(self, &sOWCardItemKey)) item = nil;
+    %orig(item);
+}
+- (void)setLeftBarButtonItems:(NSArray *)items animated:(BOOL)animated {
+    if (items.count && objc_getAssociatedObject(self, &sOWCardItemKey)) items = nil;
+    %orig(items, animated);
+}
+- (void)setLeftBarButtonItems:(NSArray *)items {
+    if (items.count && objc_getAssociatedObject(self, &sOWCardItemKey)) items = nil;
+    %orig(items);
+}
+- (void)setLeftItemsSupplementBackButton:(BOOL)supplement {
+    if (supplement && objc_getAssociatedObject(self, &sOWCardItemKey)) supplement = NO;
+    %orig(supplement);
+}
 %end
 // сама карточка красит панель в белый на время перехода; в 13.4.1 стрелка и название всегда синие
 static BOOL OWIsCardController(UIViewController *controller) {
