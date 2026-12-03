@@ -7998,6 +7998,33 @@ jobs:
           brew tap blacktop/tap
           brew trust --formula blacktop/tap/ipsw blacktop/tap/ipsw-frida || true
           brew install blacktop/tap/ipsw && ipsw version
+      - name: Contact edit screen
+        run: |
+          set +e; set -u
+          cd w
+          D=$(find out -name dyld_shared_cache_arm64e | head -1)
+          test -n "$D" || exit 1
+          D="$PWD/$D"
+          IMG=/System/Library/Frameworks/ContactsUI.framework/ContactsUI
+          ipsw dyld disass "$D" --image "$IMG" < /dev/null 2> dis.err > ce.s
+          rawu() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -Ev '^(stp|ldp|pacibsp|autibsp|retab|eor x16|tbz x16|brk|mov fp|add fp|sub sp|ret$)' | grep -Ev 'objc_(retain|release|autorelease|claim)|_stub$|^adrp' | cut -c1-140; }
+          pick() { awk -v k="$1" '/^[-+][[].*\]:$/ {f=($0 ~ k)} f' ce.s; }
+          {
+            echo "### ed ${{ matrix.ios }}"; echo '~~~'
+            echo "lines: $(wc -l < ce.s)"
+            echo "##### edit classes with method counts"
+            grep -E '^[-+][[]CN[A-Za-z]*(Edit|Editing)[A-Za-z]* ' ce.s | sed -E 's/^[-+][[]([A-Za-z]+) .*/\1/' | sort | uniq -c | sort -rn | head -120
+            echo "##### edit-group / editing-property classes"
+            grep -E '^[-+][[]CN[A-Za-z]*(Group|Item|Cell)[A-Za-z]* ' ce.s | sed -E 's/^[-+][[]([A-Za-z]+) .*/\1/' | sort | uniq -c | sort -rn | grep -iE 'edit|add|delete|ringtone|tone|link|notes|name|photo|address|phone|email|url|social|instant|related|date|ringer|vibration' | head -120
+            echo "##### CNContactContentEditViewController labels"
+            grep -E '^[-+][[]CNContactContent(Edit|Unitary)[A-Za-z]* ' ce.s | sed -E 's/^([-+][[][A-Za-z]+ [^]]*)\]:/\1/' | head -250
+            echo "##### editing group building bodies"
+            pick '^[-+][[]CN[A-Za-z]*Edit[A-Za-z]* (_?[a-zA-Z]*[gG]roups[A-Za-z:]*|allEditing[A-Za-z:]*|editingGroups[A-Za-z:]*|setupEditing[A-Za-z:]*|_?display[A-Za-z:]*|[a-z]*PropertyKeys[A-Za-z:]*)\]:' | rawu | head -c 150000
+            echo "##### add-field / delete-contact / link strings in code"
+            grep -nE 'ADD_[A-Z_]+|DELETE_CONTACT|LINK_CONTACT|RINGTONE|TEXT_TONE|ADD_FIELD|ADD_PHONE|ADD_EMAIL|ADD_ADDRESS|ADD_URL|ADD_BIRTHDAY|ADD_DATE|ADD_RELATED|ADD_SOCIAL|ADD_INSTANT' ce.s | cut -c1-150 | head -120
+          } | head -c 500000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          true
       - name: Contact photo picker
         run: |
           set +e; set -u
