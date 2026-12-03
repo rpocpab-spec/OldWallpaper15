@@ -166,8 +166,9 @@ static long long OWRoundStyle(long long style) {
 %group OWPhoneSeparators
 %hook CNContactContentDisplayViewController
 - (BOOL)tableView:(UITableView *)table shouldDrawBottomSeparatorForSection:(long long)section {
+    // линии разделов рисует OWCardTable со сдвигом 16 pt, как в 13.4.1; родная линия идёт на всю ширину
     OWPhoneMark(OWPhoneLines);
-    return YES;
+    return NO;
 }
 %end
 %end
@@ -175,8 +176,9 @@ static long long OWRoundStyle(long long style) {
 %group OWPhoneSeparatorsUnitary
 %hook CNContactContentUnitaryViewController
 - (BOOL)tableView:(UITableView *)table shouldDrawBottomSeparatorForSection:(long long)section {
+    // линии разделов рисует OWCardTable со сдвигом 16 pt, как в 13.4.1; родная линия идёт на всю ширину
     OWPhoneMark(OWPhoneLines);
-    return YES;
+    return NO;
 }
 %end
 %end
@@ -1324,7 +1326,7 @@ static char sOWPlainEditKey;
         NSUInteger at = [peers indexOfObject:me];
         UILabel *title = (UILabel *)label;
         if (peers.count == 4 && at == 1 && title.text.length && ![title.text isEqualToString:@"call"]) { title.text = @"call"; OWPhoneMark(OWPhoneHeader); }
-        if (peers.count == 4 && at == 2 && [title.text isEqualToString:@"FaceTime"]) { title.text = @"video"; OWPhoneMark(OWPhoneHeader); }
+        if (peers.count == 4 && at == 2 && [title.text containsString:@"FaceTime"]) { title.text = @"video"; OWPhoneMark(OWPhoneHeader); }
     }
     if ([label isKindOfClass:UILabel.class] && ((BOOL (*)(id, SEL))objc_msgSend)(self, NSSelectorFromString(@"disabled"))) {
         UILabel *title = (UILabel *)label;
@@ -1469,6 +1471,26 @@ static void OWCardBack(UIViewController *me) {
 - (void)setHidesBackButton:(BOOL)hides {
     if (hides && objc_getAssociatedObject(self, &sOWCardItemKey)) hides = NO;
     %orig(hides);
+}
+%end
+%hook UINavigationController
+- (void)pushViewController:(UIViewController *)controller animated:(BOOL)animated {
+    // при переходе в карточку стрелка и название первые кадры были белыми: красим панель до начала перехода
+    NSString *name = NSStringFromClass(controller.class);
+    BOOL card = [name hasPrefix:@"CNContact"];
+    for (UIViewController *child in controller.childViewControllers)
+        if ([NSStringFromClass(child.class) hasPrefix:@"CNContact"]) card = YES;
+    if (card) {
+        UINavigationBar *bar = ((UINavigationController *)self).navigationBar;
+        if (![bar.tintColor isEqual:UIColor.systemBlueColor]) bar.tintColor = UIColor.systemBlueColor;
+        UINavigationBarAppearance *look = bar.standardAppearance;
+        if (look) {
+            UINavigationBarAppearance *copy = [look copy];
+            copy.backButtonAppearance.normal.titleTextAttributes = @{NSForegroundColorAttributeName: UIColor.systemBlueColor};
+            bar.standardAppearance = copy;
+        }
+    }
+    %orig;
 }
 %end
 %hook CNContactViewController
