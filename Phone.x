@@ -1043,6 +1043,9 @@ static void OWFixHeaderText(UIView *view, int depth) {
         if ([sub isKindOfClass:UILabel.class]) {
             UILabel *label = (UILabel *)sub;
             if (OWWhiteColor(label.textColor)) label.textColor = UIColor.labelColor;
+            // имя в шапке: в 13.4.1 стиль Title1, а в iOS 17 — LargeTitle (CNContactHeaderView updateFontSizes)
+            UIFont *title = [UIFont preferredFontForTextStyle:UIFontTextStyleTitle1];
+            if (label.font.pointSize > title.pointSize + 1 && label.font.pointSize < title.pointSize + 12) label.font = title;
         }
         if (depth > 0) OWFixHeaderText(sub, depth - 1);
     }
