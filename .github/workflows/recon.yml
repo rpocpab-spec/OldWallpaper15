@@ -7006,7 +7006,7 @@ jobs:
           true
 
       - name: spot14
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -7025,6 +7025,31 @@ jobs:
             dis /System/Library/PrivateFrameworks/SpringBoardHome.framework/SpringBoardHome
             using() { awk -v k="$1" '/^([-+][[]).*:$/ { if (hit) printf "%s", buf; buf=""; hit=0 } { buf = buf $0 "\n"; if ($0 ~ k) hit=1 } END { if (hit) printf "%s", buf }' img.s; }
             using 'SearchBackdrop|searchBackdrop|_UIBackdropViewSettings|backdropViewSettings|settingsForStyle|initWithFrame:style:' | rawu | head -c 120000
+          } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          true
+
+      - name: spot15
+        if: always()
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          rawu() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -Ev '^(stp|ldp|pacibsp|autibsp|retab|eor x16|tbz x16|brk|mov fp|add fp|sub sp|ret$)' | grep -Ev 'objc_(retain|release|autorelease|claim)|_stub$|^adrp' | cut -c1-130; }
+          pick() { awk -v k="$1" '/^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$/ {f=($0 ~ k)} f' img.s; }
+          dis() { ipsw dyld disass "$D" --image "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s; }
+          {
+            echo "### spot15 ${{ matrix.ios }}"; echo '~~~'
+            IMG=/System/Library/PrivateFrameworks/MaterialKit.framework/MaterialKit
+            dis $IMG
+            echo "== MaterialKit lines: $(wc -l < img.s)"
+            echo "##### MTMaterialView and recipe methods"
+            grep -E '^[-+][[](MTMaterialView|MTMaterialSettings|MTMaterialRecipe|MTMaterialLayer|MTCoreMaterial)[A-Za-z]* ' img.s | cut -c1-150 | head -150
+            echo "##### recipe resolution bodies"
+            pick '[-+][[]MTMaterialView [A-Za-z_:]*(materialViewWithRecipe|initWithRecipe|_recipe|setRecipe|_configureWith|_updateRecipe|recipeName|_materialRecipe)' | rawu | head -c 90000
+            echo "##### functions with recipe names"
+            pick '^_[A-Za-z_]*(RecipeName|NameFor|Recipe)[A-Za-z_]*:' | rawu | head -c 60000
+            echo "##### string table recipe names"
+            ipsw dyld str "$D" --image $IMG < /dev/null 2>/dev/null | grep -iE 'spotlight|search|material|recipe|dark|light|chrome|ultra' | head -300 | cut -c1-150
           } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
