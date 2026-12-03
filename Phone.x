@@ -1315,6 +1315,17 @@ static char sOWPlainEditKey;
 - (void)layoutSubviews {
     %orig;
     id label = OWAsk(self, @"titleLabel");
+    // при открытии из «Недавних» iOS 17 секунду подписывает кнопки «mobile» и «FaceTime» (подпись номера), потом
+    // меняет на «call» и «video»; в 13.4.1 подписи всегда «message / call / video / mail»
+    if ([label isKindOfClass:UILabel.class]) {
+        UIView *me = (UIView *)self;
+        NSMutableArray *peers = [NSMutableArray array];
+        for (UIView *sub in me.superview.subviews) if ([sub isKindOfClass:me.class]) [peers addObject:sub];
+        NSUInteger at = [peers indexOfObject:me];
+        UILabel *title = (UILabel *)label;
+        if (peers.count == 4 && at == 1 && title.text.length && ![title.text isEqualToString:@"call"]) { title.text = @"call"; OWPhoneMark(OWPhoneHeader); }
+        if (peers.count == 4 && at == 2 && [title.text isEqualToString:@"FaceTime"]) { title.text = @"video"; OWPhoneMark(OWPhoneHeader); }
+    }
     if ([label isKindOfClass:UILabel.class] && ((BOOL (*)(id, SEL))objc_msgSend)(self, NSSelectorFromString(@"disabled"))) {
         UILabel *title = (UILabel *)label;
         if (![title.textColor isEqual:UIColor.grayColor]) {
