@@ -483,6 +483,18 @@ static CGRect OWFieldUIKitClear(id field, CGRect bounds) {
     OWSearchMark(OWSearchMetrics);
     return CGRectMake(30, 1, rect.size.width - (30 - rect.origin.x) - 4, rect.size.height);
 }
+// SPUITextField leftViewRectForBounds: в iOS 17 при нижнем поле сдвигает лупу на 7 pt вправо (+7), в 13.4.1 сдвига нет;
+// поле у нас сверху, поэтому сдвиг убираем
+- (CGRect)leftViewRectForBounds:(CGRect)bounds {
+    CGRect rect = %orig;
+    if (!OWFieldPlain()) return rect;
+    Class defaults = NSClassFromString(@"SPUIDefaults");
+    SEL bottom = NSSelectorFromString(@"bottomSearchFieldEnabled"), floating = NSSelectorFromString(@"enableFloatingWindow");
+    BOOL isBottom = [defaults respondsToSelector:bottom] && ((BOOL (*)(id, SEL))objc_msgSend)(defaults, bottom);
+    BOOL isFloating = [defaults respondsToSelector:floating] && ((BOOL (*)(id, SEL))objc_msgSend)(defaults, floating);
+    if (isBottom && !isFloating) rect.origin.x -= 7;
+    return rect;
+}
 - (CGRect)clearButtonRectForBounds:(CGRect)bounds {
     CGRect rect = %orig;
     if (OWFieldPlain()) rect.origin.x -= 2;
