@@ -571,6 +571,35 @@ static const CGFloat OWSearchPlatterRadius = 10;
 %end
 %end
 
+// Ряд иконок приложений. В 13.4.1 (SearchUIAppIconsRowView) 4 иконки лежат в плашке шириной «экран − 16»: вокруг каждой
+// иконки поровну пружин, то есть расстояние между иконками g = (ширина плашки − 4·размер) / 4, а от края плашки — g / 2.
+// В iOS 17.4.1 иконки ставятся от края на (preferredHorizontalPlatterInsetForAppIcons + standardTableCellContentInset)
+// с промежутком (ширина экрана − 2·отступ − 4·размер) / 3. Подбираем отступ так, чтобы края и промежутки совпали:
+// отступ от края экрана = 8 + g / 2.
+%group OWSearchIcons
+%hook SearchUIAppIconUtilities
++ (double)preferredHorizontalPlatterInsetForAppIcons {
+    double original = %orig;
+    id me = (id)self;
+    Class utils = NSClassFromString(@"SearchUIUtilities");
+    SEL ipad = NSSelectorFromString(@"isIpad"), content = NSSelectorFromString(@"standardTableCellContentInset");
+    SEL size = NSSelectorFromString(@"appIconItemSize"), count = NSSelectorFromString(@"numberOfAppIconsPerRow");
+    if (![utils respondsToSelector:ipad] || ((BOOL (*)(id, SEL))objc_msgSend)((id)utils, ipad)) return original;
+    if (![utils respondsToSelector:content] || ![me respondsToSelector:size] || ![me respondsToSelector:count]) return original;
+    double cell = ((double (*)(id, SEL))objc_msgSend)((id)utils, content);
+    CGSize icon = ((CGSize (*)(id, SEL))objc_msgSend)(me, size);
+    NSInteger per = ((NSInteger (*)(id, SEL))objc_msgSend)(me, count);
+    SEL reference = NSSelectorFromString(@"_referenceBounds");
+    UIScreen *screen = UIScreen.mainScreen;
+    CGFloat width = [screen respondsToSelector:reference] ? ((CGRect (*)(id, SEL))objc_msgSend)(screen, reference).size.width : screen.bounds.size.width;
+    if (per < 2 || icon.width <= 0 || width < 200) return original;
+    double gap = (width - 2 * OWSearchSideInset - per * icon.width) / per;
+    double inset = OWSearchSideInset + gap / 2 - cell;
+    return inset > 0 ? inset : 0;
+}
+%end
+%end
+
 %ctor {
     if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) {
         %init(OWSearchSpringBoard);
@@ -610,4 +639,5 @@ static const CGFloat OWSearchPlatterRadius = 10;
     if (NSClassFromString(@"SPUITextField")) %init(OWSearchFieldMetrics);
     if (NSClassFromString(@"SearchUICollectionViewLayout")) %init(OWSearchInset);
     if (NSClassFromString(@"SearchUICollectionViewCell")) %init(OWSearchPlatter);
+    if (NSClassFromString(@"SearchUIAppIconUtilities")) %init(OWSearchIcons);
 }
