@@ -1307,24 +1307,14 @@ static void OWCardSettle(UIView *view, int depth) {
 }
 
 // на карточке с пользовательской кнопкой «назад» оставляем обычную стрелку с названием предыдущего экрана;
-// стрелка и «Edit» синие, а при прокрутке под панелью сплошной чёрный фон вместо градиента (как в 13.4.1)
-static char sOWCardItemKey;
-
+// стрелка и «Edit» синие; оформление панели при прокрутке остаётся системным (плавный переход)
 static void OWCardBar(UIViewController *me) {
     UINavigationController *nav = me.navigationController;
     if (!nav) return;
     nav.navigationBar.tintColor = UIColor.systemBlueColor;
-    UINavigationBarAppearance *plain = [UINavigationBarAppearance new];
-    [plain configureWithOpaqueBackground];
-    plain.backgroundColor = UIColor.systemBackgroundColor;
-    plain.shadowColor = nil;
     NSMutableArray *items = [NSMutableArray arrayWithObject:me.navigationItem];
     if (me.parentViewController) [items addObject:me.parentViewController.navigationItem];
     for (UINavigationItem *item in items) {
-        objc_setAssociatedObject(item, &sOWCardItemKey, plain, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        item.standardAppearance = plain;
-        item.scrollEdgeAppearance = plain;
-        item.compactAppearance = plain;
         for (UIBarButtonItem *button in [(item.leftBarButtonItems ?: @[]) arrayByAddingObjectsFromArray:item.rightBarButtonItems ?: @[]])
             button.tintColor = UIColor.systemBlueColor;
     }
@@ -1354,25 +1344,6 @@ static void OWCardBack(UIViewController *me) {
     }
     OWPhoneMark(OWPhonePods);
 }
-
-// iOS 17 после нас снова ставит свои оформления (градиент под панелью при прокрутке); у элементов карточки
-// остаётся только сплошной чёрный фон из OWCardBar
-%group OWCardAppearance
-%hook UINavigationItem
-- (void)setStandardAppearance:(UINavigationBarAppearance *)appearance {
-    UINavigationBarAppearance *own = objc_getAssociatedObject(self, &sOWCardItemKey);
-    %orig(own ?: appearance);
-}
-- (void)setScrollEdgeAppearance:(UINavigationBarAppearance *)appearance {
-    UINavigationBarAppearance *own = objc_getAssociatedObject(self, &sOWCardItemKey);
-    %orig(own ?: appearance);
-}
-- (void)setCompactAppearance:(UINavigationBarAppearance *)appearance {
-    UINavigationBarAppearance *own = objc_getAssociatedObject(self, &sOWCardItemKey);
-    %orig(own ?: appearance);
-}
-%end
-%end
 
 %group OWPhoneCardBack
 %hook CNContactViewController
@@ -1479,7 +1450,7 @@ static BOOL OWHasPosterText(UIView *view, int depth) {
     if (NSClassFromString(@"CNContactViewController") && NSClassFromString(@"CNContactHeaderEditView")) %init(OWPhonePlatter);
     %init(OWPhonePosterRow);
     if (NSClassFromString(@"_UIButtonBarButton")) %init(OWPhonePlatterImages);
-    if (NSClassFromString(@"CNContactViewController")) { %init(OWPhoneCardBack); %init(OWCardAppearance); }
+    if (NSClassFromString(@"CNContactViewController")) %init(OWPhoneCardBack);
     if (NSClassFromString(@"CNCardSharedProfileCell")) %init(OWPhoneProfileCell);
     %init(OWPhoneStrings);
     if (NSClassFromString(@"CNAccountsAndGroupsViewController")) %init(OWPhoneGroups);
