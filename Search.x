@@ -591,6 +591,10 @@ static const CGFloat OWSearchPlatterRadius = 13;
 
 %group OWSearchPlatter
 %hook SearchUICollectionViewCell
+// радиус углов плашки и содержимого: как у уведомлений в твике (kRadius = 13); iOS 17 передаёт сюда свои значения
+- (void)updateCornerRadius:(double)radius {
+    %orig(OWSearchPlatterRadius);
+}
 - (void)layoutSubviews {
     %orig;
     SEL getter = NSSelectorFromString(@"backgroundPlatterView");
@@ -626,7 +630,10 @@ static const CGFloat OWSearchPlatterRadius = 13;
     CGFloat width = [screen respondsToSelector:reference] ? ((CGRect (*)(id, SEL))objc_msgSend)(screen, reference).size.width : screen.bounds.size.width;
     if (per < 2 || icon.width <= 0 || width < 200) return original;
     double gap = (width - 2 * OWSearchSideInset - per * icon.width) / per;
-    double inset = OWSearchSideInset + gap / 2 - cell;
+    // на устройстве (0.0.4) крайняя иконка стоит в 8 + отступ от края экрана, то есть отступ считается от плашки, а не от
+    // края экрана и без standardTableCellContentInset: для 13.4.1 нужно gap / 2 от края плашки
+    (void)cell;
+    double inset = gap / 2;
     return inset > 0 ? inset : 0;
 }
 %end
