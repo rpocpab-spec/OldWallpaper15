@@ -6794,7 +6794,7 @@ jobs:
           true
 
       - name: spot7
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -6828,6 +6828,42 @@ jobs:
             dis /System/Library/PrivateFrameworks/UserNotificationsUIKit.framework/UserNotificationsUIKit
             echo "##### UserNotificationsUIKit cornerRadius"
             using 'ornerRadius' | rawu | head -c 100000
+          } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          true
+
+      - name: spot8
+        if: always()
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          rawu() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -Ev '^(stp|ldp|pacibsp|autibsp|retab|eor x16|tbz x16|brk|mov fp|add fp|sub sp|ret$)' | grep -Ev 'objc_(retain|release|autorelease|claim)|_stub$|^adrp' | cut -c1-130; }
+          pick() { awk -v k="$1" '/^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$/ {f=($0 ~ k)} f' img.s; }
+          using() { awk -v k="$1" '/^([-+][[]).*:$/ { if (hit) printf "%s", buf; buf=""; hit=0 } { buf = buf $0 "\n"; if ($0 ~ k) hit=1 } END { if (hit) printf "%s", buf }' img.s; }
+          dis() { ipsw dyld disass "$D" --image "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s; }
+          {
+            echo "### spot8 ${{ matrix.ios }}"; echo '~~~'
+            echo "##### image search"
+            ipsw dyld info "$D" --dylibs < /dev/null 2>/dev/null | grep -i -E 'spotlight|SearchUI' | head -20
+            for P in SpotlightUI SpotlightUIShared SpotlightUIInternal Spotlight; do
+              F=/System/Library/PrivateFrameworks/$P.framework/$P
+              dis $F
+              echo "== $P lines: $(wc -l < img.s) headerclass: $(grep -c 'SPUISearchHeader' img.s)"
+              if [ "$(grep -c 'SPUISearchHeader' img.s)" -gt 0 ]; then
+                echo "##### SPUISearchHeader"
+                pick 'SPUISearchHeader (init|initWith|layoutSubviews|updateConstraints|setupConstraints|_setupConstraints|showCancelButton|topPadding|bottomPadding|cancelButton|searchField|updateAppearance|traitCollectionDidChange)' | rawu | head -c 120000
+                echo "##### SPUITextField"
+                pick 'SPUITextField (leftViewRectForBounds|clearButtonRectForBounds|rightViewRectForBounds|_shiftedBoundsForText|textRectForBounds|placeholderRectForBounds|editingRectForBounds|applyMetrics|textFieldHeight|backgroundCornerRadius|intrinsicContentSize|layoutSubviews|init|tintView|blurView|updateAppearance|traitCollectionDidChange|setKeyboardAppearance)' | rawu | head -c 120000
+                echo "##### SPUI theme users"
+                using 'userInterfaceStyle|overrideUserInterfaceStyle|keyboardAppearance|SBSUIUserInterfaceStyle|isDark|DarkAppearance|darkTheme' | rawu | head -c 80000
+              fi
+            done
+            dis /System/Library/PrivateFrameworks/SearchUI.framework/SearchUI
+            echo "##### SearchUI header margins"
+            pick 'SearchUITableHeaderView (updateSectionTitle|updateHeaderButtonVisibility|setUsesInsetRoundedSections|setSection|layoutMargins|setIsExpanded)' | rawu | head -c 60000
+            using 'setLayoutMargins:|setDirectionalLayoutMargins:|setSectionContentInset|_sectionContentInset|sectionContentInset' | rawu | head -c 100000
+            echo "##### SearchUI theme"
+            using 'userInterfaceStyle|TLKVibrantDarkAppearance|TLKAppearance|setOverrideUserInterfaceStyle|SearchUIBackgroundColorManager' | rawu | head -c 120000
           } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
