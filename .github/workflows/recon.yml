@@ -6739,7 +6739,7 @@ jobs:
           true
 
       - name: spot5
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -6765,6 +6765,30 @@ jobs:
               ipsw dyld disass "$D" --image $TK < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s
               pick '(TLKPlatterView|TLKPlatter[A-Za-z]*|TLKBackground[A-Za-z]*|TLKVisualEffect[A-Za-z]*) [a-zA-Z:]*(orner|adius|ayout|nit|ackground|ask)[A-Za-z:]*' | rawu | head -c 300000
             fi
+          } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          true
+
+      - name: spot6
+        if: always()
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          rawu() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -Ev '^(stp|ldp|pacibsp|autibsp|retab|eor x16|tbz x16|brk|mov fp|add fp|sub sp|ret$)' | grep -Ev 'objc_(retain|release|autorelease|claim)|_stub$' | cut -c1-150; }
+          pick() { awk -v k="$1" '/^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$/ {f=($0 ~ k)} f' img.s; }
+          using() { awk -v k="$1" '/^([-+][[]).*:$/ { if (hit) printf "%s", buf; buf=""; hit=0 } { buf = buf $0 "\n"; if ($0 ~ k) hit=1 } END { if (hit) printf "%s", buf }' img.s; }
+          {
+            echo "### spot6"; echo '~~~'
+            SU=/System/Library/PrivateFrameworks/SearchUI.framework/SearchUI
+            ipsw dyld disass "$D" --image $SU < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s
+            echo "##### AppIconUtilities and card section"
+            pick '(SearchUIAppIconUtilities|SearchUIAppIconCardSectionView) ' | rawu | head -c 120000
+            echo "##### users of preferredHorizontalPlatterInsetForAppIcons"
+            using 'preferredHorizontalPlatterInsetForAppIcons' | rawu | head -c 120000
+            echo "##### row view layout"
+            pick 'SearchUIAppIconsRowView (layoutSubviews|sizeThatFits:|contentLayoutSizeFittingSize:forArrangedSubview:|layoutFrameForArrangedSubview:withProposedContentFrame:|systemLayoutSizeFittingSize:)' | rawu | head -c 60000
+            echo "##### icon view layout"
+            pick 'SearchUIHomeScreenAppIconView (layoutSubviews|init|setVariant:|updateWithRowModel:)' | rawu | head -c 120000
           } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
