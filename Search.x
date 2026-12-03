@@ -594,17 +594,24 @@ static const CGFloat OWSearchPlatterRadius = 13;
 // Цвет плашки по теме, как TLKAppearance platterColor в 13.4.1: в светлой теме (TLKVibrantLightAppearance) белый с альфой 0,84,
 // в тёмной (TLKVibrantDarkAppearance) белый с альфой 0,14 — это уже даёт родная плашка iOS 17 (TLKProminenceView), её не трогаем.
 // Цвет задаётся обычным backgroundColor плашки (SearchUIBackgroundColorView), без приватного setColor:
+static BOOL OWSearchSystemDark(UIView *plate) {
+    // тема системы, а не окна: окно Spotlight может быть принудительно светлым или тёмным
+    id style = CFBridgingRelease(CFPreferencesCopyValue(CFSTR("AppleInterfaceStyle"), kCFPreferencesAnyApplication,
+        kCFPreferencesCurrentUser, kCFPreferencesAnyHost));
+    if ([style isKindOfClass:NSString.class]) return [style caseInsensitiveCompare:@"Dark"] == NSOrderedSame;
+    return plate.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+}
+
 static void OWSearchPlateTheme(UIView *plate) {
-    BOOL light = plate.traitCollection.userInterfaceStyle != UIUserInterfaceStyleDark;
+    BOOL dark = OWSearchSystemDark(plate);
     SEL platterSel = NSSelectorFromString(@"platterView");
     id inner = [plate respondsToSelector:platterSel] ? ((id (*)(id, SEL))objc_msgSend)(plate, platterSel) : nil;
-    UIColor *color = light ? [UIColor colorWithWhite:1 alpha:0.84] : UIColor.clearColor;
+    // 13.4.1: светлая тема — белый α0,84, тёмная — белый α0,14; родную плашку iOS 17 прячем в обеих
+    UIColor *color = [UIColor colorWithWhite:1 alpha:dark ? 0.14 : 0.84];
     if (![plate.backgroundColor isEqual:color]) plate.backgroundColor = color;
-    if (light) {
-        plate.layer.cornerRadius = OWSearchPlatterRadius;
-        plate.layer.cornerCurve = kCACornerCurveContinuous;
-    }
-    if ([inner isKindOfClass:UIView.class] && ((UIView *)inner).hidden != light) ((UIView *)inner).hidden = light;
+    plate.layer.cornerRadius = OWSearchPlatterRadius;
+    plate.layer.cornerCurve = kCACornerCurveContinuous;
+    if ([inner isKindOfClass:UIView.class] && !((UIView *)inner).hidden) ((UIView *)inner).hidden = YES;
 }
 
 %group OWSearchPlateColor
