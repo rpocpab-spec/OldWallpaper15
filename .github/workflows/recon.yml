@@ -7,7 +7,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ios: ['17.4.1', '13.4.1']
+        ios: ['13.4.1']
     steps:
       - name: Install ipsw
         run: |
@@ -48,13 +48,31 @@ jobs:
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
 
+      - name: InCallService incoming UI disassembly
+        run: |
+          set +e; set -u
+          cd w
+          otool -tV apps/InCallService < /dev/null 2> dis.err > ic.s
+          pick() { awk -v k="$1" '/^[-+][[].*\]:$/ {f=($0 ~ k)} f' ic.s; }
+          {
+            echo "### ic ${{ matrix.ios }}"; echo '~~~'
+            echo "lines: $(wc -l < ic.s)"; head -2 dis.err
+            echo "##### labels"
+            grep -E '^[-+][[](PHBottomBar|PHSlidingButton|PHAudioCallViewController|PHCallViewController|PHInCallRootViewController|PHAudioCallControlsViewController) ' ic.s | sed -E 's/\]:$/]/' | head -400
+            echo "##### PHBottomBar bodies"
+            pick '^[-+][[]PHBottomBar (layoutSubviews|updateConstraints|_?[a-zA-Z]*[Bb]utton[A-Za-z:]*|_?layout[A-Za-z:]*|_?setupFor[A-Za-z:]*|_?update[A-Za-z:]*|setCurrentState[A-Za-z:]*|_?configure[A-Za-z:]*|initWith[A-Za-z:]*)\\]:' | cut -c1-150 | grep -vE '^[0-9a-f]+\s+(stp|ldp|ret|pacibsp)' | head -c 250000
+            echo "##### contacts / info button bodies"
+            pick '^[-+][[]PH(AudioCallViewController|AudioCallControlsViewController|CallViewController) (.*[cC]ontacts.*|.*[iI]nfo.*|.*[dD]etails.*)\\]:' | cut -c1-150 | head -c 100000
+          } | head -c 450000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          true
   cnh:
     runs-on: macos-15-intel
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        ios: ['17.4.1', '13.4.1']
+        ios: ['13.4.1']
     steps:
       - name: Restore firmware cache
         id: dsc
@@ -67,6 +85,16 @@ jobs:
           brew tap blacktop/tap
           brew trust --formula blacktop/tap/ipsw blacktop/tap/ipsw-frida || true
           brew install blacktop/tap/ipsw && ipsw version
+      - name: Fetch dyld cache
+        run: |
+          set +e; set -u
+          mkdir -p w && cd w
+          if [ -z "$(find out -name dyld_shared_cache_arm64e 2>/dev/null | head -1)" ]; then
+            URL=$(ipsw download ipsw --device iPhone12,8 --version ${{ matrix.ios }} --urls | grep -Eo 'https?://[^ "]+\.ipsw' | head -1)
+            case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*|http://updates-http.cdn-apple.com/*|http://*.apple.com/*) ;; *) echo "not an Apple URL: $URL"; exit 1;; esac
+            ipsw extract --dyld --output out "$URL" < /dev/null || { curl -fsSL --retry 3 -o fw.ipsw "$URL" && ipsw extract --dyld --output out fw.ipsw < /dev/null; }
+          fi
+          find out -name 'dyld_shared_cache_arm64e*' | head -3
       - name: Contact edit screen
         run: |
           set +e; set -u
