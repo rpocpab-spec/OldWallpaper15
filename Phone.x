@@ -1074,6 +1074,10 @@ static BOOL OWInContactHeader(UIView *view) {
     %orig;
     OWFixHeaderText((UIView *)self, 6);
 }
+- (void)updateForShowingNavBar:(BOOL)show {
+    // в 13.4.1 шапка не уходит в заголовок навигации: нет второго ряда кнопок и маленькой аватарки при прокрутке
+    %orig(NO);
+}
 - (void)layoutSubviews {
     %orig;
     UIView *me = (UIView *)self;
