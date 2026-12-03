@@ -1338,9 +1338,21 @@ static void OWCardBar(UIViewController *me) {
     }
 }
 
+// кнопки «назад» этой карточки: обновление навигации не должно её прятать (стрелка пропадала при прокрутке)
+static char sOWCardItemKey;
+
+static void OWCardFlag(UIViewController *me, BOOL on) {
+    NSMutableArray *items = [NSMutableArray arrayWithObject:me.navigationItem];
+    if (me.parentViewController) [items addObject:me.parentViewController.navigationItem];
+    for (UINavigationItem *item in items)
+        objc_setAssociatedObject(item, &sOWCardItemKey, on ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 static void OWCardBack(UIViewController *me) {
     UINavigationController *nav = me.navigationController;
-    if (!nav || nav.viewControllers.count < 2 || me.isEditing) return;
+    if (me.isEditing) { OWCardFlag(me, NO); return; }
+    if (!nav || nav.viewControllers.count < 2) return;
+    OWCardFlag(me, YES);
     OWCardBar(me);
     NSMutableArray *items = [NSMutableArray arrayWithObject:me.navigationItem];
     if (me.parentViewController) [items addObject:me.parentViewController.navigationItem];
@@ -1364,8 +1376,31 @@ static void OWCardBack(UIViewController *me) {
 }
 
 %group OWPhoneCardBack
+%hook UINavigationItem
+- (void)setHidesBackButton:(BOOL)hides animated:(BOOL)animated {
+    if (hides && objc_getAssociatedObject(self, &sOWCardItemKey)) hides = NO;
+    %orig(hides, animated);
+}
+- (void)setHidesBackButton:(BOOL)hides {
+    if (hides && objc_getAssociatedObject(self, &sOWCardItemKey)) hides = NO;
+    %orig(hides);
+}
+%end
 %hook CNContactViewController
+- (void)setEditing:(BOOL)editing animated:(BOOL)animated {
+    if (editing) OWCardFlag((UIViewController *)self, NO);
+    %orig;
+}
 - (void)viewWillAppear:(BOOL)animated {
+    // до начала перехода: синяя стрелка и подпись сразу (из «Недавних» секунду были белыми), и обновление
+    // навигации карточки уже не может спрятать кнопку
+    {
+        UINavigationController *nav = ((UIViewController *)self).navigationController;
+        if (nav && nav.viewControllers.count >= 2 && !((UIViewController *)self).isEditing) {
+            OWCardFlag((UIViewController *)self, YES);
+            OWCardBar((UIViewController *)self);
+        }
+    }
     %orig;
     OWCardBack((UIViewController *)self);
     UIView *root = ((UIViewController *)self).viewIfLoaded;
