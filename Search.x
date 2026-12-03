@@ -381,9 +381,9 @@ static id OWHeaderGet(id target, NSString *name) {
 }
 
 static UIFont *OWHeaderFont(void) {
-    // по сравнению со скриншотом 13.4.1: заметно крупнее Headline — Title3 (20 pt) полужирный
-    UIFont *base = [UIFont preferredFontForTextStyle:UIFontTextStyleTitle3];
-    return [UIFont systemFontOfSize:base.pointSize weight:UIFontWeightSemibold];
+    UIFont *base = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+    UIFontDescriptor *bold = [base.fontDescriptor fontDescriptorWithSymbolicTraits:UIFontDescriptorTraitBold];
+    return bold ? [UIFont fontWithDescriptor:bold size:0] : base;
 }
 
 static void OWHeaderInsets(id label, CGFloat top, CGFloat bottom) {
@@ -412,16 +412,6 @@ static BOOL OWHeaderFontWalk(UIView *view, UIFont *font, int depth) {
     return changed;
 }
 
-// заголовок в 13.4.1 стоит на 8 pt левее, чем в iOS 17 (текст на 8,5 pt правее края плашки)
-static void OWHeaderShift(UIView *view, int depth) {
-    if ([view isKindOfClass:UIButton.class]) return;
-    if ([view isKindOfClass:UILabel.class]) {
-        CGAffineTransform shift = CGAffineTransformMakeTranslation(-8, 0);
-        if (!CGAffineTransformEqualToTransform(view.transform, shift)) view.transform = shift;
-    }
-    if (depth > 0) for (UIView *sub in view.subviews) OWHeaderShift(sub, depth - 1);
-}
-
 static void OWHeaderRestyle(UIView *header) {
     OWSearchMark(OWSearchHeaderHit);
     UIFont *font = OWHeaderFont();
@@ -447,12 +437,10 @@ static void OWHeaderRestyle(UIView *header) {
             changed = YES;
         }
     }
-    OWHeaderShift(header, 6);
     if (!changed) return;
     OWSearchMark(OWSearchHeaderRestyled);
-    // по скриншоту 13.4.1: заголовок выше (10 вместо 19,5), плашка ближе (5,5 вместо 8)
-    OWHeaderInsets(title, 10, 5.5);
-    OWHeaderInsets(buttonTitle, 2, 0);
+    OWHeaderInsets(title, 19.5, 8);
+    OWHeaderInsets(buttonTitle, 11.5, 0);
     [header setNeedsLayout];
 }
 
