@@ -6833,7 +6833,7 @@ jobs:
           true
 
       - name: spot8
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -6864,6 +6864,41 @@ jobs:
             using 'setLayoutMargins:|setDirectionalLayoutMargins:|setSectionContentInset|_sectionContentInset|sectionContentInset' | rawu | head -c 100000
             echo "##### SearchUI theme"
             using 'userInterfaceStyle|TLKVibrantDarkAppearance|TLKAppearance|setOverrideUserInterfaceStyle|SearchUIBackgroundColorManager' | rawu | head -c 120000
+          } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          true
+
+      - name: spot9
+        if: always()
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          rawu() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -Ev '^(stp|ldp|pacibsp|autibsp|retab|eor x16|tbz x16|brk|mov fp|add fp|sub sp|ret$)' | grep -Ev 'objc_(retain|release|autorelease|claim)|_stub$|^adrp' | cut -c1-130; }
+          pick() { awk -v k="$1" '/^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$/ {f=($0 ~ k)} f' img.s; }
+          using() { awk -v k="$1" '/^([-+][[]).*:$/ { if (hit) printf "%s", buf; buf=""; hit=0 } { buf = buf $0 "\n"; if ($0 ~ k) hit=1 } END { if (hit) printf "%s", buf }' img.s; }
+          dis() { ipsw dyld disass "$D" --image "$1" < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s; }
+          {
+            echo "### spot9 ${{ matrix.ios }}"; echo '~~~'
+            dis /System/Library/PrivateFrameworks/TemplateKit.framework/TemplateKit
+            echo "== TemplateKit lines: $(wc -l < img.s)"
+            echo "##### TLKAppearance"
+            pick '[-+][[]TLKAppearance ' | rawu | head -c 90000
+            echo "##### TLK appearance subclasses"
+            pick '[-+][[]TLK(Vibrant|Light|Dark|Default|Base)[A-Za-z]*Appearance ' | rawu | head -c 150000
+            echo "##### TLK platter and blur"
+            pick '[-+][[]TLK(Platter|Blur|Background|Material)[A-Za-z]* ' | rawu | head -c 60000
+            echo "##### TLK color helpers"
+            using 'colorWithWhite|colorWithRed|systemBackground|secondarySystemBackground|userInterfaceStyle' | rawu | head -c 80000
+            dis /System/Library/PrivateFrameworks/SearchUI.framework/SearchUI
+            echo "##### SearchUI appearance updates"
+            pick 'SearchUI(CardSectionView|TableViewCell|CollectionViewCell|TableHeaderViewShared|TableHeaderView|ResultTableViewController|TableViewController|CollectionViewController|ViewController) (tlk_updateForAppearance:|traitCollectionDidChange:|updateBackground|backgroundPlatterView|setupBackground|_dynamicUserInterfaceTraitDidChange|updateAppearance)' | rawu | head -c 100000
+            echo "##### SearchUI platter colour users"
+            using 'backgroundPlatterView|platterColor|setBackgroundColor:' | rawu | head -c 100000
+            dis /System/Library/PrivateFrameworks/SpotlightUIInternal.framework/SpotlightUIInternal
+            echo "##### SPUI controller appearance"
+            pick 'SPUI(UnifiedFieldViewController|SearchViewController|NavigationController|SearchHeader|TextField|BackgroundView|Background[A-Za-z]*) [a-zA-Z_:]*(ppearance|tyle|race|ackground|lur|int|olor)[a-zA-Z_:]*' | rawu | head -c 120000
+            echo "##### SPUI style users"
+            using 'userInterfaceStyle|overrideUserInterfaceStyle|appearanceWithStyle|overrideAppearanceForView|setKeyboardAppearance|effectWithStyle|_UIBackdropViewSettings|MTMaterial|materialViewWithRecipe' | rawu | head -c 150000
           } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
