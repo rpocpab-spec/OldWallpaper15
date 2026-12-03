@@ -6590,7 +6590,7 @@ jobs:
           true
 
       - name: spot2
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -6635,6 +6635,75 @@ jobs:
               pick '(SearchUITableHeaderView|SearchUITableHeaderViewShared|SearchUIHeaderView|SearchUIPlatterView|SearchUIPlatter[A-Za-z]*|SearchUIAppIcon[A-Za-z]*|SearchUIIconView[A-Za-z]*|SearchUIAppIconsView[A-Za-z]*|SearchUIAppIconCollection[A-Za-z]*|SearchUITableViewCell|SearchUIBackgroundColorManager|SearchUIResultTableViewController|SearchUICardSectionTableViewCell|SearchUIRowModel[A-Za-z]*|SearchUIUtilities|SearchUIAutoLayout|SearchUIConstants[A-Za-z]*) [a-zA-Z:]*(init|layout|Layout|setup|corner|Corner|radius|Radius|chevron|Chevron|arrow|Arrow|expand|Expand|toggle|Toggle|rotat|Rotat|transform|Transform|animat|Animat|inset|Inset|spacing|Spacing|margin|Margin|padding|Padding|font|Font|color|Color|button|Button|update|Update|size|Size|width|Width|height|Height|column|Column|row|Row|mask|Mask|clip|Clip|platter|Platter)[A-Za-z:]*' | rawu | head -c 420000
               echo "##### BODIES SpotlightUI field/header"
               pick '(SPUITextField|SPUISearchHeader|SPUISearchField|SPUIUnifiedFieldViewController|SPUIDefaults|SPUISearchViewController|SPUIHeaderBlurView|SPUIDictationButton|SPUITextFieldClearButton) [a-zA-Z:]*(init|layout|Layout|rect|Rect|frame|Frame|inset|Inset|mic|Mic|dictation|Dictation|clear|Clear|button|Button|font|Font|color|Color|size|Size|width|Width|height|Height|placeholder|Placeholder|icon|Icon|glass|Glass|left|Left|right|Right|edit|Edit|text|Text|cancel|Cancel|background|Background|corner|Corner)[A-Za-z:]*' | rawu | head -c 320000
+            done
+          } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          true
+
+      - name: spot3
+        if: always()
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          python3 - <<'PY'
+          s = open('annotate.py').read()
+          a = s.index("f = open(sys.argv[1], 'rb')")
+          b = s.index("def sext")
+          new = """import glob
+          maps = []
+          for path in sorted(glob.glob(sys.argv[1] + '*')):
+              if path.endswith(('.map', '.symbols', '.atlas')):
+                  continue
+              h = open(path, 'rb')
+              head = h.read(32)
+              if not head.startswith(b'dyld_v1'):
+                  continue
+              off, count = struct.unpack_from('<II', head, 16)
+              h.seek(off)
+              for _ in range(count):
+                  a, size, fo = struct.unpack('<QQQ', h.read(24))
+                  h.read(8)
+                  maps.append((a, size, fo, h))
+          def read(addr, n):
+              for a, size, fo, h in maps:
+                  if a <= addr and addr + n <= a + size:
+                      h.seek(fo + addr - a)
+                      return h.read(n)
+          """
+          open('annotate.py', 'w').write(s[:a] + new + s[b:])
+          PY
+                                        rawu() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -Ev '^(stp|ldp|pacibsp|autibsp|retab|eor x16|tbz x16|brk|mov fp|add fp|sub sp|ret$)' | grep -Ev 'objc_(retain|release|autorelease|claim)|_stub$' | cut -c1-150; }
+          pick() { awk -v k="$1" '/^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$/ {f=($0 ~ k)} f' img.s; }
+          ipsw dyld info "$D" -l < /dev/null 2>/dev/null | grep -oE '/[A-Za-z0-9_./+-]+' | sort -u > all_images.txt
+          findimg() {
+            for f in $(grep -E '^/System/Library/(PrivateFrameworks|Frameworks)/[A-Za-z0-9]+\.framework/[A-Za-z0-9]+$' all_images.txt | grep -iE "$2" | head -200); do
+              ipsw class-dump "$D" $f < /dev/null 2>/dev/null | grep -qE "^@interface $1" && { echo $f; return; }
+            done
+          }
+          {
+            echo "### spot3 ${{ matrix.ios }}"; echo '~~~'
+            TK=$(findimg TLKProminenceView 'TemplateKit')
+            echo "##### TemplateKit=$TK"
+            if [ -n "$TK" ]; then
+              ipsw class-dump "$D" $TK < /dev/null 2>/dev/null | grep -E '^@interface TLK(Prominence|Platter|Background|Visual|Banner|Rounded)' | cut -c1-140
+              ipsw dyld disass "$D" --image $TK < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s
+              pick '(TLKProminenceView|TLKPlatterView|TLKPlatter[A-Za-z]*|TLKBackgroundView|TLKRounded[A-Za-z]*|TLKBanner[A-Za-z]*) ' | rawu | head -c 150000
+            fi
+            SP=$(findimg SPUITextField 'Spotlight|SearchUI')
+            echo "##### SpotlightUI=$SP"
+            if [ -n "$SP" ]; then
+              ipsw class-dump "$D" $SP < /dev/null 2>/dev/null | grep -E '^@interface (SPUI|SPSearch)' | cut -c1-140 | head -80
+              ipsw dyld disass "$D" --image $SP < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s
+              pick '(SPUITextField|SPUISearchHeader|SPUISearchField|SPUIDictationButton|SPUITextFieldClearButton|SPUIUnifiedFieldViewController|SPUISearchViewController) [a-zA-Z:]*(init|layout|Layout|Rect|rect|frame|Frame|Inset|inset|mic|Mic|dictation|Dictation|clear|Clear|font|Font|size|Size|height|Height|placeholder|left|Left|right|Right|text|Text)[A-Za-z:]*' | rawu | head -c 300000
+            fi
+            for CLS in CNContactViewController CNPhotoPickerViewController; do
+              CU=$(findimg "$CLS" 'Contact|Photo')
+              echo "##### $CLS in $CU"
+              if [ -n "$CU" ]; then
+                ipsw class-dump "$D" $CU < /dev/null 2>/dev/null | grep -E '^@interface CN(ContactHeaderEditView|ContactHeaderView|PhotoPicker|ContactViewController|ContactContentEditViewController|ContactPoster|Poster|PosterPicker|VisualIdentity)' | cut -c1-140 | head -60
+                ipsw dyld disass "$D" --image $CU < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s
+                pick '(CNContactHeaderEditView|CNContactViewController|CNContactContentEditViewController|CNContactHeaderPhotoView|CNPhotoPickerViewController|CNContactContentViewController) [a-zA-Z:]*([Pp]hoto|[Pp]oster|[Aa]vatar|[Pp]icker|[Ee]dit[A-Za-z]*Button|[Tt]ap|[Pp]ress|present|Present|visualIdentity|Gallery|gallery)[A-Za-z:]*' | rawu | head -c 200000
+              fi
             done
           } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
