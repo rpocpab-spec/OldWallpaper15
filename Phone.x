@@ -1534,7 +1534,7 @@ static void OWCardTable(UITableView *table) {
         if (first.size.height < 2 || firstCell.hidden) continue;   // скрытая строка постера
         top = MIN(top, first.origin.y);
         bottom = MAX(bottom, CGRectGetMaxY(last));
-        [edges addObject:@(CGRectGetMaxY(last))];
+        if (CGRectGetMaxY(last) - first.origin.y > 2) [edges addObject:@(CGRectGetMaxY(last))];
     }
     if (top == CGFLOAT_MAX) return;
     UIView *fill = [table viewWithTag:kOWCardFillTag];
@@ -1556,6 +1556,7 @@ static void OWCardTable(UITableView *table) {
         if (old.tag == kOWCardLineTag) [old removeFromSuperview];
     CGFloat line = 1.0 / UIScreen.mainScreen.scale;
     for (NSUInteger i = 0; i < edges.count; i++) {
+        if ([edges[i] doubleValue] - top < 4) continue;   // у самого верха плашки линии быть не должно
         CGFloat y = [edges[i] doubleValue] - line;
         UIView *view = [[UIView alloc] initWithFrame:CGRectMake(16, y, table.bounds.size.width - 16, line)];
         view.tag = kOWCardLineTag;
