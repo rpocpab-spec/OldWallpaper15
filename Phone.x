@@ -420,27 +420,6 @@ static BOOL OWHasPosterText(UIView *view, int depth);   // определена 
     %orig;
 }
 %end
-// сама карточка красит панель в белый на время перехода; в 13.4.1 стрелка и название всегда синие
-static BOOL OWIsCardController(UIViewController *controller) {
-    if ([NSStringFromClass(controller.class) hasPrefix:@"CNContact"]) return YES;
-    for (UIViewController *child in controller.childViewControllers)
-        if ([NSStringFromClass(child.class) hasPrefix:@"CNContact"]) return YES;
-    return NO;
-}
-
-%hook UINavigationBar
-- (void)setTintColor:(UIColor *)color {
-    if (OWWhiteColor(color)) {
-        id owner = ((UINavigationBar *)self).delegate;
-        if ([owner isKindOfClass:UINavigationController.class]) {
-            UIViewController *top = ((UINavigationController *)owner).viewControllers.lastObject;
-            if (top && OWIsCardController(top)) color = UIColor.systemBlueColor;
-        }
-    }
-    %orig(color);
-}
-%end
-
 %hook UINavigationController
 - (void)pushViewController:(UIViewController *)controller animated:(BOOL)animated {
     if (OWPosterController(controller)) return;
@@ -1501,6 +1480,27 @@ static void OWCardBack(UIViewController *me) {
     %orig(hides);
 }
 %end
+// сама карточка красит панель в белый на время перехода; в 13.4.1 стрелка и название всегда синие
+static BOOL OWIsCardController(UIViewController *controller) {
+    if ([NSStringFromClass(controller.class) hasPrefix:@"CNContact"]) return YES;
+    for (UIViewController *child in controller.childViewControllers)
+        if ([NSStringFromClass(child.class) hasPrefix:@"CNContact"]) return YES;
+    return NO;
+}
+
+%hook UINavigationBar
+- (void)setTintColor:(UIColor *)color {
+    if (OWWhiteColor(color)) {
+        id owner = ((UINavigationBar *)self).delegate;
+        if ([owner isKindOfClass:UINavigationController.class]) {
+            UIViewController *top = ((UINavigationController *)owner).viewControllers.lastObject;
+            if (top && OWIsCardController(top)) color = UIColor.systemBlueColor;
+        }
+    }
+    %orig(color);
+}
+%end
+
 %hook UINavigationController
 - (void)pushViewController:(UIViewController *)controller animated:(BOOL)animated {
     // при переходе в карточку стрелка и название первые кадры были белыми: красим панель до начала перехода
