@@ -970,19 +970,9 @@ static void OWRecentsBar(UIViewController *controller) {
     if (![controller respondsToSelector:getter]) return;
     UITableView *table = ((UITableView *(*)(id, SEL))objc_msgSend)(controller, getter);
     if (![table isKindOfClass:UITableView.class] || table.numberOfSections < 1 || [table numberOfRowsInSection:0] < 1) return;
+    // линию над первой строкой, которую рисовал твик, убрали: остаётся родная (в нижней части шапки)
     UIView *line = [table viewWithTag:0x0F16];
-    if (!line) {
-        line = [UIView new];
-        line.tag = 0x0F16;
-        line.userInteractionEnabled = NO;
-        [table addSubview:line];
-    }
-    CGFloat height = 1.0 / UIScreen.mainScreen.scale;
-    CGRect frame = CGRectMake(0, [table rectForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]].origin.y,
-                              table.bounds.size.width, height);
-    if (!CGRectEqualToRect(line.frame, frame)) line.frame = frame;
-    if (![line.backgroundColor isEqual:table.separatorColor]) line.backgroundColor = table.separatorColor;
-    if (line != table.subviews.lastObject) [table bringSubviewToFront:line];
+    if (line) [line removeFromSuperview];
 }
 
 %group OWPhoneRecentsBar
