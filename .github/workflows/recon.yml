@@ -6313,6 +6313,23 @@ jobs:
             ipsw class-dump "$D" $f < /dev/null 2>/dev/null | grep -E '^@interface [A-Za-z]*(Block|Action)[A-Za-z]*Cell' | cut -c1-200
           } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### tlk ${{ matrix.ios }}"; echo '~~~'
+            ipsw dyld info "$D" -l < /dev/null 2>/dev/null | grep -iE 'TLK|TextLayout|TouchLink|SearchUI|SearchFoundation' | head -20
+            for f in $(ipsw dyld info "$D" -l < /dev/null 2>/dev/null | grep -oE '/System/Library/[A-Za-z/]*(TLK|TextLayout|TouchLink|SearchUI|Search)[A-Za-z]*\.framework/[A-Za-z]+' | sort -u | head -12); do
+              ipsw class-dump "$D" $f < /dev/null > tlk.h 2>/dev/null
+              if grep -qE '^@interface TLK(Label|SectionHeaderView|TextButton)' tlk.h; then
+                echo "##### image $f"
+                for c in TLKLabel TLKSectionHeaderView TLKTextButton; do
+                  awk -v c="$c" '$0 ~ "^@interface "c" " || $0 ~ "^@interface "c"$" {g=1} g {print} /^@end/ {if (g) exit}' tlk.h | cut -c1-200 | head -60
+                done
+                ipsw dyld disass "$D" --image $f < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s
+                echo "##### bodies"
+                pick '[-+]\[(TLKSectionHeaderView [a-zA-Z:]*|TLKTextButton (init[A-Za-z:]*|setup[A-Za-z:]*|[a-zA-Z]*[Ff]ont[A-Za-z:]*|[a-zA-Z]*Color[A-Za-z:]*|update[A-Za-z:]*)|TLKLabel (init[A-Za-z:]*|setup[A-Za-z:]*|[a-zA-Z]*[Ff]ont[A-Za-z:]*|[a-zA-Z]*Color[A-Za-z:]*|setStyle:|setIsSectionHeader[A-Za-z:]*)|TLKFont[A-Za-z]* [a-zA-Z:]*|TLKColor[A-Za-z]* [a-zA-Z:]*)\]' | rawu | head -c 120000
+              fi
+            done
+          } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
 
       - name: ifaces
