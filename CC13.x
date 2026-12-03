@@ -1155,12 +1155,16 @@ static void CCSlide(UIView *view, UIView *host, CGRect window, CGFloat from, CGF
     self.routeLabel.frame = CCCardRect(card, 87.5, 32, 150, 16);
     self.titleLabel.frame = CCCardRect(card, 87.5, 47, 150, 22);
 
-    // 36 pt is the size of the firmware package.
-    CGFloat d = self.airGlyph ? 36 : 34 * k;
+    // кнопка как была: 34 * k; рисунок из прошивки 36 pt, поэтому сжимается вместе с кнопкой
+    CGFloat d = 34 * k;
     CGRect circle = CCCardRect(card, 274.5, 48.5, 0, 0);
     self.airPlay.frame = CGRectMake(circle.origin.x - d / 2, circle.origin.y - d / 2, d, d);
     self.airPlay.layer.cornerRadius = d / 2;
-    if (self.airGlyph) self.airGlyph.center = CGPointMake(d / 2, d / 2);
+    if (self.airGlyph) {
+        self.airGlyph.transform = CGAffineTransformIdentity;
+        self.airGlyph.center = CGPointMake(d / 2, d / 2);
+        self.airGlyph.transform = CGAffineTransformMakeScale(d / 36, d / 36);
+    }
     else [self.airPlay setImage:CCScaled(CCAirPlayImage(), k) forState:UIControlStateNormal];
 
     CGFloat knob = round(25 * k);
