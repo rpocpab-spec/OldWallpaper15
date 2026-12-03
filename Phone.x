@@ -1430,6 +1430,12 @@ static void OWCardShowBackViews(UIView *view, CGFloat limit, int depth) {
 static void OWCardShowBack(UIViewController *me) {
     UINavigationController *nav = me.navigationController;
     if (!nav || nav.viewControllers.count < 2 || me.isEditing) return;
+    // во время перехода (в том числе жеста «назад») название стрелки плавно перетекает само: принудительная
+    // прозрачность ломала это — на кадр оставалось «ups» или просто «<»
+    if (nav.transitionCoordinator || me.transitionCoordinator || me.parentViewController.transitionCoordinator || nav.topViewController != me) {
+        if (nav.topViewController != me && nav.topViewController != me.parentViewController) return;
+        if (nav.transitionCoordinator || me.transitionCoordinator) return;
+    }
     UINavigationBar *bar = nav.navigationBar;
     OWCardShowBackViews(bar, bar.bounds.size.width * 0.45, 6);
 }
