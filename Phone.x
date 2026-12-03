@@ -1358,6 +1358,74 @@ static void OWCardBack(UIViewController *me) {
     %orig;
     OWCardBack((UIViewController *)self);
 }
+// стрелка с названием пропадает и появляется заново, когда шапка при прокрутке меняет состояние панели:
+// возвращаем её после каждой раскладки
+- (void)viewDidLayoutSubviews {
+    %orig;
+    OWCardBack((UIViewController *)self);
+}
+%end
+%end
+
+// Плашка карточки как в 13.4.1: серая заливка и на всю ширину линии по краям секций (по умолчанию iOS 17 оставляет
+// между секциями чёрные промежутки без линий)
+static const NSInteger kOWCardFillTag = 0x0F19;
+static const NSInteger kOWCardLineTag = 0x0F1A;
+
+static BOOL OWInCard(UIView *view) {
+    UIResponder *up = view.nextResponder;
+    for (int guard = 0; up && guard < 12; up = up.nextResponder, guard++)
+        if ([up isKindOfClass:UIViewController.class] && [NSStringFromClass(up.class) hasPrefix:@"CNContact"]) return YES;
+    return NO;
+}
+
+static void OWCardTable(UITableView *table) {
+    if (table.bounds.size.width < 100 || !OWInCard(table) || table.numberOfSections < 1) return;
+    CGFloat top = CGFLOAT_MAX, bottom = 0;
+    NSMutableArray *edges = [NSMutableArray array];
+    for (NSInteger s = 0; s < table.numberOfSections; s++) {
+        NSInteger rows = [table numberOfRowsInSection:s];
+        if (rows < 1) continue;
+        CGRect first = [table rectForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:s]];
+        CGRect last = [table rectForRowAtIndexPath:[NSIndexPath indexPathForRow:rows - 1 inSection:s]];
+        top = MIN(top, first.origin.y);
+        bottom = MAX(bottom, CGRectGetMaxY(last));
+        [edges addObject:@(first.origin.y)];
+        [edges addObject:@(CGRectGetMaxY(last))];
+    }
+    if (top == CGFLOAT_MAX) return;
+    UIView *fill = [table viewWithTag:kOWCardFillTag];
+    if (!fill) {
+        fill = [UIView new];
+        fill.tag = kOWCardFillTag;
+        fill.userInteractionEnabled = NO;
+        [table insertSubview:fill atIndex:0];
+    }
+    UIColor *gray = UIColor.secondarySystemGroupedBackgroundColor;
+    if (![fill.backgroundColor isEqual:gray]) fill.backgroundColor = gray;
+    CGFloat height = MAX(bottom, table.contentSize.height) - top + 1500;
+    CGRect frame = CGRectMake(0, top, table.bounds.size.width, height);
+    if (!CGRectEqualToRect(fill.frame, frame)) fill.frame = frame;
+    if (table.subviews.firstObject != fill) [table sendSubviewToBack:fill];
+    for (UIView *old in [table.subviews copy])
+        if (old.tag == kOWCardLineTag) [old removeFromSuperview];
+    CGFloat line = 1.0 / UIScreen.mainScreen.scale;
+    for (NSUInteger i = 0; i < edges.count; i++) {
+        CGFloat y = [edges[i] doubleValue] - (i % 2 ? line : 0);
+        UIView *view = [[UIView alloc] initWithFrame:CGRectMake(0, y, table.bounds.size.width, line)];
+        view.tag = kOWCardLineTag;
+        view.userInteractionEnabled = NO;
+        view.backgroundColor = table.separatorColor ?: UIColor.separatorColor;
+        [table addSubview:view];
+    }
+}
+
+%group OWCardTable
+%hook UITableView
+- (void)layoutSubviews {
+    %orig;
+    OWCardTable((UITableView *)self);
+}
 %end
 %end
 
@@ -1447,7 +1515,7 @@ static BOOL OWHasPosterText(UIView *view, int depth) {
     if (NSClassFromString(@"CNContactViewController") && NSClassFromString(@"CNContactHeaderEditView")) %init(OWPhonePlatter);
     %init(OWPhonePosterRow);
     if (NSClassFromString(@"_UIButtonBarButton")) %init(OWPhonePlatterImages);
-    if (NSClassFromString(@"CNContactViewController")) %init(OWPhoneCardBack);
+    if (NSClassFromString(@"CNContactViewController")) { %init(OWPhoneCardBack); %init(OWCardTable); }
     if (NSClassFromString(@"CNCardSharedProfileCell")) %init(OWPhoneProfileCell);
     %init(OWPhoneStrings);
     if (NSClassFromString(@"CNAccountsAndGroupsViewController")) %init(OWPhoneGroups);
