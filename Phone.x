@@ -420,6 +420,27 @@ static BOOL OWHasPosterText(UIView *view, int depth);   // определена 
     %orig;
 }
 %end
+// сама карточка красит панель в белый на время перехода; в 13.4.1 стрелка и название всегда синие
+static BOOL OWIsCardController(UIViewController *controller) {
+    if ([NSStringFromClass(controller.class) hasPrefix:@"CNContact"]) return YES;
+    for (UIViewController *child in controller.childViewControllers)
+        if ([NSStringFromClass(child.class) hasPrefix:@"CNContact"]) return YES;
+    return NO;
+}
+
+%hook UINavigationBar
+- (void)setTintColor:(UIColor *)color {
+    if (OWWhiteColor(color)) {
+        id owner = ((UINavigationBar *)self).delegate;
+        if ([owner isKindOfClass:UINavigationController.class]) {
+            UIViewController *top = ((UINavigationController *)owner).viewControllers.lastObject;
+            if (top && OWIsCardController(top)) color = UIColor.systemBlueColor;
+        }
+    }
+    %orig(color);
+}
+%end
+
 %hook UINavigationController
 - (void)pushViewController:(UIViewController *)controller animated:(BOOL)animated {
     if (OWPosterController(controller)) return;
@@ -1487,6 +1508,16 @@ static void OWCardBack(UIViewController *me) {
     for (UIViewController *child in controller.childViewControllers)
         if ([NSStringFromClass(child.class) hasPrefix:@"CNContact"]) card = YES;
     if (card) {
+        // название на стрелке «назад» задаём до начала перехода: если менять его уже во время перехода,
+        // подпись на два кадра пропадала (оставалась одна «<»)
+        UIViewController *previous = ((UINavigationController *)self).topViewController;
+        if (previous) {
+            UINavigationItem *back = previous.navigationItem;
+            if (back.backButtonDisplayMode != UINavigationItemBackButtonDisplayModeDefault)
+                back.backButtonDisplayMode = UINavigationItemBackButtonDisplayModeDefault;
+            NSString *title = back.title.length ? back.title : previous.title;
+            if (title.length && ![back.backButtonTitle isEqualToString:title]) back.backButtonTitle = title;
+        }
         UINavigationBar *bar = ((UINavigationController *)self).navigationBar;
         if (![bar.tintColor isEqual:UIColor.systemBlueColor]) bar.tintColor = UIColor.systemBlueColor;
         UINavigationBarAppearance *look = bar.standardAppearance;
