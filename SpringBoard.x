@@ -1141,6 +1141,50 @@ static void OWCoverPage(UIView *effect) {
 // Вытягивание поиска вниз. В 13.4.1 (и в iOS 12) плашка поиска доходит до высоты шапки (94 pt, SBSearchGesture
 // searchHeaderHeight) и дальше не идёт, сколько ни тяни. В iOS 17 прогресс продолжает расти, плашка тянется
 // следом, а сверху нарастает размытие экрана. Ограничиваем прогресс единицей.
+// Фон поиска как в 13.4.1: SBSearchBackdropView берёт рецепт 14 (SpotlightBackground), а он
+// ведёт на CoreMaterial/knowledgeBackground — один и тот же в светлой и тёмной теме.
+// Значения из прошивки 13.4.1: размытие 30, насыщенность 1.25, яркость 0.37 {0, 0.13, 0.13, 0}
+@interface NSObject (OWSearchMat)
++ (id)materialViewWithRecipeNamed:(NSString *)name inBundle:(NSBundle *)bundle configuration:(long)configuration;
+@end
+
+static NSBundle *OWSearchMaterialBundle(void) {
+    static NSBundle *bundle;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSString *dir = @"/var/jb/Library/OldWallpaper15/Materials";
+        [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+        NSDictionary *recipe = @{
+            @"baseMaterial": @{@"materialFiltering": @{
+                @"blurAtEnd": @1,
+                @"blurRadius": @30,
+                @"luminanceAmount": @0.37,
+                @"luminanceValues": @[@0, @0.13, @0.13, @0],
+                @"saturation": @1.25,
+            }},
+            @"materialSettingsVersion": @2,
+        };
+        [recipe writeToFile:[dir stringByAppendingPathComponent:@"owSearchBackdrop.materialrecipe"] atomically:YES];
+        [@{@"CFBundleIdentifier": @"com.local.backto13.materials", @"CFBundleName": @"Materials"}
+            writeToFile:[dir stringByAppendingPathComponent:@"Info.plist"] atomically:YES];
+        bundle = [NSBundle bundleWithPath:dir];
+    });
+    return bundle;
+}
+
+%group OWSearchMaterial
+%hook SBSearchBackdropView
+- (id)_materialViewForStyle:(long)style {
+    id original = %orig;
+    NSBundle *bundle = OWSearchMaterialBundle();
+    Class cls = NSClassFromString(@"MTMaterialView");
+    if (!bundle || ![(id)cls respondsToSelector:@selector(materialViewWithRecipeNamed:inBundle:configuration:)]) return original;
+    id view = [(id)cls materialViewWithRecipeNamed:@"owSearchBackdrop" inBundle:bundle configuration:1];
+    return view ?: original;
+}
+%end
+%end
+
 %group OWPullDown
 // Смещение плашки при вытягивании в iOS 17 берётся не только из прогресса: пока идёт показ, SBRootFolderView
 // читает presentationOffset у searchPresenter (он следует за пальцем без предела). Ограничиваем его расстоянием до
@@ -1234,7 +1278,10 @@ static void OWPullClamp(UIView *root) {
 %ctor {
     if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) return;
     %init(OWSpringBoard);
-    dispatch_async(dispatch_get_main_queue(), ^{ %init(OWPullDown); });
+    dispatch_async(dispatch_get_main_queue(), ^{
+        %init(OWPullDown);
+        if (NSClassFromString(@"SBSearchBackdropView")) %init(OWSearchMaterial);
+    });
     // после загрузки всех твиков: этот перехват должен оказаться поверх чужого
     dispatch_async(dispatch_get_main_queue(), ^{ %init(OWListInset); });
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, OWChanged,
