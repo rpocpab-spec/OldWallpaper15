@@ -1109,11 +1109,18 @@ static void OWRecentsItems(UIViewController *controller, BOOL editing) {
 %end
 %end
 
+// Градиент постера занимает большую часть шапки; узкий градиент у нижнего края шапки — это плавный переход
+// между шапкой и прокручиваемым списком, он нужен и в 13.4.1, поэтому его не трогаем
+static BOOL OWIsFadeStrip(UIView *sub, UIView *root) {
+    return root.bounds.size.height > 0 && sub.bounds.size.height < root.bounds.size.height * 0.5;
+}
+
 static BOOL OWHideHeaderPart(UIView *view, int depth) {
     BOOL hid = NO;
     for (UIView *sub in view.subviews) {
         NSString *name = NSStringFromClass(sub.class);
-        if (!sub.hidden && ([name containsString:@"Poster"] || [name containsString:@"Gradient"] || [name containsString:@"Sensitive"])) {
+        BOOL gradientOnly = [name containsString:@"Gradient"] && ![name containsString:@"Poster"] && ![name containsString:@"Sensitive"];
+        if (!sub.hidden && !(gradientOnly && OWIsFadeStrip(sub, view)) && ([name containsString:@"Poster"] || [name containsString:@"Gradient"] || [name containsString:@"Sensitive"])) {
             sub.hidden = YES;
             hid = YES;
         } else if (depth > 0 && OWHideHeaderPart(sub, depth - 1)) hid = YES;
@@ -1203,7 +1210,7 @@ static BOOL OWInContactHeader(UIView *view) {
         }
     }
     for (CALayer *layer in me.layer.sublayers)
-        if ([layer isKindOfClass:CAGradientLayer.class] && !layer.hidden) { layer.hidden = YES; hid = YES; }
+        if ([layer isKindOfClass:CAGradientLayer.class] && !layer.hidden && layer.bounds.size.height >= me.bounds.size.height * 0.5) { layer.hidden = YES; hid = YES; }
     if (![me.backgroundColor isEqual:UIColor.systemBackgroundColor]) { me.backgroundColor = UIColor.systemBackgroundColor; hid = YES; }
     OWFixHeaderText(me, 6);
     if (hid) OWPhoneMark(OWPhoneHeader);
