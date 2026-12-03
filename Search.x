@@ -405,6 +405,15 @@ static void OWHeaderRestyle(UIView *header) {
         changed = YES;
     }
     if (OWHeaderFontWalk(header, font, 6)) changed = YES;
+    // основной цвет TemplateKit на тёмном размытом фоне (TLKVibrantDarkAppearance primaryColor): светлый, около 90% белого
+    if ([title respondsToSelector:NSSelectorFromString(@"setTextColor:")]) {
+        UIColor *light = [UIColor colorWithWhite:229.0 / 255.0 alpha:1];
+        id current = OWHeaderGet(title, @"textColor");
+        if (![current isEqual:light]) {
+            ((void (*)(id, SEL, UIColor *))objc_msgSend)(title, NSSelectorFromString(@"setTextColor:"), light);
+            changed = YES;
+        }
+    }
     if (!changed) return;
     OWSearchMark(OWSearchHeaderRestyled);
     OWHeaderInsets(title, 19.5, 8);
@@ -445,6 +454,8 @@ static void OWHeaderRestyle(UIView *header) {
 // В iOS 17.4.1 для обычного телефона (без плавающего окна и нижнего поля) этих сдвигов нет.
 static BOOL OWFieldPlain(void) {
     if ([UIApplication.sharedApplication userInterfaceLayoutDirection] == UIUserInterfaceLayoutDirectionRightToLeft) return NO;
+    // поле перенесено наверх, как в 13.4.1: метрики 13.4.1 нужны именно ему
+    if (sSearchTop) return YES;
     Class defaults = NSClassFromString(@"SPUIDefaults");
     for (NSString *name in @[@"enableFloatingWindow", @"bottomSearchFieldEnabled"]) {
         SEL selector = NSSelectorFromString(name);
