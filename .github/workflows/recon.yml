@@ -6541,7 +6541,7 @@ jobs:
           true
 
       - name: tlk2
-        if: always()
+        if: false
         run: |
           set +e; set -u
           cd w; . ./lib.sh
@@ -6584,6 +6584,57 @@ jobs:
                 *TemplateKit) pick '(TLKVibrantDarkAppearance|TLKVibrantLightAppearance|TLKDarkAppearance|TLKLightAppearance|TLKAppearance|TLKLabel|TLKTextButton|TLKSectionHeaderView) (primaryColor|secondaryColor|tertiaryColor|bezelColor|[a-zA-Z]*Color|init[A-Za-z:]*|setup[A-Za-z:]*|set[A-Za-z]*[Ff]ont:|set[A-Za-z]*Color:|updateColors|updateFont|appearanceDidChange|setAppearance:)' | rawu | head -c 300000;;
                 *) pick '(RecentsViewController|RecentsTableViewCell|RecentsController|TPRecentsCell|TPFavoritesEntryCell|TPFavoritesViewController|MPRecentsTableViewCell|MPVoicemail[A-Za-z]*Cell|VoicemailTableViewCell|MPVoicemailPlayer[A-Za-z]*|PHRecents[A-Za-z]*|PHVoicemail[A-Za-z]*|PHFavorites[A-Za-z]*|PHBottomBar[A-Za-z]*|TPNumberPad[A-Za-z]*Cell) (layoutSubviews|init[A-Za-z:]*|[a-zA-Z]*[Ff]ont[A-Za-z:]*|[a-zA-Z]*[Cc]olor[A-Za-z:]*|update[A-Za-z:]*|configure[A-Za-z:]*|setup[A-Za-z:]*|tableView:[A-Za-z:]*|[a-zA-Z]*Inset[A-Za-z:]*|[a-zA-Z]*[Hh]eight[A-Za-z:]*)' | rawu | head -c 250000;;
               esac
+            done
+          } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
+          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          true
+
+      - name: spot2
+        if: always()
+        run: |
+          set +e; set -u
+          cd w; . ./lib.sh
+          python3 - <<'PY'
+          s = open('annotate.py').read()
+          a = s.index("f = open(sys.argv[1], 'rb')")
+          b = s.index("def sext")
+          new = """import glob
+          maps = []
+          for path in sorted(glob.glob(sys.argv[1] + '*')):
+              if path.endswith(('.map', '.symbols', '.atlas')):
+                  continue
+              h = open(path, 'rb')
+              head = h.read(32)
+              if not head.startswith(b'dyld_v1'):
+                  continue
+              off, count = struct.unpack_from('<II', head, 16)
+              h.seek(off)
+              for _ in range(count):
+                  a, size, fo = struct.unpack('<QQQ', h.read(24))
+                  h.read(8)
+                  maps.append((a, size, fo, h))
+          def read(addr, n):
+              for a, size, fo, h in maps:
+                  if a <= addr and addr + n <= a + size:
+                      h.seek(fo + addr - a)
+                      return h.read(n)
+          """
+          open('annotate.py', 'w').write(s[:a] + new + s[b:])
+          PY
+                              rawu() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | sed -E 's/\t/ /g' | grep -Ev '^(stp|ldp|pacibsp|autibsp|retab|eor x16|tbz x16|brk|mov fp|add fp|sub sp|ret$)' | grep -Ev 'objc_(retain|release|autorelease|claim)|_stub$' | cut -c1-150; }
+          pick() { awk -v k="$1" '/^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$/ {f=($0 ~ k)} f' img.s; }
+          {
+            echo "### spot2 ${{ matrix.ios }}"; echo '~~~'
+            for f in /System/Library/PrivateFrameworks/SearchUI.framework/SearchUI /System/Library/PrivateFrameworks/SpotlightUI.framework/SpotlightUI /System/Library/PrivateFrameworks/SpotlightUIInternal.framework/SpotlightUIInternal; do
+              echo "##### IMAGE $f"
+              ipsw class-dump "$D" $f < /dev/null > cd.h 2>/dev/null
+              grep -E '^@interface' cd.h | grep -iE 'Platter|Header|AppIcon|Icon|Section|Background|Grid|Chevron|Disclosure|TextField|SearchHeader|Dictation|Mic|Button' | cut -c1-140 | head -120
+              ipsw dyld disass "$D" --image $f < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s
+              wc -l img.s
+              echo "##### BODIES SearchUI headers/platters/icons"
+              pick '(SearchUITableHeaderView|SearchUITableHeaderViewShared|SearchUIHeaderView|SearchUIPlatterView|SearchUIPlatter[A-Za-z]*|SearchUIAppIcon[A-Za-z]*|SearchUIIconView[A-Za-z]*|SearchUIAppIconsView[A-Za-z]*|SearchUIAppIconCollection[A-Za-z]*|SearchUITableViewCell|SearchUIBackgroundColorManager|SearchUIResultTableViewController|SearchUICardSectionTableViewCell|SearchUIRowModel[A-Za-z]*|SearchUIUtilities|SearchUIAutoLayout|SearchUIConstants[A-Za-z]*) [a-zA-Z:]*(init|layout|Layout|setup|corner|Corner|radius|Radius|chevron|Chevron|arrow|Arrow|expand|Expand|toggle|Toggle|rotat|Rotat|transform|Transform|animat|Animat|inset|Inset|spacing|Spacing|margin|Margin|padding|Padding|font|Font|color|Color|button|Button|update|Update|size|Size|width|Width|height|Height|column|Column|row|Row|mask|Mask|clip|Clip|platter|Platter)[A-Za-z:]*' | rawu | head -c 420000
+              echo "##### BODIES SpotlightUI field/header"
+              pick '(SPUITextField|SPUISearchHeader|SPUISearchField|SPUIUnifiedFieldViewController|SPUIDefaults|SPUISearchViewController|SPUIHeaderBlurView|SPUIDictationButton|SPUITextFieldClearButton) [a-zA-Z:]*(init|layout|Layout|rect|Rect|frame|Frame|inset|Inset|mic|Mic|dictation|Dictation|clear|Clear|button|Button|font|Font|color|Color|size|Size|width|Width|height|Height|placeholder|Placeholder|icon|Icon|glass|Glass|left|Left|right|Right|edit|Edit|text|Text|cancel|Cancel|background|Background|corner|Corner)[A-Za-z:]*' | rawu | head -c 320000
             done
           } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
