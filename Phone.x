@@ -1095,7 +1095,7 @@ static void OWRecentsItems(UIViewController *controller, BOOL editing) {
 // (в 17.4.1 это -[CNContactHeaderEditView editAvatar])
 - (void)presentPosterAndAvatarEditorWithMode:(long long)mode isEditing:(BOOL)editing {
     SEL avatar = NSSelectorFromString(@"editAvatar");
-    if ([self respondsToSelector:avatar]) {
+    if ([(id)self respondsToSelector:avatar]) {
         OWPhoneMark(OWPhonePoster);
         ((void (*)(id, SEL))objc_msgSend)(self, avatar);
         return;
@@ -1104,7 +1104,7 @@ static void OWRecentsItems(UIViewController *controller, BOOL editing) {
 }
 - (void)editPoster {
     SEL avatar = NSSelectorFromString(@"editAvatar");
-    if ([self respondsToSelector:avatar]) ((void (*)(id, SEL))objc_msgSend)(self, avatar);
+    if ([(id)self respondsToSelector:avatar]) ((void (*)(id, SEL))objc_msgSend)(self, avatar);
 }
 %end
 %end
