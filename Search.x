@@ -535,19 +535,39 @@ static UICollectionViewLayoutAttributes *OWInsetAttributes(UICollectionViewLayou
     return copy;
 }
 
+// Заголовок секции в 13.4.1 лежит на всю ширину экрана: SearchUITableHeaderView containerView:willMeasureArrangedSubviewsFit...
+// ставит ему отступы standardTableCellContentInset (16) + 0,5, то есть текст стоит в 16,5 pt от края экрана.
+// Плашка отступает на 8 pt, заголовок — нет.
+static UICollectionViewLayoutAttributes *OWFullWidthHeader(UICollectionViewLayoutAttributes *attributes, UICollectionView *view) {
+    if (!attributes || !view || attributes.representedElementCategory != UICollectionElementCategorySupplementaryView) return attributes;
+    CGFloat width = view.bounds.size.width;
+    if (width < 100) return attributes;
+    CGRect frame = attributes.frame;
+    if (frame.size.width < width * 0.7) return attributes;
+    if (fabs(frame.origin.x) < 0.5 && fabs(frame.size.width - width) < 0.5) return attributes;
+    UICollectionViewLayoutAttributes *copy = [attributes copy];
+    frame.origin.x = 0;
+    frame.size.width = width;
+    copy.frame = frame;
+    return copy;
+}
+
 %group OWSearchInset
 %hook SearchUICollectionViewLayout
 - (UICollectionViewLayoutAttributes *)layoutAttributesForItemAtIndexPath:(NSIndexPath *)path {
     return OWInsetAttributes(%orig, ((UICollectionViewLayout *)self).collectionView);
 }
 - (UICollectionViewLayoutAttributes *)layoutAttributesForSupplementaryViewOfKind:(NSString *)kind atIndexPath:(NSIndexPath *)path {
-    return OWInsetAttributes(%orig, ((UICollectionViewLayout *)self).collectionView);
+    return OWFullWidthHeader(%orig, ((UICollectionViewLayout *)self).collectionView);
 }
 - (NSArray *)layoutAttributesForElementsInRect:(CGRect)rect {
     NSArray *original = %orig;
     UICollectionView *view = ((UICollectionViewLayout *)self).collectionView;
     NSMutableArray *result = [NSMutableArray arrayWithCapacity:original.count];
-    for (UICollectionViewLayoutAttributes *attributes in original) [result addObject:OWInsetAttributes(attributes, view)];
+    for (UICollectionViewLayoutAttributes *attributes in original) {
+        BOOL header = attributes.representedElementCategory == UICollectionElementCategorySupplementaryView;
+        [result addObject:header ? OWFullWidthHeader(attributes, view) : OWInsetAttributes(attributes, view)];
+    }
     return result;
 }
 %end
