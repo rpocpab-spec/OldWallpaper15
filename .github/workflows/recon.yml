@@ -36,7 +36,9 @@ jobs:
             echo "##### all PH classes"
             grep -E '^@interface' ics.h | cut -c1-120 | head -400
             echo "##### methods of incoming/answer/slider/info classes"
-            awk '/^@interface /{c=$2; f=(c ~ /(Incoming|Answer|Slid|Remind|Decline|Accept|InfoButton|Info[A-Z]|BottomBar|ActionButton|ContactsButton|ContactPick|Ringing|CallDisplay|LockScreen|Unlock)/)} f&&(/^@interface /||/^- /||/^\+ /)' ics.h | cut -c1-150 | head -700
+            awk '/^@interface /{c=$2; f=(c ~ /^(PHAudioCallViewController|PHCallViewController|PHBottomBar|PHCallParticipantsView|PHInCallRootViewController|PHAudioCallControlsViewController|PHSlidingButton|PHDeclineWithMessageController|ICSCallDisplayStyleManager|PHBottomBarButton)$/)} f{print} /^@end/{f=0}' ics.h | cut -c1-170 | head -900
+            echo "##### binary selector strings"
+            strings -a apps/InCallService | grep -iE '(contact|info|incoming|slide|remind|decline|accept|answer|bottombar)' | grep -E '^[a-zA-Z_:]{5,70}$' | sort -u | head -500
             echo "##### contacts/info selectors"
             grep -nE '^- .*([cC]ontactsButton|showContacts|presentContacts|infoButton|[sS]howInfo|contactInfo|CNContact|[pP]ickContact)' ics.h | cut -c1-170 | head -80
             echo "##### localized strings"
