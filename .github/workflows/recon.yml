@@ -6304,11 +6304,11 @@ jobs:
             f=/System/Library/Frameworks/ContactsUI.framework/ContactsUI
             ipsw dyld disass "$D" --image $f < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s
             echo "##### disabled/quick action colours"
-            pick '(\+\[CNActionView (contentColor|borderColor|colorBy)[A-Za-z:]*|\+\[CNUIColorRepository [A-Za-z]*(quickAction|QuickAction)[A-Za-z]*)' | rawu | head -c 60000
+            pick '(CNActionView (contentColor|borderColor|colorBy)[A-Za-z:]*|CNUIColorRepository [A-Za-z]*(quickAction|QuickAction)[A-Za-z]*)' | rawu | head -c 60000
             echo "##### CNContactStyle colours"
-            pick '[-+]\[CNContactStyle [a-zA-Z]*Color\]' | rawu | head -c 120000
+            pick 'CNContactStyle [a-zA-Z]*Color' | rawu | head -c 120000
             echo "##### block / destructive cells"
-            pick '[-+]\[[A-Za-z]*Block[A-Za-z]* (init[A-Za-z:]*|configure[A-Za-z:]*|setup[A-Za-z:]*|update[A-Za-z:]*|layoutSubviews|tintColor|textColor|titleColor)\]' | rawu | head -c 60000
+            pick '[-+]\[[A-Za-z]*Block[A-Za-z]* (init[A-Za-z:]*|configure[A-Za-z:]*|setup[A-Za-z:]*|update[A-Za-z:]*|layoutSubviews|tintColor|textColor|titleColor)' | rawu | head -c 60000
             echo "##### list of Block classes"
             ipsw class-dump "$D" $f < /dev/null 2>/dev/null | grep -E '^@interface [A-Za-z]*(Block|Action)[A-Za-z]*Cell' | cut -c1-200
           } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
@@ -6325,7 +6325,7 @@ jobs:
                 done
                 ipsw dyld disass "$D" --image $f < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s
                 echo "##### bodies"
-                pick '[-+]\[(TLKSectionHeaderView [a-zA-Z:]*|TLKTextButton (init[A-Za-z:]*|setup[A-Za-z:]*|[a-zA-Z]*[Ff]ont[A-Za-z:]*|[a-zA-Z]*Color[A-Za-z:]*|update[A-Za-z:]*)|TLKLabel (init[A-Za-z:]*|setup[A-Za-z:]*|[a-zA-Z]*[Ff]ont[A-Za-z:]*|[a-zA-Z]*Color[A-Za-z:]*|setStyle:|setIsSectionHeader[A-Za-z:]*)|TLKFont[A-Za-z]* [a-zA-Z:]*|TLKColor[A-Za-z]* [a-zA-Z:]*)\]' | rawu | head -c 120000
+                pick '(TLKSectionHeaderView [a-zA-Z:]*|TLKTextButton (init[A-Za-z:]*|setup[A-Za-z:]*|[a-zA-Z]*[Ff]ont[A-Za-z:]*|[a-zA-Z]*Color[A-Za-z:]*|update[A-Za-z:]*)|TLKLabel (init[A-Za-z:]*|setup[A-Za-z:]*|[a-zA-Z]*[Ff]ont[A-Za-z:]*|[a-zA-Z]*Color[A-Za-z:]*|setStyle:|setIsSectionHeader[A-Za-z:]*)|TLKFont[A-Za-z]* [a-zA-Z:]*|TLKColor[A-Za-z]* [a-zA-Z:]*)' | rawu | head -c 120000
               fi
             done
           } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
@@ -6334,7 +6334,7 @@ jobs:
             echo "### spotlightinset ${{ matrix.ios }}"; echo '~~~'
             f=/System/Library/PrivateFrameworks/SearchUI.framework/SearchUI
             ipsw dyld disass "$D" --image $f < /dev/null 2>/dev/null | python3 annotate.py "$D" > img.s
-            pick '[-+]\[(SearchUIResultTableViewController (init[A-Za-z:]*|viewDidLoad|viewWillLayoutSubviews|viewDidLayoutSubviews|loadView|setShouldUseInsetRoundedSections:|shouldUseInsetRoundedSections|[a-zA-Z]*[Ii]nset[A-Za-z:]*|[a-zA-Z]*[Mm]argin[A-Za-z:]*|tableView:(willDisplayCell|willDisplayHeaderView|heightForHeaderInSection|viewForHeaderInSection|heightForFooterInSection|viewForFooterInSection)[A-Za-z:]*)|SearchUITableViewCell (init[A-Za-z:]*|layoutSubviews|setFrame:|[a-zA-Z]*[Ii]nset[A-Za-z:]*|[a-zA-Z]*[Mm]argin[A-Za-z:]*|[a-zA-Z]*[Rr]ounded[A-Za-z:]*|[a-zA-Z]*[Cc]orner[A-Za-z:]*|updateBackground[A-Za-z:]*|setBackgroundView:)|SearchUITableViewController [a-zA-Z:]*|SearchUIUtilities [a-zA-Z]*([Ii]nset|[Mm]argin|[Pp]latter|[Rr]ounded|[Cc]orner)[A-Za-z:]*|SearchUITableHeaderView (layoutSubviews|setUsesInsetRoundedSections:|layoutMargins|[a-zA-Z]*[Mm]argin[A-Za-z:]*))\]' | rawu | head -c 250000
+            pick '(SearchUIResultTableViewController (init[A-Za-z:]*|viewDidLoad|viewWillLayoutSubviews|viewDidLayoutSubviews|loadView|setShouldUseInsetRoundedSections:|shouldUseInsetRoundedSections|[a-zA-Z]*[Ii]nset[A-Za-z:]*|[a-zA-Z]*[Mm]argin[A-Za-z:]*|tableView:(willDisplayCell|willDisplayHeaderView|heightForHeaderInSection|viewForHeaderInSection|heightForFooterInSection|viewForFooterInSection)[A-Za-z:]*)|SearchUITableViewCell (init[A-Za-z:]*|layoutSubviews|setFrame:|[a-zA-Z]*[Ii]nset[A-Za-z:]*|[a-zA-Z]*[Mm]argin[A-Za-z:]*|[a-zA-Z]*[Rr]ounded[A-Za-z:]*|[a-zA-Z]*[Cc]orner[A-Za-z:]*|updateBackground[A-Za-z:]*|setBackgroundView:)|SearchUITableViewController [a-zA-Z:]*|SearchUIUtilities [a-zA-Z]*([Ii]nset|[Mm]argin|[Pp]latter|[Rr]ounded|[Cc]orner)[A-Za-z:]*|SearchUITableHeaderView (layoutSubviews|setUsesInsetRoundedSections:|layoutMargins|[a-zA-Z]*[Mm]argin[A-Za-z:]*))' | rawu | head -c 250000
           } | head -c 400000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
@@ -6380,7 +6380,7 @@ jobs:
             echo "##### font map"
             awk '/^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$/ {fn=$0} /__got\._UIFont(TextStyle|Weight)|UIFontWeight|preferredFontForTextStyle|systemFontOfSize|boldSystemFont/ {sub(/^.*; /,""); print fn " -> " $0}' img.s | grep -E 'CN(Property|Labeled|ContactContent|ContactView|ContactHeader|ContactStyle|Contact[A-Za-z]*Cell|Action)' | sort -u | head -600
             echo "##### bodies"
-            pick '[-+]\[(CNPropertyCell|CNPropertySimpleCell|CNPropertyGroupItem|CNPropertyNotesCell|CNPropertyPhoneNumberCell|CNPropertyTransportCell|CNPropertySimpleTransportCell|CNPropertyBaseCell|CNLabeledCell|CNContactContentViewController|CNContactContentDisplayViewController|CNContactContentEditViewController|CNContactContentUnitaryViewController|CNContactView|CNContactStyle|CNPropertyEditingCell|CNContactNameEditingCell|CNContactPhotoEditingCell|CNContactHeaderEditView|CNPropertyPlaceholderCell|CNContactActionsController|CNContactAddRemoveCell|CNActionCell|CNContactActionCell|CNContactNavigationController)[A-Za-z]* (layoutSubviews|init[A-Za-z:]*|update[A-Za-z:]*|configure[A-Za-z:]*|setup[A-Za-z:]*|_?apply[A-Za-z:]*|[a-zA-Z]*[Ff]ont[A-Za-z:]*|[a-zA-Z]*[Cc]olor[A-Za-z:]*|[a-zA-Z]*[Ii]nset[A-Za-z:]*|[a-zA-Z]*[Mm]argin[A-Za-z:]*|[a-zA-Z]*[Hh]eight[A-Za-z:]*|[a-zA-Z]*[Ss]pacing[A-Za-z:]*|[a-zA-Z]*[Ss]eparator[A-Za-z:]*|tableView:[A-Za-z:]*)\]' | rawu | head -c 700000
+            pick '(CNPropertyCell|CNPropertySimpleCell|CNPropertyGroupItem|CNPropertyNotesCell|CNPropertyPhoneNumberCell|CNPropertyTransportCell|CNPropertySimpleTransportCell|CNPropertyBaseCell|CNLabeledCell|CNContactContentViewController|CNContactContentDisplayViewController|CNContactContentEditViewController|CNContactContentUnitaryViewController|CNContactView|CNContactStyle|CNPropertyEditingCell|CNContactNameEditingCell|CNContactPhotoEditingCell|CNContactHeaderEditView|CNPropertyPlaceholderCell|CNContactActionsController|CNContactAddRemoveCell|CNActionCell|CNContactActionCell|CNContactNavigationController)[A-Za-z]* (layoutSubviews|init[A-Za-z:]*|update[A-Za-z:]*|configure[A-Za-z:]*|setup[A-Za-z:]*|_?apply[A-Za-z:]*|[a-zA-Z]*[Ff]ont[A-Za-z:]*|[a-zA-Z]*[Cc]olor[A-Za-z:]*|[a-zA-Z]*[Ii]nset[A-Za-z:]*|[a-zA-Z]*[Mm]argin[A-Za-z:]*|[a-zA-Z]*[Hh]eight[A-Za-z:]*|[a-zA-Z]*[Ss]pacing[A-Za-z:]*|[a-zA-Z]*[Ss]eparator[A-Za-z:]*|tableView:[A-Za-z:]*)' | rawu | head -c 700000
           } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
@@ -6430,7 +6430,7 @@ jobs:
             echo "##### font map"
             awk '/^([-+][[]|_+[0-9]*[-+_A-Za-z]).*:$/ {fn=$0} /__got\._UIFont(TextStyle|Weight)|UIFontWeight|preferredFontForTextStyle|systemFontOfSize|boldSystemFont|fontWithName/ {sub(/^.*; /,""); print fn " -> " $0}' img.s | grep -E '[-+]\[(TP|PH|MP|IC|TU)[A-Za-z]*' | sort -u | head -500
             echo "##### bodies"
-            pick '[-+]\[(TPNumberPad|TPNumberPadButton|TPNumberPadLight|TPNumberPadDark|TPRevealingRingView|TPLCDView|TPDialerView|TPSuperDialerView|PHHandsetDialerView|PHHandsetDialerLCDView|PHHandsetDialerNumberPadView|PHAbstractDialerView|TPDialerDeleteButton|TPButton|TPBackgroundView|TPNumberPadStyleProvider)[A-Za-z]* ([a-zA-Z:]*)\]' | rawu | head -c 600000
+            pick '(TPNumberPad|TPNumberPadButton|TPNumberPadLight|TPNumberPadDark|TPRevealingRingView|TPLCDView|TPDialerView|TPSuperDialerView|PHHandsetDialerView|PHHandsetDialerLCDView|PHHandsetDialerNumberPadView|PHAbstractDialerView|TPDialerDeleteButton|TPButton|TPBackgroundView|TPNumberPadStyleProvider)[A-Za-z]* ([a-zA-Z:]*)' | rawu | head -c 600000
           } | head -c 950000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
