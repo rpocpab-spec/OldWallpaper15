@@ -11,6 +11,7 @@
 
 static NSString *const kOWDir = @"/var/mobile/Library/OldWallpaper15";
 static NSString *const kOWUpdate = @"OW15Update";
+static NSString *OWPullReport(void);
 
 static BOOL sOWLockShown = YES;
 static UIImage *sOWLock = nil;
@@ -469,8 +470,6 @@ static void OWWriteReport(void) {
     [out writeToFile:[kOWDir stringByAppendingPathComponent:@"status.txt"] atomically:YES
             encoding:NSUTF8StringEncoding error:nil];
 }
-
-static NSString *OWPullReport(void);
 
 static NSString *OWReadText(NSString *name) {
     return [NSString stringWithContentsOfFile:[kOWDir stringByAppendingPathComponent:name] encoding:NSUTF8StringEncoding error:nil];
