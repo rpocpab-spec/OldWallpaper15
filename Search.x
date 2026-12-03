@@ -555,7 +555,7 @@ static UICollectionViewLayoutAttributes *OWInsetAttributes(UICollectionViewLayou
 
 // Плашки секций: в 13.4.1 их рисует UIKit как «inset rounded» секции таблицы (в SearchUI своего числа нет),
 // радиус — как у inset grouped списка iOS 13, 10 pt. В iOS 17.4.1 плашка — backgroundPlatterView ячейки.
-static const CGFloat OWSearchPlatterRadius = 10;
+static const CGFloat OWSearchPlatterRadius = 13;
 
 %group OWSearchPlatter
 %hook SearchUICollectionViewCell
