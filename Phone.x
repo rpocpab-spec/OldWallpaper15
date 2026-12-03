@@ -1580,6 +1580,19 @@ static BOOL OWInCard(UIView *view) {
     return NO;
 }
 
+// родные линии-волосинки на всю ширину (разделители строк и разделов) у разных контактов появляются по-разному
+// и перебивают наши линии со сдвигом 16 pt: прячем их все
+static void OWHideWideHairlines(UIView *view, UITableView *table, int depth) {
+    for (UIView *sub in view.subviews) {
+        if (sub.tag == kOWCardLineTag || sub.tag == kOWCardFillTag) continue;
+        if (!sub.hidden && sub.bounds.size.height <= 1.5 && sub.bounds.size.height > 0 && ![sub isKindOfClass:UITableViewCell.class]) {
+            CGRect frame = [sub convertRect:sub.bounds toView:table];
+            if (frame.size.width >= table.bounds.size.width * 0.9 && frame.origin.x <= 1.0) sub.hidden = YES;
+        }
+        if (depth > 0 && !sub.hidden) OWHideWideHairlines(sub, table, depth - 1);
+    }
+}
+
 static void OWCardTable(UITableView *table) {
     if (table.bounds.size.width < 100 || !OWInCard(table) || table.numberOfSections < 1) return;
     CGFloat top = CGFLOAT_MAX, bottom = 0;
@@ -1614,6 +1627,7 @@ static void OWCardTable(UITableView *table) {
     if (table.subviews.firstObject != fill) [table sendSubviewToBack:fill];
     for (UIView *old in [table.subviews copy])
         if (old.tag == kOWCardLineTag) [old removeFromSuperview];
+    OWHideWideHairlines(table, table, 3);
     CGFloat line = 1.0 / UIScreen.mainScreen.scale;
     for (NSUInteger i = 0; i < edges.count; i++) {
         if ([edges[i] doubleValue] - top < 4) continue;   // у самого верха плашки линии быть не должно
