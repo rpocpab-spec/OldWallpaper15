@@ -601,5 +601,5 @@ static void OWWidenAttributes(UICollectionViewLayoutAttributes *attributes, UICo
     dlopen("/System/Library/PrivateFrameworks/SearchUI.framework/SearchUI", RTLD_NOW);
     if (NSClassFromString(@"SearchUITableHeaderViewShared")) %init(OWSearchHeaders);
     if (NSClassFromString(@"SPUITextField")) %init(OWSearchFieldMetrics);
-    if (NSClassFromString(@"SearchUICollectionViewLayout") && NSClassFromString(@"SearchUICollectionViewCell")) %init(OWSearchWindow);
+    // OWSearchWindow отключена в 3.7: в 13.4.1 секции — вставные плашки со скруглением, а не строки на всю ширину
 }
