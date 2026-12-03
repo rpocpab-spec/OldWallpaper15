@@ -562,7 +562,7 @@ static const CGFloat OWSearchPlatterRadius = 10;
 - (void)layoutSubviews {
     %orig;
     SEL getter = NSSelectorFromString(@"backgroundPlatterView");
-    if (![self respondsToSelector:getter]) return;
+    if (![(id)self respondsToSelector:getter]) return;
     UIView *platter = ((UIView *(*)(id, SEL))objc_msgSend)(self, getter);
     if (![platter isKindOfClass:UIView.class]) return;
     platter.layer.cornerRadius = OWSearchPlatterRadius;
