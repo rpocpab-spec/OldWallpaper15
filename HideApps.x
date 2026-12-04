@@ -116,18 +116,7 @@ static void OWPinSync(void) {
 
 void OWPinLogPublic(NSString *line);
 
-extern CFAbsoluteTime gOWNativeUntil;
-
 // Открыть выбор обоев: пробуем адреса по очереди, пока один не сработает.
-static void OWHideOpenPicker(NSArray *urls, NSUInteger index) {
-    if (index >= urls.count) return;
-    gOWNativeUntil = CFAbsoluteTimeGetCurrent() + 120;   // системный экран «Обои» без подмены на экран твика
-    [UIApplication.sharedApplication openURL:[NSURL URLWithString:urls[index]] options:@{}
-        completionHandler:^(BOOL success) {
-            if (!success) dispatch_async(dispatch_get_main_queue(), ^{ OWHideOpenPicker(urls, index + 1); });
-        }];
-}
-
 static void OWHideLaunch(NSString *wanted) {
     if (!wanted.length) return;
     NSString *tag = [@": " stringByAppendingString:wanted];
@@ -152,6 +141,67 @@ static void OWHideLaunch(NSString *wanted) {
     OWPinLogPublic([@"SB launch: no way" stringByAppendingString:tag]);
 }
 
+static id OWFindCoverSheet(UIViewController *vc, Class cls, int depth) {
+    if (!vc || depth > 8) return nil;
+    if ([vc isKindOfClass:cls]) return vc;
+    for (UIViewController *child in vc.childViewControllers) {
+        id found = OWFindCoverSheet(child, cls, depth + 1);
+        if (found) return found;
+    }
+    return OWFindCoverSheet(vc.presentedViewController, cls, depth + 1);
+}
+
+static void OWFindLongPress(UIView *view, NSMutableArray *out, int depth) {
+    if (!view || depth > 6) return;
+    for (UIGestureRecognizer *rec in view.gestureRecognizers)
+        if ([rec isKindOfClass:UILongPressGestureRecognizer.class]) [out addObject:rec];
+    for (UIView *sub in view.subviews) OWFindLongPress(sub, out, depth + 1);
+}
+
+// То же, что делает долгое нажатие на экране блокировки: меню обоев (галерея и переключатель)
+static void OWWallPickerActivate(void) {
+    Class cls = NSClassFromString(@"CSCoverSheetViewController");
+    id vc = nil;
+    NSArray *windows = [UIApplication.sharedApplication valueForKey:@"windows"];
+    for (UIWindow *window in windows) {
+        vc = OWFindCoverSheet(window.rootViewController, cls, 0);
+        if (vc) break;
+    }
+    OWPinLogPublic([NSString stringWithFormat:@"picker: coversheet vc=%@", vc ? NSStringFromClass([vc class]) : @"none"]);
+    if (!vc) return;
+    NSMutableArray *recs = [NSMutableArray array];
+    OWFindLongPress(((UIViewController *)vc).view, recs, 0);
+    OWPinLogPublic([NSString stringWithFormat:@"picker: long presses=%lu", (unsigned long)recs.count]);
+    SEL handle = NSSelectorFromString(@"_handlePosterSwitcherActivation:");
+    if (!recs.count || ![vc respondsToSelector:handle]) return;
+    UIGestureRecognizer *rec = recs.firstObject;
+    ((void (*)(id, SEL, NSInteger))objc_msgSend)(rec, NSSelectorFromString(@"setState:"), 1);   // began
+    ((void (*)(id, SEL, id))objc_msgSend)(vc, handle, rec);
+    OWPinLogPublic(@"picker: activation sent");
+}
+
+static void OWWallPickerOpen(void) {
+    OWPinLogPublic(@"picker: start");
+    Class managerClass = NSClassFromString(@"SBCoverSheetPresentationManager");
+    SEL sharedSel = NSSelectorFromString(@"sharedInstance");
+    id manager = [managerClass respondsToSelector:sharedSel] ? ((id (*)(id, SEL))objc_msgSend)(managerClass, sharedSel) : nil;
+    SEL withOptions = NSSelectorFromString(@"setCoverSheetPresented:animated:options:withCompletion:");
+    SEL plain = NSSelectorFromString(@"setCoverSheetPresented:animated:withCompletion:");
+    if ([manager respondsToSelector:withOptions]) {
+        ((void (*)(id, SEL, BOOL, BOOL, id, id))objc_msgSend)(manager, withOptions, YES, YES, nil, nil);
+        OWPinLogPublic(@"picker: coversheet presented (options)");
+    } else if ([manager respondsToSelector:plain]) {
+        ((void (*)(id, SEL, BOOL, BOOL, id))objc_msgSend)(manager, plain, YES, YES, nil);
+        OWPinLogPublic(@"picker: coversheet presented");
+    } else {
+        OWPinLogPublic(@"picker: no way to present coversheet");
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        @try { OWWallPickerActivate(); }
+        @catch (NSException *exception) { OWPinLogPublic([@"picker: exception " stringByAppendingString:exception.reason ?: @"?"]); }
+    });
+}
+
 static void OWHideHeard(CFNotificationCenterRef center, void *observer, CFStringRef name,
                         const void *object, CFDictionaryRef userInfo) {
     NSString *what = [(__bridge NSString *)name lastPathComponent];
@@ -161,6 +211,7 @@ static void OWHideHeard(CFNotificationCenterRef center, void *observer, CFString
         else if ([what isEqualToString:@"launch"])
             OWHideLaunch([NSString stringWithContentsOfFile:OWHidePath(@"Launch") encoding:NSUTF8StringEncoding error:nil]);
         else if ([what isEqualToString:@"pinned"]) OWPinSync();
+        else if ([what isEqualToString:@"wallpicker"]) OWWallPickerOpen();
         else if ([what isEqualToString:@"spotlaunch"]) {
             CFPreferencesAppSynchronize(CFSTR("com.apple.Spotlight"));
             id wanted = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("OWLaunch"), CFSTR("com.apple.Spotlight")));
@@ -592,9 +643,6 @@ static void OWPinReady(CFNotificationCenterRef center, void *observer, CFStringR
         [self.navigationController pushViewController:[OWPinnedController new] animated:YES];
         return;
     }
-    void (^openPicker)(NSUInteger) = ^(NSUInteger index) {
-        OWHideOpenPicker(@[@"App-Prefs:Wallpaper", @"prefs:root=Wallpaper", @"App-Prefs:root=Wallpaper"], index);
-    };
     BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
     UIImage *lockImage = dark ? [UIImage imageWithContentsOfFile:OWHidePath(@"LockDark.jpg")] : nil;
     UIImage *homeImage = dark ? [UIImage imageWithContentsOfFile:OWHidePath(@"HomeDark.jpg")] : nil;
@@ -603,14 +651,14 @@ static void OWPinReady(CFNotificationCenterRef center, void *observer, CFStringR
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:OWHideText(@"Wallpapers", @"Обои")
         message:OWHideText(@"Choose a wallpaper in the iOS 17 picker.", @"Выберите обои в стандартном выборе iOS 17.")
         preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:OWHideText(@"Open wallpaper picker", @"Открыть выбор обоев")
-        style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { openPicker(0); }]];
+    [alert addAction:[UIAlertAction actionWithTitle:OWHideText(@"Open Lock Screen wallpaper gallery", @"Открыть меню обоев экрана блокировки")
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { OWHidePost(CFSTR("com.local.oldwallpaper15/wallpicker")); }]];
     if (lockImage || homeImage) {
-        [alert addAction:[UIAlertAction actionWithTitle:OWHideText(@"Save tweak wallpapers to Photos and open picker", @"Сохранить обои твика в «Фото» и открыть выбор")
+        [alert addAction:[UIAlertAction actionWithTitle:OWHideText(@"Save tweak wallpapers to Photos and open gallery", @"Сохранить обои твика в «Фото» и открыть выбор")
             style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             if (lockImage) UIImageWriteToSavedPhotosAlbum(lockImage, nil, NULL, NULL);
             if (homeImage) UIImageWriteToSavedPhotosAlbum(homeImage, nil, NULL, NULL);
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ openPicker(0); });
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ OWHidePost(CFSTR("com.local.oldwallpaper15/wallpicker")); });
         }]];
     }
     [alert addAction:[UIAlertAction actionWithTitle:OWHideText(@"Cancel", @"Отмена") style:UIAlertActionStyleCancel handler:nil]];
@@ -693,7 +741,7 @@ static void OWHideInsert(NSMutableArray *list) {
         %init(OWWallServerHook);
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, OWWallHeard,
             CFSTR("com.local.oldwallpaper15/wallsync"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
-        for (NSString *name in @[@"apps", @"hidden", @"launch", @"pinned", @"spotlaunch"])
+        for (NSString *name in @[@"apps", @"hidden", @"launch", @"pinned", @"spotlaunch", @"wallpicker"])
             CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, OWHideHeard,
                 (__bridge CFStringRef)[@"com.local.oldwallpaper15/" stringByAppendingString:name], NULL,
                 CFNotificationSuspensionBehaviorDeliverImmediately);
