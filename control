@@ -1,6 +1,6 @@
 Package: com.local.backto13
 Name: BackTo13
-Version: 0.0.23
+Version: 0.0.24
 Architecture: iphoneos-arm64
 Description: iOS 17.4.1 как iOS 13.4.1: обои, экран блокировки, уведомления, поиск, телефон и контакты, камера, шторка и Пункт управления (бывший CC13)
 Maintainer: local
