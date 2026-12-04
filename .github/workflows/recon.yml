@@ -1,7 +1,7 @@
 name: recon
 on: workflow_dispatch
 jobs:
-  cnh:
+  ics:
     runs-on: macos-15-intel
     timeout-minutes: 60
     strategy:
@@ -9,65 +9,16 @@ jobs:
       matrix:
         ios: ['13.4.1', '17.4.1']
     steps:
-      - name: Restore firmware cache
-        id: dsc
-        uses: actions/cache@v4
-        with:
-          path: w/out
-          key: dsc-se2020-${{ matrix.ios }}-v1
       - name: Install ipsw
         run: |
           brew tap blacktop/tap
           brew trust --formula blacktop/tap/ipsw blacktop/tap/ipsw-frida || true
           brew install blacktop/tap/ipsw && ipsw version
-      - name: Fetch dyld cache
+      - name: InCallService bottom bar
         run: |
           set +e; set -u
           mkdir -p w && cd w
-          if [ -z "$(find out -name dyld_shared_cache_arm64e 2>/dev/null | head -1)" ]; then
-            URL=$(ipsw download ipsw --device iPhone12,8 --version ${{ matrix.ios }} --urls | grep -Eo 'https?://[^ "]+\.ipsw' | head -1)
-            case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*|http://updates-http.cdn-apple.com/*|http://*.apple.com/*) ;; *) echo "not an Apple URL: $URL"; exit 1;; esac
-            ipsw extract --dyld --output out "$URL" < /dev/null || { curl -fsSL --retry 3 -o fw.ipsw "$URL" && ipsw extract --dyld --output out fw.ipsw < /dev/null; }
-          fi
-          find out -name 'dyld_shared_cache_arm64e*' | head -3
-      - name: Photo init and edit VC labels
-        run: |
-          set +e; set -u
-          cd w
-          D=$(find out -name dyld_shared_cache_arm64e | head -1)
-          test -n "$D" || exit 1
-          D="$PWD/$D"
-          ipsw dyld disass "$D" --image /System/Library/Frameworks/ContactsUI.framework/ContactsUI < /dev/null 2> dis.err > cu.s
-          pick() { awk -v k="$1" '/^[-+][[].*\]:$/ {f=($0 ~ k)} f' cu.s; }
-          clean() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev '^(stp|ldp|pacibsp|retab|ret$|adrp|mov fp|bl j__objc_(retain|release|autorelease))' | cut -c1-140; }
-          {
-            echo "### lb ${{ matrix.ios }}"; echo '~~~'
-            echo "##### CNPhotoPickerViewController labels"
-            grep -E '^[-+][[]CNPhotoPickerViewController ' cu.s | sed -E 's/\]:$/]/' | head -120
-            echo "##### CNContactPhotoView labels"
-            grep -E '^[-+][[]CNContactPhotoView ' cu.s | sed -E 's/\]:$/]/' | head -120
-            echo "##### CNContactContentEditViewController labels with roup/ditingContent/reload"
-            grep -E '^[-+][[]CNContactContent(Edit|Unitary)?ViewController [^ ]*([Gg]roup|[Rr]eload|[Dd]ataSource|[Ss]ection|[Rr]ow)[^ ]*\]:' cu.s | sed -E 's/\]:$/]/' | head -200
-            echo "##### edit group bodies"
-            pick '^[-+][[]CNContactContentEditViewController (_?[a-zA-Z]*[Ee]ditingGroups[A-Za-z:]*|_?[a-z]*[Gg]roupsFor[A-Za-z:]*|_?reload[A-Za-z:]*|_?update[A-Za-z:]*Groups[A-Za-z:]*|_?set[A-Za-z]*Groups[A-Za-z:]*|_?build[A-Za-z:]*)\]:' | clean | head -c 150000
-          } | head -c 450000 >> "$GITHUB_STEP_SUMMARY"
-          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
-          true
-
-  ics:
-    runs-on: macos-15-intel
-    timeout-minutes: 60
-    steps:
-      - name: Install ipsw
-        run: |
-          brew tap blacktop/tap
-          brew trust --formula blacktop/tap/ipsw blacktop/tap/ipsw-frida || true
-          brew install blacktop/tap/ipsw && ipsw version
-      - name: InCallService 13.4.1 methods and bodies
-        run: |
-          set +e; set -u
-          mkdir -p w && cd w
-          URL=$(ipsw download ipsw --device iPhone12,8 --version 13.4.1 --urls | grep -Eo 'https?://[^ "]+\.ipsw' | head -1)
+          URL=$(ipsw download ipsw --device iPhone12,8 --version ${{ matrix.ios }} --urls | grep -Eo 'https?://[^ "]+\.ipsw' | head -1)
           case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*|http://updates-http.cdn-apple.com/*|http://*.apple.com/*) ;; *) echo "not an Apple URL: $URL"; exit 1;; esac
           curl -fsSL --retry 3 -o fw.ipsw "$URL"
           DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1, $4}' | sort -n | tail -1 | awk '{print $2}')
@@ -77,47 +28,16 @@ jobs:
           cp mnt/Applications/InCallService.app/InCallService ics.bin
           hdiutil detach "$PWD/mnt" || true
           rm -rf fs
-          otool -oV ics.bin > objc.txt 2> objc.err
-          otool -tV ics.bin > text.txt 2> text.err
-          cat > ex.py <<'PYEOF'
-          import re,sys
-          objc=open('objc.txt',errors='replace').read().split('\n')
-          cls=None; name=None; meths=[]
-          for l in objc:
-              m=re.match(r'\s+name 0x[0-9a-f]+ (\S+)\s*$',l)
-              c=re.match(r'\s+isa 0x[0-9a-f]+\s*$',l)
-              if re.match(r'^[0-9a-f]+ 0x[0-9a-f]+ _OBJC_CLASS_\$_(\S+)',l): cls=re.match(r'^[0-9a-f]+ 0x[0-9a-f]+ _OBJC_CLASS_\$_(\S+)',l).group(1)
-              mm=re.match(r'\s+name 0x[0-9a-f]+ (\S+)',l)
-              if mm: name=mm.group(1)
-              im=re.match(r'\s+imp 0x([0-9a-f]+)',l)
-              if im and name: meths.append((int(im.group(1),16),cls,name)); name=None
-          meths.sort()
-          text=open('text.txt',errors='replace').read().split('\n')
-          addr=[]
-          for i,l in enumerate(text):
-              a=re.match(r'^([0-9a-f]{8,16})\s',l)
-              addr.append(int(a.group(1),16) if a else None)
-          idx={}
-          for i,a in enumerate(addr):
-              if a is not None and a not in idx: idx[a]=i
-          want=re.compile(sys.argv[1])
-          out=[]
-          for k,(a,c,n) in enumerate(meths):
-              if c and want.match(c):
-                  out.append('#### -['+c+' '+n+'] 0x%x'%a)
-                  s=idx.get(a); e=idx.get(meths[k+1][0]) if k+1<len(meths) else None
-                  if s is not None:
-                      body=text[s:(e if e else s+300)][:400]
-                      out.extend(l[:150] for l in body if re.search(r'Objc|msgSend|bl\s|cmp|b\.',l) or 'ldr' in l and '#0x' in l)
-          print('\n'.join(out))
-          PYEOF
+          ipsw class-dump ics.bin > ics.h 2> ics.err
           {
-            echo "### ics 13.4.1"; echo '~~~'
-            echo "objc lines: $(wc -l < objc.txt) text lines: $(wc -l < text.txt)"; head -2 objc.err; head -2 text.err
-            echo "##### PHBottomBar methods"
-            python3 ex.py '^(PHBottomBar|PHSlidingButton|PHBottomBarButton)$' | head -c 300000
-            echo "##### contact/info methods"
-            python3 ex.py '^(PHAudioCallViewController|PHCallViewController|PHInCallRootViewController)$' | grep -A60 -iE '^#### .*(contact|info|details)' | head -c 100000
+            echo "### ics2 ${{ matrix.ios }}"; echo '~~~'
+            ipsw macho disass --help 2>&1 | head -30
+            for s in '-[PHCallViewController bottomBarActionPerformed:withCompletionState:fromBar:]' '-[PHAudioCallViewController bottomBarActionPerformed:withCompletionState:fromBar:]' '-[PHCallViewController performBottomBarActionType:]' '-[PHBottomBar initWithCallDisplayStyleManager:]' '-[PHBottomBar layoutSubviews]' '-[PHBottomBar updateConstraints]' '-[PHBottomBar setCurrentState:]'; do
+              echo "##### $s"
+              ipsw macho disass ics.bin --symbol "$s" < /dev/null 2>&1 | sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev '^(stp|ldp|pacibsp|retab|ret$|adrp)' | cut -c1-140 | head -c 40000
+            done
+            echo "##### class blocks"
+            awk '/^@interface /{c=$2; f=(c ~ /^(PHBottomBarButton|PHBottomBarButtonConfiguration|PHBottomBarSupplementalButton|PHSlidingButton|PHCallViewController)$/)} f{print} /^@end/{f=0}' ics.h | cut -c1-170 | head -c 60000
           } | head -c 450000 >> "$GITHUB_STEP_SUMMARY"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           true
