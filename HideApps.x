@@ -352,7 +352,7 @@ static NSString *OWHideSyncSystemWallpaper(void) {
 }
 @end
 
-// строка встаёт после «Game Center» отдельной группой — там же, где обычно строки других твиков
+// строка встаёт в одну группу с остальными твиками (если их нет — после «Game Center»)
 static void OWHideInsert(NSMutableArray *list) {
     for (id specifier in list)
         if ([OWHideProperty(specifier, @"id") isEqual:kOWHideRow]) return;
@@ -360,12 +360,23 @@ static void OWHideInsert(NSMutableArray *list) {
     SEL make = NSSelectorFromString(@"preferenceSpecifierNamed:target:set:get:detail:cell:edit:");
     SEL group = NSSelectorFromString(@"groupSpecifierWithName:");
     if (!list.count || ![cls respondsToSelector:make] || ![cls respondsToSelector:group]) return;
-    NSUInteger place = list.count;
+    // строки других твиков (PreferenceLoader) узнаются по пути пакета настроек в /var/jb
+    NSUInteger place = NSNotFound, game = NSNotFound;
     for (NSUInteger i = 0; i < list.count; i++) {
         id name = OWHideAsk(list[i], @"name");
-        if ([name isKindOfClass:NSString.class] && [name isEqualToString:@"Game Center"]) { place = i + 1; break; }
+        if ([name isKindOfClass:NSString.class] && [name isEqualToString:@"Game Center"]) game = i;
+        id props = OWHideAsk(list[i], @"properties");
+        if (![props isKindOfClass:NSDictionary.class]) continue;
+        BOOL tweak = NO;
+        for (id value in [(NSDictionary *)props allValues])
+            if ([value isKindOfClass:NSString.class] &&
+                ([value containsString:@"/var/jb/"] || [value containsString:@"/rootfs/"] || [value containsString:@"/PreferenceLoader/"]))
+                { tweak = YES; break; }
+        if (tweak) place = i + 1;
     }
-    id header = ((id (*)(id, SEL, id))objc_msgSend)(cls, group, nil);
+    BOOL withTweaks = place != NSNotFound;
+    if (!withTweaks) place = game != NSNotFound ? game + 1 : list.count;
+    id header = withTweaks ? nil : ((id (*)(id, SEL, id))objc_msgSend)(cls, group, nil);
     id row = ((id (*)(id, SEL, id, id, SEL, SEL, Class, NSInteger, Class))objc_msgSend)(cls, make,
         @"BackTo13", nil, NULL, NULL, Nil, 1, Nil);
     SEL put = NSSelectorFromString(@"setProperty:forKey:");
