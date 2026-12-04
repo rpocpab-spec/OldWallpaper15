@@ -334,6 +334,125 @@ static NSString *OWHideSyncSystemWallpaper(void) {
                    @"Список методов обоев скопирован в буфер обмена. Вставьте его в чат.")];
 }
 
+// ---------- Закреплённые приложения: до 6 штук на месте «Siri Suggestions» в поиске ----------
+@interface OWPinnedController : UITableViewController
+@property (nonatomic, strong) NSMutableArray *pinned;
+@property (nonatomic, copy) NSArray *apps;
+- (void)load;
+@end
+
+static __weak OWPinnedController *sOWPinPage;
+
+static void OWPinReady(CFNotificationCenterRef center, void *observer, CFStringRef name,
+                       const void *object, CFDictionaryRef userInfo) {
+    dispatch_async(dispatch_get_main_queue(), ^{ [sOWPinPage load]; });
+}
+
+@implementation OWPinnedController
+
+- (instancetype)init { return [super initWithStyle:UITableViewStyleGrouped]; }
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = OWHideText(@"Pinned Apps", @"Закреплённые приложения");
+    self.pinned = [NSMutableArray arrayWithArray:[NSArray arrayWithContentsOfFile:OWHidePath(@"Pinned.plist")] ?: @[]];
+    self.tableView.editing = YES;
+    self.tableView.allowsSelectionDuringEditing = YES;
+    sOWPinPage = self;
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, OWPinReady,
+        CFSTR("com.local.oldwallpaper15/appsready"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    [self load];
+    OWHidePost(CFSTR("com.local.oldwallpaper15/apps"));
+}
+
+- (void)load {
+    NSArray *all = [NSArray arrayWithContentsOfFile:OWHidePath(@"Apps.plist")] ?: @[];
+    all = [all filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"web == NO"]];
+    self.apps = [all sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [a[@"name"] localizedCaseInsensitiveCompare:b[@"name"]];
+    }];
+    [self.tableView reloadData];
+}
+
+- (NSDictionary *)itemFor:(NSString *)identifier {
+    for (NSDictionary *app in self.apps)
+        if ([app[@"id"] isEqual:identifier]) return app;
+    return nil;
+}
+
+- (void)save {
+    [NSFileManager.defaultManager createDirectoryAtPath:kOWHideDir withIntermediateDirectories:YES attributes:nil error:nil];
+    [self.pinned writeToFile:OWHidePath(@"Pinned.plist") atomically:YES];
+    OWHidePost(CFSTR("com.local.oldwallpaper15/pinned"));
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return 2; }
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
+    return section == 0 ? self.pinned.count : self.apps.count;
+}
+- (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section {
+    return section == 0 ? OWHideText(@"Pinned (up to 6)", @"Закреплённые (до 6)") : OWHideText(@"Apps", @"Приложения");
+}
+- (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
+    return section == 0 ? OWHideText(@"These apps replace Siri Suggestions in Search, in this order. Drag to reorder, swipe or tap the red button to remove.",
+        @"Эти приложения заменяют «Предложения Siri» в поиске, в этом порядке. Перетащите, чтобы изменить порядок; красная кнопка убирает приложение.") : nil;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    NSString *identifier = path.section == 0 ? self.pinned[path.row] : self.apps[path.row][@"id"];
+    NSDictionary *item = [self itemFor:identifier];
+    cell.textLabel.text = item[@"name"] ?: identifier;
+    cell.imageView.image = OWHideSmall([UIImage imageWithContentsOfFile:OWHideIconFile(identifier)]);
+    if (path.section == 1 && [self.pinned containsObject:identifier]) cell.accessoryType = UITableViewCellAccessoryCheckmark;
+    return cell;
+}
+
+- (UITableViewCellEditingStyle)tableView:(UITableView *)table editingStyleForRowAtIndexPath:(NSIndexPath *)path {
+    return path.section == 0 ? UITableViewCellEditingStyleDelete : UITableViewCellEditingStyleNone;
+}
+- (BOOL)tableView:(UITableView *)table shouldIndentWhileEditingRowAtIndexPath:(NSIndexPath *)path { return path.section == 0; }
+- (BOOL)tableView:(UITableView *)table canMoveRowAtIndexPath:(NSIndexPath *)path { return path.section == 0; }
+- (NSIndexPath *)tableView:(UITableView *)table targetIndexPathForMoveFromRowAtIndexPath:(NSIndexPath *)from
+       toProposedIndexPath:(NSIndexPath *)to {
+    if (to.section == 0) return to;
+    return [NSIndexPath indexPathForRow:MAX((NSInteger)self.pinned.count - 1, 0) inSection:0];
+}
+- (void)tableView:(UITableView *)table moveRowAtIndexPath:(NSIndexPath *)from toIndexPath:(NSIndexPath *)to {
+    id moved = self.pinned[from.row];
+    [self.pinned removeObjectAtIndex:from.row];
+    [self.pinned insertObject:moved atIndex:to.row];
+    [self save];
+}
+- (void)tableView:(UITableView *)table commitEditingStyle:(UITableViewCellEditingStyle)style forRowAtIndexPath:(NSIndexPath *)path {
+    if (style != UITableViewCellEditingStyleDelete || path.section != 0) return;
+    [self.pinned removeObjectAtIndex:path.row];
+    [self save];
+    [table reloadData];
+}
+
+- (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
+    [table deselectRowAtIndexPath:path animated:YES];
+    if (path.section != 1) return;
+    NSString *identifier = self.apps[path.row][@"id"];
+    if ([self.pinned containsObject:identifier]) {
+        [self.pinned removeObject:identifier];
+    } else if (self.pinned.count >= 6) {
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:self.title
+            message:OWHideText(@"Only 6 apps can be pinned. Remove one first.", @"Можно закрепить только 6 приложений. Сначала уберите одно.")
+            preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
+        return;
+    } else {
+        [self.pinned addObject:identifier];
+    }
+    [self save];
+    [table reloadData];
+}
+
+@end
+
 @interface OWTweakController : UITableViewController
 @end
 
@@ -343,7 +462,7 @@ static NSString *OWHideSyncSystemWallpaper(void) {
     [super viewDidLoad];
     self.title = @"BackTo13";
 }
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return 2; }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return 3; }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
     return OWHideText(@"Wallpaper Sync puts the wallpapers chosen in the tweak onto the system Lock Screen and Home Screen.",
                       @"«Синхронизация обоев» ставит обои, выбранные в твике, на системные экраны блокировки и «Домой».");
@@ -352,6 +471,9 @@ static NSString *OWHideSyncSystemWallpaper(void) {
     UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     if (ip.row == 0) {
         c.textLabel.text = @"Hidden Apps";
+        c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    } else if (ip.row == 1) {
+        c.textLabel.text = OWHideText(@"Pinned Apps", @"Закреплённые приложения");
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else {
         c.textLabel.text = OWHideText(@"Wallpaper Sync", @"Синхронизация обоев");
@@ -363,6 +485,10 @@ static NSString *OWHideSyncSystemWallpaper(void) {
     [t deselectRowAtIndexPath:ip animated:YES];
     if (ip.row == 0) {
         [self.navigationController pushViewController:[OWHiddenController new] animated:YES];
+        return;
+    }
+    if (ip.row == 1) {
+        [self.navigationController pushViewController:[OWPinnedController new] animated:YES];
         return;
     }
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:OWHideText(@"Wallpaper Sync", @"Синхронизация обоев")
