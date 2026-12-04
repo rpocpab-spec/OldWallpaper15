@@ -816,6 +816,14 @@ static void OWCallBackdrop(UIViewController *controller) {
 %end
 // любой экран звонка (классы PH*, CNK*) на весь экран: хук на конкретный класс не срабатывал
 %hook UIViewController
+// «Контакты» во время звонка: как в 13.4.1 список открывается на весь экран, а не листом iOS 17
+- (void)presentViewController:(UIViewController *)controller animated:(BOOL)animated completion:(void (^)(void))completion {
+    UIViewController *top = [controller isKindOfClass:UINavigationController.class] ? ((UINavigationController *)controller).topViewController : controller;
+    NSString *cn = NSStringFromClass(top.class);
+    if ([cn containsString:@"ContactPicker"] || [cn containsString:@"CNContactList"] || [cn containsString:@"CNContactNavigation"])
+        controller.modalPresentationStyle = UIModalPresentationFullScreen;
+    %orig(controller, animated, completion);
+}
 - (void)viewDidLayoutSubviews {
     %orig;
     NSString *name = NSStringFromClass(self.class);
@@ -824,6 +832,14 @@ static void OWCallBackdrop(UIViewController *controller) {
         && self.view.bounds.size.height >= UIScreen.mainScreen.bounds.size.height * 0.5)
         OWCallBackdropView(self.view);
 }
+%end
+// входящий вызов как в 13.4.1: всегда две кнопки «Remind Me» и «Message» над «Decline»/«Accept» (и над «slide to answer»
+// на заблокированном экране); в 17.4.1 вместо «Remind Me» подставляется «Voicemail», пока недоступно «declineAndRemind»
+%hook PHBottomBar
+- (BOOL)declineAndRemindIsAvailable { return YES; }
+- (BOOL)declineAndMessageIsAvailable { return YES; }
+- (void)setDeclineAndRemindIsAvailable:(BOOL)available { %orig(YES); }
+- (void)setDeclineAndMessageIsAvailable:(BOOL)available { %orig(YES); }
 %end
 // корневой вид экрана вызова: туда iOS 17.4.1 кладёт и градиент, и обои контакта
 %hook PHInCallRootView
@@ -1282,6 +1298,15 @@ static void OWCardShowBack(UIViewController *me);
 // экран правки: в 13.4.1 под фото обычная синяя кнопка-надпись «add photo» / «edit» (CNContactHeaderEditView
 // updateEditButtonTitle: PHOTO_ADD_LABEL / PHOTO_EDIT_LABEL, без плашки); в iOS 17 это серая таблетка
 static char sOWPlainEditKey;
+// фото контакта: в 13.4.1 кнопка и тап по фото вызывают -[CNContactPhotoView presentPhotoPicker] сразу,
+// без нового окна выбора iOS 17. Если у фото-вида такого метода нет, остаётся системное поведение
+static BOOL OWPresentOldPhotoPicker(id header) {
+    id photo = OWAsk(header, @"photoView");
+    SEL sel = NSSelectorFromString(@"presentPhotoPicker");
+    if (!photo || ![photo respondsToSelector:sel]) return NO;
+    ((void (*)(id, SEL))objc_msgSend)(photo, sel);
+    return YES;
+}
 %group OWPhoneEditButton
 %hook CNContactHeaderEditView
 - (void)layoutSubviews {
@@ -1299,6 +1324,12 @@ static char sOWPlainEditKey;
     ((void (*)(id, SEL, id))objc_msgSend)(button, NSSelectorFromString(@"setConfiguration:"), plain);
     objc_setAssociatedObject(button, &sOWPlainEditKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     OWPhoneMark(OWPhoneHeader);
+}
+- (void)didTapPhotoViewWhileEditing:(id)sender {
+    if (!OWPresentOldPhotoPicker(self)) %orig;
+}
+- (void)editButtonTappedWhileEditing:(id)sender {
+    if (!OWPresentOldPhotoPicker(self)) %orig;
 }
 %end
 %end
