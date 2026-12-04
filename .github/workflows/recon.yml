@@ -27,11 +27,11 @@ jobs:
             echo "$f: $(wc -l < ../h/$f.h) lines" >> "$GITHUB_STEP_SUMMARY"
           done
           {
-            echo "### interfaces"; echo '~~~'
-            grep -hE '^@interface (PRS|PR|PBU|PUI|PFP|PBF)[A-Za-z_]*(Service|Client|Controller|Manager|Provider|Store|Editing|Editor|Update|Server|Gallery|Switcher|Active|Selection|Wallpaper|Configuration)[A-Za-z_]* ' ../h/*.h | cut -c1-170 | sort -u | head -150
+            echo "### classes PosterBoardServices+PosterKit"; echo '~~~'
+            grep -hE '^@interface (PRS|PFS|PBF|PFC|PRU)[A-Za-z_]* ' ../h/PosterBoardServices.h ../h/PosterKit.h | cut -c1-130 | sort -u | head -200
             echo '~~~'
-            echo "### methods"; echo '~~~'
-            grep -hE '^[-+] \(.*(setActive|activeConfiguration|selectConfiguration|updateConfiguration|createConfiguration|addConfiguration|setPoster|setLockScreen|setHomeScreen|setWallpaper|importWallpaper|setSelected|switchTo|updateSelected|saveConfiguration|commit)[A-Za-z:]*' ../h/*.h | cut -c1-230 | sort -u | head -150
+            echo "### methods PosterBoardServices"; echo '~~~'
+            grep -hE '^[-+] ' ../h/PosterBoardServices.h | grep -iE 'configuration|wallpaper|photo|image|update|select|active|home|lock' | cut -c1-200 | sort -u | head -220
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
           true
