@@ -117,25 +117,36 @@ static void OWPinSync(void) {
 void OWPinLogPublic(NSString *line);
 
 static void OWHideLaunch(NSString *wanted) {
-    OWPinLogPublic([@"SB launch heard: " stringByAppendingString:wanted ?: @"nil"]);
+    if (!wanted.length) return;
+    NSString *tag = [@": " stringByAppendingString:wanted];
+    OWPinLogPublic([@"SB launch heard" stringByAppendingString:tag]);
+    // 1) служба приложений: так открывают приложение и из «Поиска», и из чужих твиков
+    Class workspaceClass = NSClassFromString(@"LSApplicationWorkspace");
+    SEL defaultSel = NSSelectorFromString(@"defaultWorkspace"), open = NSSelectorFromString(@"openApplicationWithBundleID:");
+    id workspace = [workspaceClass respondsToSelector:defaultSel] ? ((id (*)(id, SEL))objc_msgSend)(workspaceClass, defaultSel) : nil;
+    if ([workspace respondsToSelector:open]) {
+        BOOL ok = ((BOOL (*)(id, SEL, id))objc_msgSend)(workspace, open, wanted);
+        OWPinLogPublic([NSString stringWithFormat:@"SB workspace open=%d%@", ok, tag]);
+        if (ok) return;
+    }
+    // 2) FrontBoard
+    Class serviceClass = NSClassFromString(@"FBSSystemService");
+    SEL sharedSel = NSSelectorFromString(@"sharedService"), openApp = NSSelectorFromString(@"openApplication:options:withResult:");
+    id service = [serviceClass respondsToSelector:sharedSel] ? ((id (*)(id, SEL))objc_msgSend)(serviceClass, sharedSel) : nil;
+    if ([service respondsToSelector:openApp]) {
+        ((void (*)(id, SEL, id, id, id))objc_msgSend)(service, openApp, wanted, @{}, nil);
+        OWPinLogPublic([@"SB FBS open sent" stringByAppendingString:tag]);
+        return;
+    }
+    // 3) значок на экранах «Домой»
     SEL launch = NSSelectorFromString(@"launchFromLocation:context:");
     for (id icon in OWHideLeafIcons(OWHideModel())) {
         if (![OWHideAsk(icon, @"leafIdentifier") isEqual:wanted] || ![icon respondsToSelector:launch]) continue;
         ((void (*)(id, SEL, id, id))objc_msgSend)(icon, launch, @"SBIconLocationRoot", nil);
-        OWPinLogPublic(@"SB launched via icon");
+        OWPinLogPublic([@"SB launched via icon" stringByAppendingString:tag]);
         return;
     }
-    // значка нет на экранах «Домой» (или он скрыт): запуск через службу приложений
-    Class workspaceClass = NSClassFromString(@"LSApplicationWorkspace");
-    SEL defaultSel = NSSelectorFromString(@"defaultWorkspace");
-    id workspace = [workspaceClass respondsToSelector:defaultSel] ? ((id (*)(id, SEL))objc_msgSend)(workspaceClass, defaultSel) : nil;
-    SEL open = NSSelectorFromString(@"openApplicationWithBundleID:");
-    if (wanted.length && [workspace respondsToSelector:open]) {
-        ((BOOL (*)(id, SEL, id))objc_msgSend)(workspace, open, wanted);
-        OWPinLogPublic(@"SB launched via workspace");
-    } else {
-        OWPinLogPublic(@"SB launch: no way");
-    }
+    OWPinLogPublic([@"SB launch: no way" stringByAppendingString:tag]);
 }
 
 static void OWHideHeard(CFNotificationCenterRef center, void *observer, CFStringRef name,
