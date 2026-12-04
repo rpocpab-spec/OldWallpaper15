@@ -19,7 +19,7 @@ jobs:
         run: |
           set +e; set -u
           mkdir -p w && cd w
-          D=$(find out -name 'dyld_shared_cache_arm64e*' ! -name '*.map' ! -name '*.symbols' | head -1)
+          D=$(find out -name dyld_shared_cache_arm64e | head -1)
           ls -la out/* | head -20
           D="$PWD/$D"
           IMG=/System/Library/PrivateFrameworks/SearchUI.framework/SearchUI
@@ -33,7 +33,7 @@ jobs:
         run: |
           set +e; set -u
           mkdir -p w h && cd w
-          D=$(find out -name 'dyld_shared_cache_arm64e*' ! -name '*.map' ! -name '*.symbols' | head -1)
+          D=$(find out -name dyld_shared_cache_arm64e | head -1)
           D="$PWD/$D"
           P=/System/Library/PrivateFrameworks
           for n in SpringBoardFoundation PaperBoardUI PaperBoardServices PosterBoardServices PosterKit PosterBoard; do
