@@ -24,28 +24,28 @@ jobs:
           D="$PWD/$D"
           IMG=/System/Library/PrivateFrameworks/SearchUI.framework/SearchUI
           { echo "### disass help"; echo '~~~'; ipsw dyld disass --help 2>&1 | head -50; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
-          for sym in '+[SearchUIAppIconsRowView numberOfIcons]' '-[SearchUIAppIconsRowView updateWithResultsForRow:]' '-[SearchUIHomeScreenAppIconView updateWithRowModel:]' '-[SearchUIAppIconsRowView numberOfItemsInGridArrangement:]' '-[SearchUIAppIconsRowView gridArrangement:itemAtIndex:columns:rows:horizontalAlignment:verticalAlignment:]' '+[SearchUIAppIconUtilities numberOfAppIconsPerRow]'; do
+          for sym in '-[SearchUIAppIconsRowView init]' '-[SearchUIAppIconsRowView sizeThatFits:]' '-[SearchUIAppIconsRowView layoutSubviews]' '-[SearchUIAppIconsRowView contentLayoutSizeFittingSize:forArrangedSubview:]' '+[SearchUIAppIconUtilities numberOfAppIconsPerRow]'; do
             perl -e 'alarm shift; exec @ARGV' 600 ipsw dyld disass "$D" --symbol "$sym" --symbol-image "$IMG" < /dev/null > out.s 2> out.err
             { echo "### $sym (exit $?, $(wc -l < out.s) lines)"; echo '~~~'; head -3 out.err; sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' out.s | grep -Ev '^(pacibsp|autibsp|nop)' | cut -c1-170 | head -150; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
           done
           true
-      - name: Wallpaper classes of 17.4.1
+      - name: App icon section builders of 17.4.1
         run: |
           set +e; set -u
           mkdir -p w h && cd w
           D=$(find out -name dyld_shared_cache_arm64e | head -1)
           D="$PWD/$D"
           P=/System/Library/PrivateFrameworks
-          for n in SpringBoardFoundation PaperBoardUI PaperBoardServices PosterBoardServices PosterKit PosterBoard; do
+          for n in SearchUI SpotlightServices; do
             ipsw class-dump "$D" "$P/$n.framework/$n" > "../h/$n.h" 2>/dev/null
             echo "$n: $(wc -l < ../h/$n.h) lines"
           done
           {
-            echo "### wallpaper-ish interfaces"; echo '~~~'
-            grep -HE '^@interface [A-Za-z_]*(Wallpaper|Poster)[A-Za-z_]* ' ../h/*.h | cut -c1-200 | head -200
+            echo "### app-ish interfaces"; echo '~~~'
+            grep -hE '^@interface [A-Za-z_]*(AppIcon|AppsSection|SuggestedApp|AppSuggest|Bullseye|HomeScreenModel|ZeroKeyword|ZKW)[A-Za-z_]* ' ../h/SearchUI.h ../h/SpotlightServices.h | cut -c1-200 | head -100
             echo '~~~'
-            echo "### wallpaper class bodies"; echo '~~~'
-            awk '/^@interface (SBFWallpaperConfigurationManager|SBFWallpaperConfiguration|SBFWallpaperClient|PBUIWallpaperServer|PBUIWallpaperConfigurationManager|PBUIWallpaperClient|PBUIWallpaperViewController|PRSWallpaper[A-Za-z]*|PRSPosterConfiguration)[ :(]/ {p=1} p {print} /^@end/ {p=0}' ../h/*.h | cut -c1-260 | head -c 120000
+            echo "### bodies"; echo '~~~'
+            awk '/^@interface (SearchUIAppIconsRowModel|SearchUIHomeScreenModel|SSBullseyeSuggestionsManager|SearchUIAppIconCardSectionView|SSAppSectionBuilder|SSSuggestedAppsSectionBuilder)[ :(]/ {p=1} p {print} /^@end/ {p=0}' ../h/*.h | cut -c1-260 | head -c 60000
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
           true
