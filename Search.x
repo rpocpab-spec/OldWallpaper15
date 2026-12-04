@@ -690,7 +690,9 @@ static const void *kOWPinActive = &kOWPinActive;
 static NSArray *OWPinsList(void) {
     CFPreferencesAppSynchronize(CFSTR("com.apple.Spotlight"));
     id value = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("OWPinned"), CFSTR("com.apple.Spotlight")));
-    NSArray *list = [value isKindOfClass:NSArray.class] ? value : nil;
+    // SpringBoard читает список сам; Spotlight — из настроек, куда его кладёт SpringBoard
+    NSArray *file = [NSArray arrayWithContentsOfFile:@"/var/mobile/Library/OldWallpaper15/Pinned.plist"];
+    NSArray *list = file.count ? file : ([value isKindOfClass:NSArray.class] ? value : nil);
     NSMutableArray *out = [NSMutableArray array];
     for (id item in list)
         if ([item isKindOfClass:NSString.class] && [(NSString *)item length] && out.count < 8) [out addObject:item];
@@ -862,6 +864,9 @@ static void OWPinsApply(UIView *row, NSArray *pins) {
 %ctor {
     if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) {
         %init(OWSearchSpringBoard);
+        // в iOS 17 строка «Siri Suggestions» рисуется в самом SpringBoard
+        dlopen("/System/Library/PrivateFrameworks/SearchUI.framework/SearchUI", RTLD_NOW);
+        if (NSClassFromString(@"SearchUIAppIconsRowView")) %init(OWSearchPins);
         return;
     }
     if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.Spotlight"]) return;
