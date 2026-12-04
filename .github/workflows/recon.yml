@@ -32,10 +32,13 @@ jobs:
             ipsw class-dump "$D" "$P/$n.framework/$n" > "../h/$n.h" 2>/dev/null
             echo "$n: $(wc -l < ../h/$n.h) lines"
           done
+          blocks() { for c in "$@"; do awk -v c="$c" '$0 ~ "^@interface " c "[ :(]" {p=1} p {print} /^@end/ {p=0}' ../h/*.h; done; }
           {
-            echo "### sizes"; echo '~~~'; wc -l ../h/*.h; echo '~~~'
-            echo "### interfaces"; echo '~~~'
-            grep -HE '^@interface [A-Za-z_]*(Calendar|AppSuggest|SiriSuggest|TopHit|SuggestedApp|ProactiveApp|AppIcon|AppsRow|AppShortcut|IconImage|IconView)[A-Za-z_]* ' ../h/*.h | cut -c1-230 | head -300
+            echo "### class bodies"; echo '~~~'
+            blocks SearchUICalendarIconImage SearchUIAppIconImage SearchUIHomeScreenAppIconView SearchUIAppIconsRowView SearchUIAppIconCardSectionView SearchUIAppIconUtilities SearchUIIconImageCache SBCalendarIconImageProvider SBHCalendarApplicationIcon SBHSiriSuggestionsElement | cut -c1-260 | head -c 150000
+            echo '~~~'
+            echo "### suggestion-ish interfaces"; echo '~~~'
+            grep -HE '^@interface [A-Za-z_]*(Predict|Suggest|ATX|Proactive|Siri)[A-Za-z_]* ' ../h/AppPredictionUI.h ../h/SearchUI.h ../h/SpotlightServices.h ../h/SpotlightUI.h ../h/CoreSuggestionsUI.h ../h/SpringBoardHome.h | cut -c1-200 | head -150
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
           true
