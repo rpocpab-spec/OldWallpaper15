@@ -322,17 +322,21 @@ static void OWWallStep(NSString *step) {
     [[old stringByAppendingFormat:@"%@\n", step] writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 
-static NSString *OWHideSyncSystemWallpaper(void) {
-    NSString *previous = [NSString stringWithContentsOfFile:OWHidePath(@"WallLog.txt") encoding:NSUTF8StringEncoding error:nil];
-    [[NSFileManager defaultManager] removeItemAtPath:OWHidePath(@"WallLog.txt") error:nil];
-    BOOL crashed = previous.length && ![previous hasSuffix:@"end\n"] && ![previous hasSuffix:@"start\n"] && ![previous hasSuffix:@"frameworks loaded\n"];
-    if (crashed) {
-        UIPasteboard.generalPasteboard.string = previous;
-        return [NSString stringWithFormat:@"%@\n\n%@\n\n%@",
-            OWHideText(@"The previous attempt did not finish. Last steps:", @"Прошлая попытка не завершилась. Последние шаги:"),
-            previous,
-            OWHideText(@"Copied. Paste it into the chat.", @"Скопировано. Вставьте в чат.")];
-    }
+// Вызов службы обоев падал в «Настройках» (нет нужных прав). Теперь тяжёлую часть делает SpringBoard:
+// «Настройки» шлют уведомление, SpringBoard вызывает сервер обоев, который у него уже запущен, и пишет ответ в файл.
+static __weak id sOWWallServer;
+
+%group OWWallServerHook
+%hook PBUIWallpaperServer
+- (id)init {
+    id server = %orig;
+    if (server) sOWWallServer = server;
+    return server;
+}
+%end
+%end
+
+static NSString *OWWallRun(void) {
     OWWallStep(@"start");
     NSString *lock = OWHidePath(@"Lock.jpg"), *home = OWHidePath(@"Home.jpg");
     UIImage *lockImage = [UIImage imageWithContentsOfFile:lock];
@@ -348,7 +352,7 @@ static NSString *OWHideSyncSystemWallpaper(void) {
                              @"PRSWallpaperObserver", @"PRSPosterConfiguration", @"PFPosterUpdater"])
         if (NSClassFromString(name)) [found addObject:name];
     OWWallStep(@"frameworks loaded");
-    Class service = NSClassFromString(@"PBUIWallpaperService");
+    id service = sOWWallServer;
     Class optionsClass = NSClassFromString(@"PBUIWallpaperOptions");
     SEL send = NSSelectorFromString(@"setWallpaperImage:adjustedImage:thumbnailData:imageHashData:wallpaperOptions:forLocations:currentWallpaperMode:");
     if (!service || !optionsClass || ![service respondsToSelector:send])
@@ -389,6 +393,44 @@ static NSString *OWHideSyncSystemWallpaper(void) {
     return [NSString stringWithFormat:@"%@\n%@\n\n%@", OWHideText(@"Wallpapers sent to the system.", @"Обои отправлены системе."),
             [report componentsJoinedByString:@"\n"],
             OWHideText(@"Check the lock screen and home screen.", @"Проверьте экран блокировки и рабочий стол.")];
+}
+
+static void OWWallHeard(CFNotificationCenterRef center, void *observer, CFStringRef name,
+                        const void *object, CFDictionaryRef userInfo) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSString *result = nil;
+        @try { result = OWWallRun(); } @catch (NSException *exception) {
+            result = [@"exception: " stringByAppendingString:exception.reason ?: @"?"];
+        }
+        [result writeToFile:OWHidePath(@"WallResult.txt") atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    });
+}
+
+static NSString *OWHideSyncSystemWallpaper(void) {
+    NSString *previous = [NSString stringWithContentsOfFile:OWHidePath(@"WallLog.txt") encoding:NSUTF8StringEncoding error:nil];
+    [[NSFileManager defaultManager] removeItemAtPath:OWHidePath(@"WallLog.txt") error:nil];
+    BOOL crashed = previous.length && ![previous hasSuffix:@"end\n"] && ![previous hasSuffix:@"start\n"] && ![previous hasSuffix:@"frameworks loaded\n"];
+    if (crashed) {
+        UIPasteboard.generalPasteboard.string = previous;
+        return [NSString stringWithFormat:@"%@\n\n%@\n\n%@",
+            OWHideText(@"The previous attempt did not finish. Last steps:", @"Прошлая попытка не завершилась. Последние шаги:"),
+            previous,
+            OWHideText(@"Copied. Paste it into the chat.", @"Скопировано. Вставьте в чат.")];
+    }
+    NSFileManager *files = NSFileManager.defaultManager;
+    if (![files fileExistsAtPath:OWHidePath(@"Lock.jpg")] && ![files fileExistsAtPath:OWHidePath(@"Home.jpg")])
+        return OWHideText(@"No tweak wallpapers set yet. Choose them in Settings → Wallpaper first.",
+                          @"Обои твика ещё не выбраны. Сначала выберите их в Настройки → Обои.");
+    NSString *resultPath = OWHidePath(@"WallResult.txt");
+    [files removeItemAtPath:resultPath error:nil];
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+        CFSTR("com.local.oldwallpaper15/wallsync"), NULL, NULL, YES);
+    for (int i = 0; i < 50; i++) {
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+        NSString *result = [NSString stringWithContentsOfFile:resultPath encoding:NSUTF8StringEncoding error:nil];
+        if (result.length) return result;
+    }
+    return OWHideText(@"SpringBoard did not answer.", @"SpringBoard не ответил.");
 }
 
 // ---------- Закреплённые приложения: до 8 штук на месте «Siri Suggestions» в поиске ----------
@@ -626,6 +668,10 @@ static void OWHideInsert(NSMutableArray *list) {
         OWHideLoad();
         %init(OWHideHome);
         OWPinSync();
+        dlopen("/System/Library/PrivateFrameworks/PaperBoardUI.framework/PaperBoardUI", RTLD_NOW);
+        %init(OWWallServerHook);
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, OWWallHeard,
+            CFSTR("com.local.oldwallpaper15/wallsync"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
         for (NSString *name in @[@"apps", @"hidden", @"launch", @"pinned", @"spotlaunch"])
             CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, OWHideHeard,
                 (__bridge CFStringRef)[@"com.local.oldwallpaper15/" stringByAppendingString:name], NULL,
