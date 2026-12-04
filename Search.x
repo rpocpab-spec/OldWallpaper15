@@ -755,11 +755,36 @@ static id OWPinModel(NSString *bundle) {
 
 // запуск делает SpringBoard (у Spotlight нет права запускать приложения): настройка + уведомление
 static void OWPinLaunch(NSString *bundle) {
+    // два пути нажатия (жест и методы значка) могут сработать вместе: второй запуск подряд пропускается
+    static CFAbsoluteTime last;
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (now - last < 0.6) return;
+    last = now;
+    OWPinLog([@"launch requested: " stringByAppendingString:bundle ?: @"?"]);
     CFPreferencesSetAppValue(CFSTR("OWLaunch"), (__bridge CFStringRef)bundle, CFSTR("com.apple.Spotlight"));
     CFPreferencesAppSynchronize(CFSTR("com.apple.Spotlight"));
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
         CFSTR("com.local.oldwallpaper15/spotlaunch"), NULL, NULL, YES);
 }
+
+void OWPinLogPublic(NSString *line) {
+    OWPinLog(line);
+}
+
+// Нажатие на закреплённый значок: свой жест, потому что результат у него «пустой» и система его не запускает
+static const void *kOWPinTapKey = &kOWPinTapKey;
+
+@interface OWPinTap : NSObject
+- (void)fire:(UITapGestureRecognizer *)gesture;
+@end
+
+@implementation OWPinTap
+- (void)fire:(UITapGestureRecognizer *)gesture {
+    NSString *bundle = objc_getAssociatedObject(gesture.view, kOWPinBundle);
+    OWPinLog([@"tap gesture: " stringByAppendingString:bundle ?: @"-"]);
+    if (bundle.length) OWPinLaunch(bundle);
+}
+@end
 
 // высота второго ряда: иконка вместе с подписью и промежуток
 static CGFloat OWPinStep(UIView *row) {
@@ -1006,25 +1031,32 @@ static void OWPinSwap(id model, UIView *view) {
         OWPinLog([NSString stringWithFormat:@"icon model: id=%@ pinned=%d", ident, bundle != nil]);
     } @catch (NSException *e) {}
     objc_setAssociatedObject(self, kOWPinBundle, bundle, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (bundle && !objc_getAssociatedObject(self, kOWPinTapKey)) {
+        OWPinTap *target = [OWPinTap new];
+        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:target action:@selector(fire:)];
+        tap.cancelsTouchesInView = NO;
+        [(UIView *)(id)self addGestureRecognizer:tap];
+        objc_setAssociatedObject(self, kOWPinTapKey, target, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
 }
 - (void)iconTapped:(id)sender {
     NSString *bundle = objc_getAssociatedObject(self, kOWPinBundle);
-    if (bundle.length) { OWPinLaunch(bundle); return; }
+    if (bundle.length) { OWPinLog([@"tap method: " stringByAppendingString:bundle]); OWPinLaunch(bundle); return; }
     %orig;
 }
 - (void)iconTapped:(id)sender modifierFlags:(NSInteger)flags {
     NSString *bundle = objc_getAssociatedObject(self, kOWPinBundle);
-    if (bundle.length) { OWPinLaunch(bundle); return; }
+    if (bundle.length) { OWPinLog([@"tap method: " stringByAppendingString:bundle]); OWPinLaunch(bundle); return; }
     %orig;
 }
 - (void)launchIcon {
     NSString *bundle = objc_getAssociatedObject(self, kOWPinBundle);
-    if (bundle.length) { OWPinLaunch(bundle); return; }
+    if (bundle.length) { OWPinLog([@"tap method: " stringByAppendingString:bundle]); OWPinLaunch(bundle); return; }
     %orig;
 }
 - (void)icon:(id)icon launchFromLocation:(id)location context:(id)context {
     NSString *bundle = objc_getAssociatedObject(self, kOWPinBundle);
-    if (bundle.length) { OWPinLaunch(bundle); return; }
+    if (bundle.length) { OWPinLog([@"tap method: " stringByAppendingString:bundle]); OWPinLaunch(bundle); return; }
     %orig;
 }
 %end
