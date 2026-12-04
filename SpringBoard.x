@@ -848,6 +848,17 @@ static UIImage *OWOldIcon(id icon, id image) {
 }
 %end
 
+// поставщик картинки календаря: «Поиск» и другие места могут спросить его напрямую, мимо значка; без этого
+// на экране оказываются сразу две картинки (системная с «FRI» и наша с «Friday»)
+%hook SBCalendarIconImageProvider
+- (id)unmaskedIconImageWithInfo:(OWIconInfo)info {
+    return OWCalendarIcon(%orig);
+}
+- (id)iconImageWithInfo:(OWIconInfo)info {
+    return OWCalendarIcon(%orig);
+}
+%end
+
 %hook _SBWallpaperSecureWindow
 - (void)layoutSubviews {
     %orig;
