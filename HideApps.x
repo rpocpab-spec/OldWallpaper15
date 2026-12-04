@@ -335,70 +335,58 @@ static void OWWallStep(NSString *step) {
 
 // Вызов службы обоев падал в «Настройках» (нет нужных прав). Теперь тяжёлую часть делает SpringBoard:
 // «Настройки» шлют уведомление, SpringBoard вызывает сервер обоев, который у него уже запущен, и пишет ответ в файл.
-static __weak id sOWWallServer;
+static NSPointerArray *sOWWallManagers;
 
+// В SpringBoard живут менеджеры настроек обоев (PBUIWallpaperConfigurationManager): ловим их при создании.
+// Через них обои записываются так же, как это делает система: изображение + параметры + битовая маска экранов.
 %group OWWallServerHook
-%hook PBUIWallpaperServer
-- (id)init {
-    id server = %orig;
-    if (server) sOWWallServer = server;
-    return server;
+%hook PBUIWallpaperConfigurationManager
+- (id)initWithWallpaperDataStores:(id)stores wallpaperSize:(CGSize)size scale:(double)scale sizeType:(NSInteger)type {
+    id manager = %orig;
+    if (manager) {
+        if (!sOWWallManagers) sOWWallManagers = [NSPointerArray weakObjectsPointerArray];
+        [sOWWallManagers addPointer:(__bridge void *)manager];
+    }
+    return manager;
 }
 %end
 %end
 
 static NSString *OWWallRun(void) {
     OWWallStep(@"start");
-    NSString *lock = OWHidePath(@"Lock.jpg"), *home = OWHidePath(@"Home.jpg");
-    UIImage *lockImage = [UIImage imageWithContentsOfFile:lock];
-    UIImage *homeImage = [UIImage imageWithContentsOfFile:home];
+    UIImage *lockImage = [UIImage imageWithContentsOfFile:OWHidePath(@"Lock.jpg")];
+    UIImage *homeImage = [UIImage imageWithContentsOfFile:OWHidePath(@"Home.jpg")];
     if (!lockImage && !homeImage)
         return OWHideText(@"No tweak wallpapers set yet. Choose them in Settings → Wallpaper first.",
                           @"Обои твика ещё не выбраны. Сначала выберите их в Настройки → Обои.");
-    dlopen("/System/Library/PrivateFrameworks/PaperBoardUI.framework/PaperBoardUI", RTLD_NOW);
-    dlopen("/System/Library/PrivateFrameworks/SpringBoardFoundation.framework/SpringBoardFoundation", RTLD_NOW);
-    dlopen("/System/Library/PrivateFrameworks/PosterBoardServices.framework/PosterBoardServices", RTLD_NOW);
-    NSMutableArray *found = [NSMutableArray array];
-    for (NSString *name in @[@"PBUIWallpaperServer", @"SBFWallpaperConfigurationManager", @"PBUIWallpaperConfigurationManager",
-                             @"PRSWallpaperObserver", @"PRSPosterConfiguration", @"PFPosterUpdater"])
-        if (NSClassFromString(name)) [found addObject:name];
-    OWWallStep(@"frameworks loaded");
-    id service = sOWWallServer;
+    NSMutableArray *managers = [NSMutableArray array];
+    for (id manager in sOWWallManagers.allObjects) if (manager) [managers addObject:manager];
     Class optionsClass = NSClassFromString(@"PBUIWallpaperOptions");
-    SEL send = NSSelectorFromString(@"setWallpaperImage:adjustedImage:thumbnailData:imageHashData:wallpaperOptions:forLocations:currentWallpaperMode:");
-    if (!service || !optionsClass || ![service respondsToSelector:send])
-        return [NSString stringWithFormat:@"%@\n%@",
-            OWHideText(@"This iOS has no wallpaper service available here.",
-                       @"В этой iOS здесь нет службы обоев."),
-            found.count ? [found componentsJoinedByString:@", "] : @"-"];
-    // forVariants у менеджера обоев — битовая маска: 1 — экран блокировки, 2 — рабочий стол
     SEL optionsSel = NSSelectorFromString(@"optionsWithName:parallaxFactor:zoomScale:supportsCropping:cropRect:portrait:");
-    SEL hashSel = NSSelectorFromString(@"pbui_imageHashData");
+    SEL setImage = NSSelectorFromString(@"setWallpaperImage:wallpaperOptions:forVariants:");
+    OWWallStep([NSString stringWithFormat:@"managers=%lu", (unsigned long)managers.count]);
+    if (!managers.count || !optionsClass || ![optionsClass respondsToSelector:optionsSel])
+        return OWHideText(@"No wallpaper manager has been captured yet. Respring and try again.",
+                          @"Менеджер обоев ещё не пойман. Сделайте респринг и повторите.");
     NSMutableArray *report = [NSMutableArray array];
     for (int pass = 0; pass < 2; pass++) {
         UIImage *image = pass ? homeImage : lockImage;
         if (!image) continue;
-        NSInteger bit = pass ? 2 : 1;
-        OWWallStep([NSString stringWithFormat:@"pass %d: thumbnail", pass]);
-        NSData *thumb = UIImageJPEGRepresentation(image, 0.7);
-        OWWallStep(@"hash");
-        NSData *hash = [image respondsToSelector:hashSel] ? ((id (*)(id, SEL))objc_msgSend)(image, hashSel) : nil;
-        if (!hash) hash = [NSData dataWithData:thumb];
-        id options = [optionsClass respondsToSelector:optionsSel]
-            ? ((id (*)(id, SEL, id, double, double, BOOL, CGRect, BOOL))objc_msgSend)(optionsClass, optionsSel, @"BackTo13", 0.0, 1.0, NO, CGRectZero, YES)
-            : nil;
-        // типы по дизассемблеру: «места» и режим передаются объектами NSNumber (а не множеством или массивом)
-        OWWallStep(@"calling service");
-        NSString *done = nil, *failed = nil;
-        @try {
-            ((id (*)(id, SEL, id, id, id, id, id, id, id))objc_msgSend)(service, send, image, image, thumb, hash, options, @(bit), @0);
-            done = @"NSNumber";
-        } @catch (NSException *exception) {
-            failed = exception.reason;
+        NSInteger bit = pass ? 2 : 1;   // 1 — экран блокировки, 2 — рабочий стол
+        id options = ((id (*)(id, SEL, id, double, double, BOOL, CGRect, BOOL))objc_msgSend)(
+            optionsClass, optionsSel, @"BackTo13", 0.0, 1.0, NO, CGRectZero, YES);
+        int accepted = 0, total = 0;
+        for (id manager in managers) {
+            if (![manager respondsToSelector:setImage]) continue;
+            total++;
+            OWWallStep([NSString stringWithFormat:@"pass %d: manager %@", pass, NSStringFromClass([manager class])]);
+            @try {
+                if (((BOOL (*)(id, SEL, id, id, NSInteger))objc_msgSend)(manager, setImage, image, options, bit)) accepted++;
+            } @catch (NSException *exception) {
+                OWWallStep([@"exception: " stringByAppendingString:exception.reason ?: @"?"]);
+            }
         }
-        OWWallStep(@"returned");
-        [report addObject:[NSString stringWithFormat:@"%@: %@", pass ? @"Home" : @"Lock",
-                           done ? [@"sent via " stringByAppendingString:done] : (failed ?: @"failed")]];
+        [report addObject:[NSString stringWithFormat:@"%@: %d/%d", pass ? @"Home" : @"Lock", accepted, total]];
     }
     OWWallStep(@"end");
     return [NSString stringWithFormat:@"%@\n%@\n\n%@", OWHideText(@"Wallpapers sent to the system.", @"Обои отправлены системе."),
@@ -420,7 +408,7 @@ static void OWWallHeard(CFNotificationCenterRef center, void *observer, CFString
 static NSString *OWHideSyncSystemWallpaper(void) {
     NSString *previous = [NSString stringWithContentsOfFile:OWHidePath(@"WallLog.txt") encoding:NSUTF8StringEncoding error:nil];
     [[NSFileManager defaultManager] removeItemAtPath:OWHidePath(@"WallLog.txt") error:nil];
-    BOOL crashed = previous.length && ![previous hasSuffix:@"end\n"] && ![previous hasSuffix:@"start\n"] && ![previous hasSuffix:@"frameworks loaded\n"];
+    BOOL crashed = previous.length && [previous containsString:@"pass "] && ![previous hasSuffix:@"end\n"];
     if (crashed) {
         UIPasteboard.generalPasteboard.string = previous;
         return [NSString stringWithFormat:@"%@\n\n%@\n\n%@",
