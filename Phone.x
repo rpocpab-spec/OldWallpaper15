@@ -1836,6 +1836,14 @@ static void OWInitCardGroups(void) {
         OWInitCardGroups();
         return;
     }
+    // «Контакты» во время звонка открывает не само приложение, а служба показа ContactsUI (список, «Списки», карточка):
+    // без твика в ней остаётся оформление iOS 17.4.1
+    if ([bundle containsString:@"ContactsViewService"] || [NSProcessInfo.processInfo.processName isEqualToString:@"ContactsViewService"]) {
+        notify_register_check(kOWPhoneState, &sPhoneToken);
+        sPhoneFlags = 0;
+        OWInitCardGroups();
+        return;
+    }
     BOOL contacts = [bundle isEqualToString:@"com.apple.MobileAddressBook"];
     if (![bundle isEqualToString:@"com.apple.mobilephone"] && !contacts) return;
     notify_register_check(kOWPhoneState, &sPhoneToken);
