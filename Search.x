@@ -917,12 +917,16 @@ static void OWCalendarFix(UIView *view) {
 %end
 %end
 
+static void OWInitPins(void) {
+    if (NSClassFromString(@"SearchUIAppIconsRowView")) %init(OWSearchPins);
+}
+
 %ctor {
     if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) {
         %init(OWSearchSpringBoard);
         // в iOS 17 строка «Siri Suggestions» рисуется в самом SpringBoard
         dlopen("/System/Library/PrivateFrameworks/SearchUI.framework/SearchUI", RTLD_NOW);
-        if (NSClassFromString(@"SearchUIAppIconsRowView")) %init(OWSearchPins);
+        OWInitPins();
         if (NSClassFromString(@"SearchUIHomeScreenAppIconView")) %init(OWSearchCalendar);
         return;
     }
@@ -962,5 +966,5 @@ static void OWCalendarFix(UIView *view) {
     if (NSClassFromString(@"SearchUICollectionViewCell")) %init(OWSearchPlatter);
     if (NSClassFromString(@"SearchUIBackgroundColorView")) %init(OWSearchPlateColor);
     if (NSClassFromString(@"SearchUIAppIconUtilities")) %init(OWSearchIcons);
-    if (NSClassFromString(@"SearchUIAppIconsRowView")) %init(OWSearchPins);
+    OWInitPins();
 }
