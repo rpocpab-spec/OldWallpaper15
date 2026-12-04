@@ -76,11 +76,14 @@ NSString *OWSearchSummary(void) {
     CFPreferencesAppSynchronize(CFSTR("com.apple.Spotlight"));
     id text = CFBridgingRelease(CFPreferencesCopyAppValue(kOWSearchText, CFSTR("com.apple.Spotlight")));
     id trail = CFBridgingRelease(CFPreferencesCopyAppValue(kOWSearchTrail, CFSTR("com.apple.Spotlight")));
-    id pinLog = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("OWPinLog"), CFSTR("com.apple.Spotlight")));
+    id pinLogSB = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("OWPinLog.SpringBoard"), CFSTR("com.apple.Spotlight")));
+    id pinLogSP = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("OWPinLog.Spotlight"), CFSTR("com.apple.Spotlight")));
+    NSString *pinLog = [NSString stringWithFormat:@"[SpringBoard]\n%@\n[Spotlight]\n%@",
+        [pinLogSB isKindOfClass:NSString.class] ? pinLogSB : @"-", [pinLogSP isKindOfClass:NSString.class] ? pinLogSP : @"-"];
     return [NSString stringWithFormat:@"search: flags=%llu\ntrail: %@\n%@\n== pins log\n%@\n", state,
         [trail isKindOfClass:NSString.class] ? trail : @"-",
         [text isKindOfClass:NSString.class] ? text : @"search: no details",
-        [pinLog isKindOfClass:NSString.class] ? pinLog : @"-"];
+        pinLog];
 }
 
 static id OWSearchGet(id target, NSString *name) {
@@ -698,7 +701,8 @@ static void OWPinLog(NSString *line) {
     [seen addObject:line];
     [lines addObject:line];
     NSString *text = [lines componentsJoinedByString:@"\n"];
-    CFPreferencesSetAppValue(CFSTR("OWPinLog"), (__bridge CFStringRef)text, CFSTR("com.apple.Spotlight"));
+    CFPreferencesSetAppValue((__bridge CFStringRef)[@"OWPinLog." stringByAppendingString:NSProcessInfo.processInfo.processName ?: @"?"],
+        (__bridge CFStringRef)text, CFSTR("com.apple.Spotlight"));
     id old = CFBridgingRelease(CFPreferencesCopyAppValue(kOWSearchText, CFSTR("com.apple.Spotlight")));
     if (![old isKindOfClass:NSString.class] || ![(NSString *)old length] || [(NSString *)old hasPrefix:@"OW15 pins log"])
         CFPreferencesSetAppValue(kOWSearchText, (__bridge CFStringRef)[@"OW15 pins log\n" stringByAppendingString:text], CFSTR("com.apple.Spotlight"));
@@ -990,6 +994,19 @@ static void OWPinSwap(id model, UIView *view) {
 }
 %end
 %hook SearchUIHomeScreenAppIconView
+- (void)updateWithRowModel:(id)model {
+    %orig;
+    NSString *bundle = nil;
+    @try {
+        SEL identifying = NSSelectorFromString(@"identifyingResult"), identifier = NSSelectorFromString(@"identifier");
+        id result = [model respondsToSelector:identifying] ? ((id (*)(id, SEL))objc_msgSend)(model, identifying) : nil;
+        id ident = [result respondsToSelector:identifier] ? ((id (*)(id, SEL))objc_msgSend)(result, identifier) : nil;
+        if ([ident isKindOfClass:NSString.class] && OWPinsQueryEmpty((UIView *)(id)self) && [OWPinsList() containsObject:ident])
+            bundle = ident;
+        OWPinLog([NSString stringWithFormat:@"icon model: id=%@ pinned=%d", ident, bundle != nil]);
+    } @catch (NSException *e) {}
+    objc_setAssociatedObject(self, kOWPinBundle, bundle, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
 - (void)iconTapped:(id)sender {
     NSString *bundle = objc_getAssociatedObject(self, kOWPinBundle);
     if (bundle.length) { OWPinLaunch(bundle); return; }
@@ -1013,6 +1030,10 @@ static void OWPinSwap(id model, UIView *view) {
 %end
 %end
 
+static void OWInitCalendar(void) {
+    if (NSClassFromString(@"SearchUIHomeScreenAppIconView")) %init(OWSearchCalendar);
+}
+
 static void OWInitPins(void) {
     if (NSClassFromString(@"SearchUIAppIconsRowView")) %init(OWSearchPins);
 }
@@ -1026,7 +1047,7 @@ static void OWInitPins(void) {
             NSClassFromString(@"SearchUIAppIconsRowView") != nil, NSClassFromString(@"SearchUIHomeScreenAppIconView") != nil,
             NSClassFromString(@"SearchUICalendarIconImage") != nil, NSClassFromString(@"SearchUIAppIconCardSectionView") != nil]);
         OWInitPins();
-        if (NSClassFromString(@"SearchUIHomeScreenAppIconView")) %init(OWSearchCalendar);
+        OWInitCalendar();
         return;
     }
     if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.Spotlight"]) return;
@@ -1066,4 +1087,5 @@ static void OWInitPins(void) {
     if (NSClassFromString(@"SearchUIBackgroundColorView")) %init(OWSearchPlateColor);
     if (NSClassFromString(@"SearchUIAppIconUtilities")) %init(OWSearchIcons);
     OWInitPins();
+    OWInitCalendar();
 }
