@@ -25,7 +25,7 @@ jobs:
           IMG=/System/Library/PrivateFrameworks/SearchUI.framework/SearchUI
           { echo "### disass help"; echo '~~~'; ipsw dyld disass --help 2>&1 | head -50; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
           for sym in '+[SearchUIAppIconsRowView numberOfIcons]' '-[SearchUIAppIconsRowView updateWithResultsForRow:]' '-[SearchUIHomeScreenAppIconView updateWithRowModel:]' '-[SearchUIAppIconsRowView numberOfItemsInGridArrangement:]' '-[SearchUIAppIconsRowView gridArrangement:itemAtIndex:columns:rows:horizontalAlignment:verticalAlignment:]' '+[SearchUIAppIconUtilities numberOfAppIconsPerRow]'; do
-            perl -e 'alarm shift; exec @ARGV' 600 ipsw dyld disass "$D" --symbol "$sym" --image "$IMG" < /dev/null > out.s 2> out.err
+            perl -e 'alarm shift; exec @ARGV' 600 ipsw dyld disass "$D" --symbol "$sym" --symbol-image SearchUI < /dev/null > out.s 2> out.err
             { echo "### $sym (exit $?, $(wc -l < out.s) lines)"; echo '~~~'; head -3 out.err; sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' out.s | grep -Ev '^(pacibsp|autibsp|nop)' | cut -c1-170 | head -150; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
           done
           true
