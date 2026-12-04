@@ -282,11 +282,6 @@ static id OWHideProperty(id specifier, NSString *key) {
     return ((id (*)(id, SEL, id))objc_msgSend)(specifier, get, key);
 }
 
-static BOOL OWHideIsGroup(id specifier) {
-    SEL type = NSSelectorFromString(@"cellType");
-    return [specifier respondsToSelector:type] && ((NSInteger (*)(id, SEL))objc_msgSend)(specifier, type) == 0;
-}
-
 // Действие «Wallpaper Sync»: обои твика (Lock.jpg / Home.jpg) становятся системными обоями iOS.
 // В iOS 17 их хранит PosterBoard, и открытого способа записи нет, поэтому здесь пробуются
 // известные точки входа; что именно нашлось на этой прошивке, показывается в окне.
