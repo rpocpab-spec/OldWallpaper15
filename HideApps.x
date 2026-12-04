@@ -334,7 +334,7 @@ static NSString *OWHideSyncSystemWallpaper(void) {
                    @"Список методов обоев скопирован в буфер обмена. Вставьте его в чат.")];
 }
 
-// ---------- Закреплённые приложения: до 6 штук на месте «Siri Suggestions» в поиске ----------
+// ---------- Закреплённые приложения: до 8 штук на месте «Siri Suggestions» в поиске ----------
 @interface OWPinnedController : UITableViewController
 @property (nonatomic, strong) NSMutableArray *pinned;
 @property (nonatomic, copy) NSArray *apps;
@@ -391,7 +391,7 @@ static void OWPinReady(CFNotificationCenterRef center, void *observer, CFStringR
     return section == 0 ? self.pinned.count : self.apps.count;
 }
 - (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section {
-    return section == 0 ? OWHideText(@"Pinned (up to 6)", @"Закреплённые (до 6)") : OWHideText(@"Apps", @"Приложения");
+    return section == 0 ? OWHideText(@"Pinned (up to 8)", @"Закреплённые (до 8)") : OWHideText(@"Apps", @"Приложения");
 }
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
     return section == 0 ? OWHideText(@"These apps replace Siri Suggestions in Search, in this order. Drag to reorder, swipe or tap the red button to remove.",
@@ -437,9 +437,9 @@ static void OWPinReady(CFNotificationCenterRef center, void *observer, CFStringR
     NSString *identifier = self.apps[path.row][@"id"];
     if ([self.pinned containsObject:identifier]) {
         [self.pinned removeObject:identifier];
-    } else if (self.pinned.count >= 6) {
+    } else if (self.pinned.count >= 8) {
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:self.title
-            message:OWHideText(@"Only 6 apps can be pinned. Remove one first.", @"Можно закрепить только 6 приложений. Сначала уберите одно.")
+            message:OWHideText(@"Only 8 apps can be pinned. Remove one first.", @"Можно закрепить только 8 приложений. Сначала уберите одно.")
             preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
         [self presentViewController:alert animated:YES completion:nil];
