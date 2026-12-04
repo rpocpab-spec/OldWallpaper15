@@ -265,12 +265,16 @@ static UIImage *OWHideSmall(UIImage *image) {
 
 @end
 
-// ---------- Строка «Hidden Apps»: Настройки → Универсальный доступ → раздел «General» ----------
-@interface AccessibilitySettingsController : UIViewController
+
+// ---------- Пункт «BackTo13» в главном списке «Настроек»: Hidden Apps и «Обои твика» ----------
+@interface PSUIPrefsListController : UIViewController
 - (id)specifierAtIndexPath:(NSIndexPath *)path;
 @end
 
-static NSString *const kOWHideRow = @"OWHiddenApps";
+static NSString *const kOWHideRow = @"OWBackTo13";
+
+static BOOL OWHideRussian(void) { return [NSLocale.preferredLanguages.firstObject hasPrefix:@"ru"]; }
+static NSString *OWHideText(NSString *en, NSString *ru) { return OWHideRussian() ? ru : en; }
 
 static id OWHideProperty(id specifier, NSString *key) {
     SEL get = NSSelectorFromString(@"propertyForKey:");
@@ -283,36 +287,87 @@ static BOOL OWHideIsGroup(id specifier) {
     return [specifier respondsToSelector:type] && ((NSInteger (*)(id, SEL))objc_msgSend)(specifier, type) == 0;
 }
 
-// строка встаёт последней в разделе «General» (там же «Guided Access»)
-static NSUInteger OWHidePlace(NSArray *list) {
-    NSUInteger inside = NSNotFound;
-    for (NSUInteger i = 0; i < list.count; i++) {
-        id specifier = list[i];
-        id name = OWHideAsk(specifier, @"name");
-        if (![name isKindOfClass:NSString.class]) continue;
-        if (OWHideIsGroup(specifier)) {
-            if ([name caseInsensitiveCompare:@"General"] == NSOrderedSame
-                || [name caseInsensitiveCompare:@"Основные"] == NSOrderedSame) { inside = i; break; }
-        } else if ([OWHideProperty(specifier, @"id") isEqual:@"GUIDED_ACCESS_TITLE"]
-                   || [name isEqualToString:@"Guided Access"] || [name isEqualToString:@"Гид-доступ"]) {
-            inside = i;
-            break;
-        }
-    }
-    if (inside == NSNotFound) return NSNotFound;
-    for (NSUInteger i = inside + 1; i < list.count; i++)
-        if (OWHideIsGroup(list[i])) return i;
-    return list.count;
+// Действие «Wallpaper Sync»: обои твика (Lock.jpg / Home.jpg) становятся системными обоями iOS.
+// В iOS 17 их хранит PosterBoard, и открытого способа записи нет, поэтому здесь пробуются
+// известные точки входа; что именно нашлось на этой прошивке, показывается в окне.
+static NSString *OWHideSyncSystemWallpaper(void) {
+    NSString *lock = OWHidePath(@"Lock.jpg"), *home = OWHidePath(@"Home.jpg");
+    UIImage *lockImage = [UIImage imageWithContentsOfFile:lock];
+    UIImage *homeImage = [UIImage imageWithContentsOfFile:home];
+    if (!lockImage && !homeImage)
+        return OWHideText(@"No tweak wallpapers set yet. Choose them in Settings → Wallpaper first.",
+                          @"Обои твика ещё не выбраны. Сначала выберите их в Настройки → Обои.");
+    dlopen("/System/Library/PrivateFrameworks/PaperBoardUI.framework/PaperBoardUI", RTLD_NOW);
+    dlopen("/System/Library/PrivateFrameworks/SpringBoardFoundation.framework/SpringBoardFoundation", RTLD_NOW);
+    dlopen("/System/Library/PrivateFrameworks/PosterBoardServices.framework/PosterBoardServices", RTLD_NOW);
+    NSMutableArray *found = [NSMutableArray array];
+    for (NSString *name in @[@"PBUIWallpaperServer", @"SBFWallpaperConfigurationManager", @"PBUIWallpaperConfigurationManager",
+                             @"PRSWallpaperObserver", @"PRSPosterConfiguration", @"PFPosterUpdater"])
+        if (NSClassFromString(name)) [found addObject:name];
+    Class legacy = NSClassFromString(@"SBFWallpaperConfigurationManager");
+    SEL setter = NSSelectorFromString(@"setWallpaperImage:adjustedImage:thumbnailData:imageData:wallpaperMode:variant:");
+    if (legacy && [legacy instancesRespondToSelector:setter])
+        return OWHideText(@"This iOS still has the old wallpaper writer, but it is not wired yet.",
+                          @"В этой iOS есть старый способ записи обоев, но он ещё не подключён.");
+    return [NSString stringWithFormat:@"%@\n%@", OWHideText(@"This iOS does not allow setting the system wallpaper from Settings yet.",
+        @"Эта iOS пока не позволяет поставить системные обои из «Настроек»."),
+        found.count ? [found componentsJoinedByString:@", "] : @"-"];
 }
 
-static void OWHideInsert(NSMutableArray *list, id target) {
+@interface OWTweakController : UITableViewController
+@end
+
+@implementation OWTweakController
+- (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"BackTo13";
+}
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return 2; }
+- (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
+    return OWHideText(@"Wallpaper Sync puts the wallpapers chosen in the tweak onto the system Lock Screen and Home Screen.",
+                      @"«Синхронизация обоев» ставит обои, выбранные в твике, на системные экраны блокировки и «Домой».");
+}
+- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
+    UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    if (ip.row == 0) {
+        c.textLabel.text = @"Hidden Apps";
+        c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    } else {
+        c.textLabel.text = OWHideText(@"Wallpaper Sync", @"Синхронизация обоев");
+        c.textLabel.textColor = self.view.tintColor;
+    }
+    return c;
+}
+- (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [t deselectRowAtIndexPath:ip animated:YES];
+    if (ip.row == 0) {
+        [self.navigationController pushViewController:[OWHiddenController new] animated:YES];
+        return;
+    }
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:OWHideText(@"Wallpaper Sync", @"Синхронизация обоев")
+        message:OWHideSyncSystemWallpaper() preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+@end
+
+// строка встаёт после «Game Center» отдельной группой — там же, где обычно строки других твиков
+static void OWHideInsert(NSMutableArray *list) {
     for (id specifier in list)
         if ([OWHideProperty(specifier, @"id") isEqual:kOWHideRow]) return;
     Class cls = NSClassFromString(@"PSSpecifier");
     SEL make = NSSelectorFromString(@"preferenceSpecifierNamed:target:set:get:detail:cell:edit:");
-    if (!list.count || ![cls respondsToSelector:make]) return;
+    SEL group = NSSelectorFromString(@"groupSpecifierWithName:");
+    if (!list.count || ![cls respondsToSelector:make] || ![cls respondsToSelector:group]) return;
+    NSUInteger place = list.count;
+    for (NSUInteger i = 0; i < list.count; i++) {
+        id name = OWHideAsk(list[i], @"name");
+        if ([name isKindOfClass:NSString.class] && [name isEqualToString:@"Game Center"]) { place = i + 1; break; }
+    }
+    id header = ((id (*)(id, SEL, id))objc_msgSend)(cls, group, nil);
     id row = ((id (*)(id, SEL, id, id, SEL, SEL, Class, NSInteger, Class))objc_msgSend)(cls, make,
-        @"Hidden Apps", target, NULL, NULL, Nil, 1, Nil);
+        @"BackTo13", nil, NULL, NULL, Nil, 1, Nil);
     SEL put = NSSelectorFromString(@"setProperty:forKey:");
     if (![row respondsToSelector:put]) return;
     ((void (*)(id, SEL, id, id))objc_msgSend)(row, put, kOWHideRow, @"id");
@@ -320,28 +375,27 @@ static void OWHideInsert(NSMutableArray *list, id target) {
         imageWithActions:^(UIGraphicsImageRendererContext *c) {
             [UIColor.systemIndigoColor setFill];
             [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, 29, 29) cornerRadius:6.5] fill];
-            UIImage *eye = [[UIImage systemImageNamed:@"eye.slash.fill"]
+            UIImage *glyph = [[UIImage systemImageNamed:@"clock.arrow.circlepath"]
                 imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
-            [eye drawInRect:CGRectMake(4.5, 6.5, 20, 16)];
+            [glyph drawInRect:CGRectMake(4.5, 4.5, 20, 20)];
         }];
     ((void (*)(id, SEL, id, id))objc_msgSend)(row, put, icon, @"iconImage");
-    NSUInteger place = OWHidePlace(list);
-    // раздел не найден (другой язык системы) — строка добавляется в самый конец
-    [list insertObject:row atIndex:place == NSNotFound ? list.count : place];
+    [list insertObject:row atIndex:place];
+    if (header) [list insertObject:header atIndex:place];
 }
 
 %group OWHideSettings
 
-%hook AccessibilitySettingsController
+%hook PSUIPrefsListController
 - (id)specifiers {
     id list = %orig;
-    if ([list isKindOfClass:NSMutableArray.class]) OWHideInsert(list, self);
+    if ([list isKindOfClass:NSMutableArray.class]) OWHideInsert(list);
     return list;
 }
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
     if ([OWHideProperty([self specifierAtIndexPath:path], @"id") isEqual:kOWHideRow]) {
         [table deselectRowAtIndexPath:path animated:YES];
-        OWHiddenController *page = [OWHiddenController new];
+        OWTweakController *page = [OWTweakController new];
         if (self.navigationController) [self.navigationController pushViewController:page animated:YES];
         else [self showViewController:page sender:self];
         return;
@@ -362,8 +416,9 @@ static void OWHideInsert(NSMutableArray *list, id target) {
                 (__bridge CFStringRef)[@"com.local.oldwallpaper15/" stringByAppendingString:name], NULL,
                 CFNotificationSuspensionBehaviorDeliverImmediately);
     } else if ([bundle isEqualToString:@"com.apple.Preferences"]) {
-        dlopen("/System/Library/PreferenceBundles/AccessibilitySettings.bundle/AccessibilitySettings", RTLD_NOW);
-        if (NSClassFromString(@"AccessibilitySettingsController")) {
+        dlopen("/System/Library/PrivateFrameworks/Settings/PreferencesUI.framework/PreferencesUI", RTLD_NOW);
+        dlopen("/System/Library/PrivateFrameworks/PreferencesUI.framework/PreferencesUI", RTLD_NOW);
+        if (NSClassFromString(@"PSUIPrefsListController")) {
             %init(OWHideSettings);
         }
     }
