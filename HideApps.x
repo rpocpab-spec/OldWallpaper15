@@ -298,6 +298,7 @@ static id OWHideProperty(id specifier, NSString *key) {
 // Действие «Wallpaper Sync»: обои твика (Lock.jpg / Home.jpg) становятся системными обоями iOS.
 // В iOS 17 их хранит PosterBoard, и открытого способа записи нет, поэтому здесь пробуются
 // известные точки входа; что именно нашлось на этой прошивке, показывается в окне.
+#include <objc/message.h>
 static NSString *OWHideSyncSystemWallpaper(void) {
     NSString *lock = OWHidePath(@"Lock.jpg"), *home = OWHidePath(@"Home.jpg");
     UIImage *lockImage = [UIImage imageWithContentsOfFile:lock];
@@ -312,39 +313,44 @@ static NSString *OWHideSyncSystemWallpaper(void) {
     for (NSString *name in @[@"PBUIWallpaperServer", @"SBFWallpaperConfigurationManager", @"PBUIWallpaperConfigurationManager",
                              @"PRSWallpaperObserver", @"PRSPosterConfiguration", @"PFPosterUpdater"])
         if (NSClassFromString(name)) [found addObject:name];
-    Class legacy = NSClassFromString(@"SBFWallpaperConfigurationManager");
-    SEL setter = NSSelectorFromString(@"setWallpaperImage:adjustedImage:thumbnailData:imageData:wallpaperMode:variant:");
-    if (legacy && [legacy instancesRespondToSelector:setter])
-        return OWHideText(@"This iOS still has the old wallpaper writer, but it is not wired yet.",
-                          @"В этой iOS есть старый способ записи обоев, но он ещё не подключён.");
-    // способа записи пока нет: собирается список методов классов обоев, он копируется в буфер обмена
-    NSMutableString *dump = [NSMutableString stringWithFormat:@"iOS %@\n", UIDevice.currentDevice.systemVersion];
-    for (NSString *name in @[@"SBFWallpaperConfigurationManager", @"PBUIWallpaperConfigurationManager",
-                             @"PBUIWallpaperServer", @"PRSWallpaperObserver"]) {
-        Class cls = NSClassFromString(name);
-        if (!cls) continue;
-        for (int meta = 0; meta < 2; meta++) {
-            Class target = meta ? object_getClass(cls) : cls;
-            unsigned count = 0;
-            Method *methods = class_copyMethodList(target, &count);
-            for (unsigned i = 0; i < count; i++) {
-                NSString *selector = NSStringFromSelector(method_getName(methods[i]));
-                if ([selector rangeOfString:@"set" options:NSCaseInsensitiveSearch].location == NSNotFound &&
-                    [selector rangeOfString:@"wallpaper" options:NSCaseInsensitiveSearch].location == NSNotFound &&
-                    [selector rangeOfString:@"image" options:NSCaseInsensitiveSearch].location == NSNotFound) continue;
-                const char *types = method_getTypeEncoding(methods[i]);
-                [dump appendFormat:@"%@ %@ %@ %s\n", name, meta ? @"+" : @"-", selector, types ?: ""];
+    Class service = NSClassFromString(@"PBUIWallpaperService");
+    Class optionsClass = NSClassFromString(@"PBUIWallpaperOptions");
+    SEL send = NSSelectorFromString(@"setWallpaperImage:adjustedImage:thumbnailData:imageHashData:wallpaperOptions:forLocations:currentWallpaperMode:");
+    if (!service || !optionsClass || ![service respondsToSelector:send])
+        return [NSString stringWithFormat:@"%@\n%@",
+            OWHideText(@"This iOS has no wallpaper service available here.",
+                       @"В этой iOS здесь нет службы обоев."),
+            found.count ? [found componentsJoinedByString:@", "] : @"-"];
+    // forVariants у менеджера обоев — битовая маска: 1 — экран блокировки, 2 — рабочий стол
+    SEL optionsSel = NSSelectorFromString(@"optionsWithName:parallaxFactor:zoomScale:supportsCropping:cropRect:portrait:");
+    SEL hashSel = NSSelectorFromString(@"pbui_imageHashData");
+    NSMutableArray *report = [NSMutableArray array];
+    for (int pass = 0; pass < 2; pass++) {
+        UIImage *image = pass ? homeImage : lockImage;
+        if (!image) continue;
+        NSInteger bit = pass ? 2 : 1;
+        NSData *thumb = UIImageJPEGRepresentation(image, 0.7);
+        NSData *hash = [image respondsToSelector:hashSel] ? ((id (*)(id, SEL))objc_msgSend)(image, hashSel) : nil;
+        if (!hash) hash = [NSData dataWithData:thumb];
+        id options = [optionsClass respondsToSelector:optionsSel]
+            ? ((id (*)(id, SEL, id, double, double, BOOL, CGRect, BOOL))objc_msgSend)(optionsClass, optionsSel, @"BackTo13", 0.0, 1.0, NO, CGRectZero, YES)
+            : nil;
+        NSString *done = nil, *failed = nil;
+        for (id locations in @[[NSSet setWithObject:@(bit)], @[@(bit)], @(bit)]) {
+            @try {
+                ((id (*)(id, SEL, id, id, id, id, id, id, id))objc_msgSend)(service, send, image, image, thumb, hash, options, locations, @0);
+                done = NSStringFromClass([locations class]);
+            } @catch (NSException *exception) {
+                failed = exception.reason;
             }
-            free(methods);
+            if (done) break;
         }
+        [report addObject:[NSString stringWithFormat:@"%@: %@", pass ? @"Home" : @"Lock",
+                           done ? [@"sent via " stringByAppendingString:done] : (failed ?: @"failed")]];
     }
-    UIPasteboard.generalPasteboard.string = dump;
-    return [NSString stringWithFormat:@"%@\n%@\n\n%@",
-        OWHideText(@"This iOS does not allow setting the system wallpaper from Settings yet.",
-                   @"Эта iOS пока не позволяет поставить системные обои из «Настроек»."),
-        found.count ? [found componentsJoinedByString:@", "] : @"-",
-        OWHideText(@"A list of wallpaper methods was copied. Paste it into the chat.",
-                   @"Список методов обоев скопирован в буфер обмена. Вставьте его в чат.")];
+    return [NSString stringWithFormat:@"%@\n%@\n\n%@", OWHideText(@"Wallpapers sent to the system.", @"Обои отправлены системе."),
+            [report componentsJoinedByString:@"\n"],
+            OWHideText(@"Check the lock screen and home screen.", @"Проверьте экран блокировки и рабочий стол.")];
 }
 
 // ---------- Закреплённые приложения: до 8 штук на месте «Siri Suggestions» в поиске ----------
