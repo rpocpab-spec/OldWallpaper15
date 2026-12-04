@@ -396,7 +396,7 @@ static void OWWallHeard(CFNotificationCenterRef center, void *observer, CFString
     });
 }
 
-static NSString *OWHideSyncSystemWallpaper(void) {
+__attribute__((unused)) static NSString *OWHideSyncSystemWallpaper(void) {
     NSString *previous = [NSString stringWithContentsOfFile:OWHidePath(@"WallLog.txt") encoding:NSUTF8StringEncoding error:nil];
     [[NSFileManager defaultManager] removeItemAtPath:OWHidePath(@"WallLog.txt") error:nil];
     BOOL crashed = previous.length && [previous containsString:@"pass "] && ![previous hasSuffix:@"end\n"];
@@ -553,8 +553,8 @@ static void OWPinReady(CFNotificationCenterRef center, void *observer, CFStringR
 }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return 3; }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
-    return OWHideText(@"Wallpaper Sync puts the wallpapers chosen in the tweak onto the system Lock Screen and Home Screen.",
-                      @"«Синхронизация обоев» ставит обои, выбранные в твике, на системные экраны блокировки и «Домой».");
+    return OWHideText(@"Opens the iOS 17 wallpaper picker. iOS 17 does not let tweaks set system wallpapers directly, so the tweak wallpapers can be saved to Photos and picked there.",
+                      @"Открывает выбор обоев iOS 17. iOS 17 не даёт твикам ставить системные обои напрямую, поэтому обои твика можно сохранить в «Фото» и выбрать там.");
 }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
@@ -565,7 +565,7 @@ static void OWPinReady(CFNotificationCenterRef center, void *observer, CFStringR
         c.textLabel.text = OWHideText(@"Pinned Apps", @"Закреплённые приложения");
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else {
-        c.textLabel.text = OWHideText(@"Wallpaper Sync", @"Синхронизация обоев");
+        c.textLabel.text = OWHideText(@"Wallpapers", @"Обои");
         c.textLabel.textColor = self.view.tintColor;
     }
     return c;
@@ -580,9 +580,25 @@ static void OWPinReady(CFNotificationCenterRef center, void *observer, CFStringR
         [self.navigationController pushViewController:[OWPinnedController new] animated:YES];
         return;
     }
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:OWHideText(@"Wallpaper Sync", @"Синхронизация обоев")
-        message:OWHideSyncSystemWallpaper() preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    void (^openPicker)(void) = ^{
+        [UIApplication.sharedApplication openURL:[NSURL URLWithString:@"prefs:root=Wallpaper"] options:@{} completionHandler:nil];
+    };
+    UIImage *lockImage = [UIImage imageWithContentsOfFile:OWHidePath(@"Lock.jpg")];
+    UIImage *homeImage = [UIImage imageWithContentsOfFile:OWHidePath(@"Home.jpg")];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:OWHideText(@"Wallpapers", @"Обои")
+        message:OWHideText(@"Choose a wallpaper in the iOS 17 picker.", @"Выберите обои в стандартном выборе iOS 17.")
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:OWHideText(@"Open wallpaper picker", @"Открыть выбор обоев")
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { openPicker(); }]];
+    if (lockImage || homeImage) {
+        [alert addAction:[UIAlertAction actionWithTitle:OWHideText(@"Save tweak wallpapers to Photos and open picker", @"Сохранить обои твика в «Фото» и открыть выбор")
+            style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            if (lockImage) UIImageWriteToSavedPhotosAlbum(lockImage, nil, NULL, NULL);
+            if (homeImage) UIImageWriteToSavedPhotosAlbum(homeImage, nil, NULL, NULL);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), openPicker);
+        }]];
+    }
+    [alert addAction:[UIAlertAction actionWithTitle:OWHideText(@"Cancel", @"Отмена") style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 @end
