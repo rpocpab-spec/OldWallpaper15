@@ -76,9 +76,11 @@ NSString *OWSearchSummary(void) {
     CFPreferencesAppSynchronize(CFSTR("com.apple.Spotlight"));
     id text = CFBridgingRelease(CFPreferencesCopyAppValue(kOWSearchText, CFSTR("com.apple.Spotlight")));
     id trail = CFBridgingRelease(CFPreferencesCopyAppValue(kOWSearchTrail, CFSTR("com.apple.Spotlight")));
-    return [NSString stringWithFormat:@"search: flags=%llu\ntrail: %@\n%@\n", state,
+    id pinLog = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("OWPinLog"), CFSTR("com.apple.Spotlight")));
+    return [NSString stringWithFormat:@"search: flags=%llu\ntrail: %@\n%@\n== pins log\n%@\n", state,
         [trail isKindOfClass:NSString.class] ? trail : @"-",
-        [text isKindOfClass:NSString.class] ? text : @"search: no details"];
+        [text isKindOfClass:NSString.class] ? text : @"search: no details",
+        [pinLog isKindOfClass:NSString.class] ? pinLog : @"-"];
 }
 
 static id OWSearchGet(id target, NSString *name) {
@@ -896,7 +898,47 @@ static void OWCalendarFix(UIView *view) {
 %end
 %end
 
+// В iOS 17.4.1 «Siri Suggestions» — это SearchUIMultiResultCollectionViewCell с коллекцией ячеек приложений;
+// список приложений лежит в модели строки (multiResults). Подмена его на закреплённые даёт и два ряда, и «Show Less».
+static void OWPinSwap(id model, UIView *view) {
+    @try {
+        SEL set = NSSelectorFromString(@"setMultiResults:"), get = NSSelectorFromString(@"multiResults");
+        if (!model || ![model respondsToSelector:set]) {
+            OWPinLog([@"swap: no setMultiResults on " stringByAppendingString:NSStringFromClass([model class]) ?: @"nil"]);
+            return;
+        }
+        NSArray *old = [model respondsToSelector:get] ? ((id (*)(id, SEL))objc_msgSend)(model, get) : nil;
+        BOOL empty = OWPinsQueryEmpty(view);
+        NSArray *pins = empty ? OWPinsList() : nil;
+        OWPinLog([NSString stringWithFormat:@"swap: view=%@ old=%lu empty=%d pins=%lu", NSStringFromClass(view.class),
+            (unsigned long)old.count, empty, (unsigned long)pins.count]);
+        if (!pins.count) return;
+        NSMutableArray *results = [NSMutableArray array];
+        for (NSString *bundle in pins) {
+            id one = OWPinResult(bundle);
+            if (one) [results addObject:one];
+        }
+        if (results.count != pins.count) return;
+        ((void (*)(id, SEL, id))objc_msgSend)(model, set, results);
+        OWPinLog([NSString stringWithFormat:@"swap done: %lu", (unsigned long)results.count]);
+    } @catch (NSException *e) {
+        OWPinLog([@"swap exception: " stringByAppendingString:e.reason ?: @"?"]);
+    }
+}
+
 %group OWSearchPins
+%hook SearchUIMultiResultCollectionViewCell
+- (void)updateWithRowModel:(id)model {
+    OWPinSwap(model, (UIView *)(id)self);
+    %orig(model);
+}
+%end
+%hook SearchUIMultiResultCollectionView
+- (void)updateWithRowModel:(id)model {
+    OWPinSwap(model, (UIView *)(id)self);
+    %orig(model);
+}
+%end
 %hook SearchUIAppIconsRowView
 - (void)updateWithResultsForRow:(id)results {
     UIView *row = (UIView *)(id)self;
