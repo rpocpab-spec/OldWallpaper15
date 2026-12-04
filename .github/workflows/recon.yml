@@ -15,33 +15,33 @@ jobs:
           brew tap blacktop/tap
           brew trust --formula blacktop/tap/ipsw blacktop/tap/ipsw-frida || true
           brew install blacktop/tap/ipsw && ipsw version
-      - name: Wallpaper classes of 17.4.1
+      - name: SearchUI classes
         run: |
           set +e; set -u
           mkdir -p w h && cd w
           D=$(find out -name dyld_shared_cache_arm64e | head -1)
           D="$PWD/$D"
           P=/System/Library/PrivateFrameworks
-          for n in PaperBoardUI SpringBoardFoundation; do
-            ipsw class-dump "$D" "$P/$n.framework/$n" > "../h/$n.h" 2>/dev/null
-            echo "$n: $(wc -l < ../h/$n.h) lines"
-          done
+          ipsw class-dump "$D" "$P/SearchUI.framework/SearchUI" > ../h/SearchUI.h 2>/dev/null
+          wc -l ../h/SearchUI.h
           {
-            echo "### service and locations"; echo '~~~'
-            awk '/^@interface (PBUIWallpaperService|PBUIWallpaperServiceInterfaceSpecification|PBUIWallpaperUpdateLocationsAction|PBUIWallpaperClientToServerInterface)[ :(]/ {p=1} p {print} /^@end/ {p=0}' ../h/PaperBoardUI.h | cut -c1-300 | head -c 20000
-            grep -hE 'Location' ../h/PaperBoardUI.h | cut -c1-240 | sort -u | head -60
+            echo "### MultiResult and icon interfaces"; echo '~~~'
+            grep -hE '^@interface [A-Za-z_]*(MultiResult|AppIcon|CalendarIcon|IconImage|RowModel)[A-Za-z_]* ' ../h/SearchUI.h | cut -c1-200 | head -80
+            echo '~~~'
+            echo "### bodies"; echo '~~~'
+            awk '/^@interface (SearchUIMultiResultCardSectionView|SearchUIMultiResultCollectionViewCell|SearchUICalendarIconImage|SearchUIAppIconImage|SearchUIAppIconsRowView|SearchUIHomeScreenAppIconView)[ :(]/ {p=1} p {print} /^@end/ {p=0}' ../h/SearchUI.h | grep -vE '^@property' | cut -c1-240 | head -c 40000
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
           true
-      - name: Disassemble the full setter and its callers
+      - name: Disassemble
         run: |
           set +e; set -u
           cd w
           D=$(find out -name dyld_shared_cache_arm64e | head -1)
           D="$PWD/$D"
-          IMG=/System/Library/PrivateFrameworks/PaperBoardUI.framework/PaperBoardUI
-          for sym in '+[PBUIWallpaperService setWallpaperImage:adjustedImage:thumbnailData:imageHashData:wallpaperOptions:forLocations:currentWallpaperMode:]' '+[PBUIWallpaperService sharedServer]' '+[PBUIWallpaperService server]'; do
+          IMG=/System/Library/PrivateFrameworks/SearchUI.framework/SearchUI
+          for sym in '-[SearchUIAppIconsRowView updateWithResultsForRow:]' '-[SearchUIHomeScreenAppIconView updateWithRowModel:]' '-[SearchUICalendarIconImage loadImageWithScale:isDarkStyle:]' '-[SearchUIAppIconsRowView initWithFrame:]'; do
             perl -e 'alarm shift; exec @ARGV' 600 ipsw dyld disass "$D" --symbol "$sym" --symbol-image "$IMG" < /dev/null > out.s 2> out.err
-            { echo "### $sym (exit $?, $(wc -l < out.s) lines)"; echo '~~~'; head -3 out.err; sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' out.s | grep -Ev '^(pacibsp|autibsp|nop)' | cut -c1-170 | head -220; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
+            { echo "### $sym (exit $?, $(wc -l < out.s) lines)"; echo '~~~'; head -3 out.err; sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' out.s | grep -Ev '^(pacibsp|autibsp|nop)' | grep -E 'objc_msgSend|^[-+]\[|; ' | cut -c1-190 | head -120; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
           done
           true
