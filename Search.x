@@ -678,6 +678,187 @@ static void OWSearchPlateTheme(UIView *plate) {
 %end
 %end
 
+// ---------- Закреплённые приложения на месте «Siri Suggestions» ----------
+// В iOS 17.4.1 ряд SearchUIAppIconsRowView держит 4 иконки (+numberOfIcons) и получает массив SFSearchResult;
+// SearchUIHomeScreenAppIconView -updateWithRowModel: берёт идентификатор приложения из результата (identifier).
+// Первые четыре закреплённых подставляются вместо результатов системы, остальные четыре рисуются вторым рядом
+// ниже. Список кладёт в настройки com.apple.Spotlight SpringBoard (ключ OWPinned); пока он пуст, ряд системный.
+static const void *kOWPinBundle = &kOWPinBundle;
+static const void *kOWPinExtras = &kOWPinExtras;
+static const void *kOWPinActive = &kOWPinActive;
+
+static NSArray *OWPinsList(void) {
+    CFPreferencesAppSynchronize(CFSTR("com.apple.Spotlight"));
+    id value = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("OWPinned"), CFSTR("com.apple.Spotlight")));
+    NSArray *list = [value isKindOfClass:NSArray.class] ? value : nil;
+    NSMutableArray *out = [NSMutableArray array];
+    for (id item in list)
+        if ([item isKindOfClass:NSString.class] && [(NSString *)item length] && out.count < 8) [out addObject:item];
+    return out;
+}
+
+// закреплённые подставляются только при пустом запросе: иначе ряд показывает настоящие результаты
+static BOOL OWPinsQueryEmpty(UIView *view) {
+    UIWindow *window = view.window;
+    if (!window) return YES;
+    NSMutableArray *queue = [NSMutableArray arrayWithObject:window];
+    int steps = 0;
+    while (queue.count && steps++ < 400) {
+        UIView *next = queue.firstObject;
+        [queue removeObjectAtIndex:0];
+        if ([next isKindOfClass:UITextField.class]) return [(UITextField *)next text].length == 0;
+        [queue addObjectsFromArray:next.subviews];
+    }
+    return YES;
+}
+
+static id OWPinResult(NSString *bundle) {
+    Class results = NSClassFromString(@"SFSearchResult");
+    SEL ident = NSSelectorFromString(@"setIdentifier:");
+    if (!results || ![results instancesRespondToSelector:ident]) return nil;
+    id result = [[results alloc] init];
+    ((void (*)(id, SEL, id))objc_msgSend)(result, ident, bundle);
+    return result;
+}
+
+static id OWPinModel(NSString *bundle) {
+    Class models = NSClassFromString(@"SearchUIRowModel");
+    SEL make = NSSelectorFromString(@"initWithResult:itemIdentifier:");
+    id result = OWPinResult(bundle);
+    if (!result || !models || ![models instancesRespondToSelector:make]) return nil;
+    return ((id (*)(id, SEL, id, id))objc_msgSend)([models alloc], make, result, nil);
+}
+
+// запуск делает SpringBoard (у Spotlight нет права запускать приложения): настройка + уведомление
+static void OWPinLaunch(NSString *bundle) {
+    CFPreferencesSetAppValue(CFSTR("OWLaunch"), (__bridge CFStringRef)bundle, CFSTR("com.apple.Spotlight"));
+    CFPreferencesAppSynchronize(CFSTR("com.apple.Spotlight"));
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+        CFSTR("com.local.oldwallpaper15/spotlaunch"), NULL, NULL, YES);
+}
+
+// высота второго ряда: иконка вместе с подписью и промежуток
+static CGFloat OWPinStep(UIView *row) {
+    NSArray *views = [(id)row valueForKey:@"iconViews"];
+    UIView *first = [views.firstObject isKindOfClass:UIView.class] ? views.firstObject : nil;
+    CGFloat height = first.frame.size.height;
+    if (height <= 0 && first) height = [first sizeThatFits:CGSizeMake(200, 200)].height;
+    return height > 0 ? height + 8 : 0;
+}
+
+static void OWPinsApply(UIView *row, NSArray *pins) {
+    NSArray *views = [(id)row valueForKey:@"iconViews"];
+    NSUInteger inRow = MIN(pins.count, (NSUInteger)4);
+    for (NSUInteger i = 0; i < views.count; i++)
+        objc_setAssociatedObject(views[i], kOWPinBundle, i < inRow ? pins[i] : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSUInteger extra = pins.count > 4 ? pins.count - 4 : 0;
+    NSMutableArray *list = objc_getAssociatedObject(row, kOWPinExtras);
+    if (!list) {
+        list = [NSMutableArray array];
+        objc_setAssociatedObject(row, kOWPinExtras, list, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    Class icons = NSClassFromString(@"SearchUIHomeScreenAppIconView");
+    SEL delegate = NSSelectorFromString(@"setEngagementDelegate:"), update = NSSelectorFromString(@"updateWithRowModel:");
+    while (extra > list.count && list.count < 4 && icons) {
+        UIView *icon = [[icons alloc] init];
+        if (!icon) break;
+        if ([icon respondsToSelector:delegate]) ((void (*)(id, SEL, id))objc_msgSend)(icon, delegate, row);
+        [row addSubview:icon];
+        [list addObject:icon];
+    }
+    for (NSUInteger i = 0; i < list.count; i++) {
+        UIView *icon = list[i];
+        id model = i < extra ? OWPinModel(pins[4 + i]) : nil;
+        if (model && [icon respondsToSelector:update]) {
+            ((void (*)(id, SEL, id))objc_msgSend)(icon, update, model);
+            objc_setAssociatedObject(icon, kOWPinBundle, pins[4 + i], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            icon.hidden = NO;
+        } else {
+            objc_setAssociatedObject(icon, kOWPinBundle, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            icon.hidden = YES;
+        }
+    }
+    BOOL was = [objc_getAssociatedObject(row, kOWPinActive) boolValue], now = extra > 0;
+    objc_setAssociatedObject(row, kOWPinActive, @(now), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [row setNeedsLayout];
+    if (was != now) {
+        [row invalidateIntrinsicContentSize];
+        UIView *up = row.superview;
+        while (up && ![up isKindOfClass:UICollectionView.class]) up = up.superview;
+        if (up) dispatch_async(dispatch_get_main_queue(), ^{
+            [[(UICollectionView *)up collectionViewLayout] invalidateLayout];
+        });
+    }
+}
+
+%group OWSearchPins
+%hook SearchUIAppIconsRowView
+- (void)updateWithResultsForRow:(id)results {
+    UIView *row = (UIView *)(id)self;
+    NSArray *pins = nil;
+    @try { if (OWPinsQueryEmpty(row)) pins = OWPinsList(); } @catch (NSException *e) { pins = nil; }
+    NSMutableArray *first = [NSMutableArray array];
+    for (NSUInteger i = 0; i < MIN(pins.count, (NSUInteger)4); i++) {
+        id one = OWPinResult(pins[i]);
+        if (one) [first addObject:one];
+    }
+    if (!pins.count || first.count != MIN(pins.count, (NSUInteger)4)) {
+        %orig;
+        @try { OWPinsApply(row, nil); } @catch (NSException *e) {}
+        return;
+    }
+    %orig(first);
+    @try { OWPinsApply(row, pins); } @catch (NSException *e) {}
+}
+- (CGSize)sizeThatFits:(CGSize)size {
+    CGSize fitted = %orig;
+    if ([objc_getAssociatedObject(self, kOWPinActive) boolValue]) fitted.height += OWPinStep((UIView *)(id)self);
+    return fitted;
+}
+- (void)layoutSubviews {
+    %orig;
+    NSArray *list = objc_getAssociatedObject(self, kOWPinExtras);
+    if (!list.count || ![objc_getAssociatedObject(self, kOWPinActive) boolValue]) return;
+    UIView *row = (UIView *)(id)self;
+    NSArray *views = [(id)row valueForKey:@"iconViews"];
+    CGFloat step = OWPinStep(row);
+    UIView *first = [views.firstObject isKindOfClass:UIView.class] ? views.firstObject : nil;
+    if (!first || step <= 0) return;
+    // ряд системы мог встать по центру увеличенной высоты: возвращаем его наверх
+    CGFloat top = first.frame.origin.y, height = first.frame.size.height;
+    if (top > 0.5 && fabs(top - (row.bounds.size.height - height) / 2) < 1.5) {
+        for (UIView *icon in views) icon.frame = CGRectOffset(icon.frame, 0, -step / 2);
+    }
+    for (NSUInteger i = 0; i < list.count && i < views.count; i++) {
+        UIView *icon = list[i];
+        if (!icon.hidden) icon.frame = CGRectOffset(((UIView *)views[i]).frame, 0, step);
+    }
+}
+%end
+%hook SearchUIHomeScreenAppIconView
+- (void)iconTapped:(id)sender {
+    NSString *bundle = objc_getAssociatedObject(self, kOWPinBundle);
+    if (bundle.length) { OWPinLaunch(bundle); return; }
+    %orig;
+}
+- (void)iconTapped:(id)sender modifierFlags:(NSInteger)flags {
+    NSString *bundle = objc_getAssociatedObject(self, kOWPinBundle);
+    if (bundle.length) { OWPinLaunch(bundle); return; }
+    %orig;
+}
+- (void)launchIcon {
+    NSString *bundle = objc_getAssociatedObject(self, kOWPinBundle);
+    if (bundle.length) { OWPinLaunch(bundle); return; }
+    %orig;
+}
+- (void)icon:(id)icon launchFromLocation:(id)location context:(id)context {
+    NSString *bundle = objc_getAssociatedObject(self, kOWPinBundle);
+    if (bundle.length) { OWPinLaunch(bundle); return; }
+    %orig;
+}
+%end
+%end
+
 %ctor {
     if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) {
         %init(OWSearchSpringBoard);
@@ -719,4 +900,5 @@ static void OWSearchPlateTheme(UIView *plate) {
     if (NSClassFromString(@"SearchUICollectionViewCell")) %init(OWSearchPlatter);
     if (NSClassFromString(@"SearchUIBackgroundColorView")) %init(OWSearchPlateColor);
     if (NSClassFromString(@"SearchUIAppIconUtilities")) %init(OWSearchIcons);
+    if (NSClassFromString(@"SearchUIAppIconsRowView")) %init(OWSearchPins);
 }
