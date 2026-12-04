@@ -116,9 +116,12 @@ static void OWPinSync(void) {
 
 void OWPinLogPublic(NSString *line);
 
+extern CFAbsoluteTime gOWNativeUntil;
+
 // Открыть выбор обоев: пробуем адреса по очереди, пока один не сработает.
 static void OWHideOpenPicker(NSArray *urls, NSUInteger index) {
     if (index >= urls.count) return;
+    gOWNativeUntil = CFAbsoluteTimeGetCurrent() + 120;   // системный экран «Обои» без подмены на экран твика
     [UIApplication.sharedApplication openURL:[NSURL URLWithString:urls[index]] options:@{}
         completionHandler:^(BOOL success) {
             if (!success) dispatch_async(dispatch_get_main_queue(), ^{ OWHideOpenPicker(urls, index + 1); });
