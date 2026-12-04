@@ -335,15 +335,13 @@ static NSString *OWHideSyncSystemWallpaper(void) {
         id options = [optionsClass respondsToSelector:optionsSel]
             ? ((id (*)(id, SEL, id, double, double, BOOL, CGRect, BOOL))objc_msgSend)(optionsClass, optionsSel, @"BackTo13", 0.0, 1.0, NO, CGRectZero, YES)
             : nil;
+        // типы по дизассемблеру: «места» и режим передаются объектами NSNumber (а не множеством или массивом)
         NSString *done = nil, *failed = nil;
-        for (id locations in @[[NSSet setWithObject:@(bit)], @[@(bit)], @(bit)]) {
-            @try {
-                ((id (*)(id, SEL, id, id, id, id, id, id, id))objc_msgSend)(service, send, image, image, thumb, hash, options, locations, @0);
-                done = NSStringFromClass([locations class]);
-            } @catch (NSException *exception) {
-                failed = exception.reason;
-            }
-            if (done) break;
+        @try {
+            ((id (*)(id, SEL, id, id, id, id, id, id, id))objc_msgSend)(service, send, image, image, thumb, hash, options, @(bit), @0);
+            done = @"NSNumber";
+        } @catch (NSException *exception) {
+            failed = exception.reason;
         }
         [report addObject:[NSString stringWithFormat:@"%@: %@", pass ? @"Home" : @"Lock",
                            done ? [@"sent via " stringByAppendingString:done] : (failed ?: @"failed")]];
