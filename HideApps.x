@@ -114,12 +114,27 @@ static void OWPinSync(void) {
     CFPreferencesAppSynchronize(CFSTR("com.apple.Spotlight"));
 }
 
+void OWPinLogPublic(NSString *line);
+
 static void OWHideLaunch(NSString *wanted) {
+    OWPinLogPublic([@"SB launch heard: " stringByAppendingString:wanted ?: @"nil"]);
     SEL launch = NSSelectorFromString(@"launchFromLocation:context:");
     for (id icon in OWHideLeafIcons(OWHideModel())) {
         if (![OWHideAsk(icon, @"leafIdentifier") isEqual:wanted] || ![icon respondsToSelector:launch]) continue;
         ((void (*)(id, SEL, id, id))objc_msgSend)(icon, launch, @"SBIconLocationRoot", nil);
+        OWPinLogPublic(@"SB launched via icon");
         return;
+    }
+    // значка нет на экранах «Домой» (или он скрыт): запуск через службу приложений
+    Class workspaceClass = NSClassFromString(@"LSApplicationWorkspace");
+    SEL defaultSel = NSSelectorFromString(@"defaultWorkspace");
+    id workspace = [workspaceClass respondsToSelector:defaultSel] ? ((id (*)(id, SEL))objc_msgSend)(workspaceClass, defaultSel) : nil;
+    SEL open = NSSelectorFromString(@"openApplicationWithBundleID:");
+    if (wanted.length && [workspace respondsToSelector:open]) {
+        ((BOOL (*)(id, SEL, id))objc_msgSend)(workspace, open, wanted);
+        OWPinLogPublic(@"SB launched via workspace");
+    } else {
+        OWPinLogPublic(@"SB launch: no way");
     }
 }
 
