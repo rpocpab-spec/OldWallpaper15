@@ -27,14 +27,9 @@ jobs:
             echo "$n: $(wc -l < ../h/$n.h) lines"
           done
           {
-            echo "### interfaces"; echo '~~~'
-            grep -hE '^@interface (PBUIWallpaper|SBFWallpaper|SBFMutableWallpaper)[A-Za-z_]* ' ../h/PaperBoardUI.h ../h/SpringBoardFoundation.h | cut -c1-200 | head -80
-            echo '~~~'
-            echo "### enums and constants"; echo '~~~'
-            grep -hE 'PBUIWallpaperVariant|SBFWallpaperVariant|PBUIWallpaperMode|PBUIWallpaperLocation|WallpaperMode' ../h/PaperBoardUI.h ../h/SpringBoardFoundation.h | cut -c1-240 | sort -u | head -60
-            echo '~~~'
-            echo "### bodies"; echo '~~~'
-            awk '/^@interface (PBUIWallpaperConfigurationManager|PBUIWallpaperOptions|PBUIMutableWallpaperOptions|PBUIWallpaperConfiguration|SBFWallpaperOptions|SBFWallpaperConfiguration)[ :(]/ {p=1} p {print} /^@end/ {p=0}' ../h/*.h | cut -c1-300 | head -c 50000
+            echo "### service and locations"; echo '~~~'
+            awk '/^@interface (PBUIWallpaperService|PBUIWallpaperServiceInterfaceSpecification|PBUIWallpaperUpdateLocationsAction|PBUIWallpaperClientToServerInterface)[ :(]/ {p=1} p {print} /^@end/ {p=0}' ../h/PaperBoardUI.h | cut -c1-300 | head -c 20000
+            grep -hE 'Location' ../h/PaperBoardUI.h | cut -c1-240 | sort -u | head -60
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
           true
@@ -45,7 +40,7 @@ jobs:
           D=$(find out -name dyld_shared_cache_arm64e | head -1)
           D="$PWD/$D"
           IMG=/System/Library/PrivateFrameworks/PaperBoardUI.framework/PaperBoardUI
-          for sym in '-[PBUIWallpaperConfigurationManager setWallpaperImage:originalImage:thumbnailData:imageHashData:wallpaperOptions:forVariants:options:wallpaperMode:isMigrating:]' '-[PBUIWallpaperConfigurationManager wallpaperOptionsForVariant:]' '-[PBUIWallpaperConfigurationManager wallpaperConfigurationForVariant:]'; do
+          for sym in '+[PBUIWallpaperService setWallpaperImage:adjustedImage:thumbnailData:imageHashData:wallpaperOptions:forLocations:currentWallpaperMode:]' '+[PBUIWallpaperService sharedServer]' '+[PBUIWallpaperService server]'; do
             perl -e 'alarm shift; exec @ARGV' 600 ipsw dyld disass "$D" --symbol "$sym" --symbol-image "$IMG" < /dev/null > out.s 2> out.err
             { echo "### $sym (exit $?, $(wc -l < out.s) lines)"; echo '~~~'; head -3 out.err; sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' out.s | grep -Ev '^(pacibsp|autibsp|nop)' | cut -c1-170 | head -220; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
           done
