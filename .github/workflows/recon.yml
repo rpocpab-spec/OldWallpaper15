@@ -27,11 +27,17 @@ jobs:
             echo "$f: $(wc -l < ../h/$f.h) lines" >> "$GITHUB_STEP_SUMMARY"
           done
           {
-            echo "### switcher bodies"; echo '~~~'
-            awk '/^@interface (CSPosterSwitcherActivationManager|CSPosterSwitcherPresentationStatus|CSPosterSwitcherViewController)[ :(]/ {p=1} p {print} /^@end/ {p=0}' ../h/CoverSheet.h | cut -c1-220 | head -c 14000
+            echo "### CSCoverSheetViewController poster methods"; echo '~~~'
+            awk '/^@interface CSCoverSheetViewController[ :(]/ {p=1} p {print} /^@end/ {p=0}' ../h/CoverSheet.h | grep -E '^-\[' | grep -iE 'poster|switcher|activat|customiz|longpress|editing' | cut -c1-200
             echo '~~~'
-            echo "### who references activation manager"; echo '~~~'
-            grep -hn 'CSPosterSwitcherActivationManager\|CSPosterSwitcherViewController \*' ../h/CoverSheet.h | cut -c1-200 | head -30
+            echo "### activateWithHandler disassembly"; echo '~~~'
+            IMG=/System/Library/PrivateFrameworks/CoverSheet.framework/CoverSheet
+            perl -e 'alarm shift; exec @ARGV' 600 ipsw dyld disass "$D" --symbol '-[CSPosterSwitcherActivationManager activateWithHandler:onFailure:]' --symbol-image "$IMG" < /dev/null > out.s 2> out.err
+            head -3 out.err
+            sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' out.s | grep -Ev '^(pacibsp|autibsp|nop)' | grep -E 'objc_msgSend|; |^-\[' | cut -c1-190 | head -90
+            echo '~~~'
+            echo "### categories / other classes calling activate"; echo '~~~'
+            grep -hn 'activateWithHandler' ../h/*.h | cut -c1-200 | head -20
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
           true
