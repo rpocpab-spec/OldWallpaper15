@@ -1,63 +1,41 @@
 name: recon
 on: workflow_dispatch
 jobs:
-  mc:
+  spot:
     runs-on: macos-15-intel
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: Restore firmware cache
-        id: dsc
         uses: actions/cache@v4
         with:
           path: w/out
-          key: dsc-se2020-13.4.1-v1
+          key: dsc-se2020-17.4.1-v1
       - name: Install ipsw
         run: |
           brew tap blacktop/tap
           brew trust --formula blacktop/tap/ipsw blacktop/tap/ipsw-frida || true
           brew install blacktop/tap/ipsw && ipsw version
-      - name: Fetch dyld cache and resources
+      - name: Spotlight and icon classes of 17.4.1
         run: |
           set +e; set -u
-          mkdir -p w && cd w
-          URL=$(ipsw download ipsw --device iPhone12,8 --version 13.4.1 --urls | grep -Eo 'https?://[^ "]+\.ipsw' | head -1)
-          case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*|http://updates-http.cdn-apple.com/*|http://*.apple.com/*) ;; *) echo "not an Apple URL: $URL"; exit 1;; esac
-          if [ -z "$(find out -name dyld_shared_cache_arm64e 2>/dev/null | head -1)" ]; then
-            ipsw extract --dyld --output out "$URL" < /dev/null || { curl -fsSL --retry 3 -o fw.ipsw "$URL" && ipsw extract --dyld --output out fw.ipsw < /dev/null; }
+          mkdir -p w h && cd w
+          D=$(find out -name dyld_shared_cache_arm64e 2>/dev/null | head -1)
+          if [ -z "$D" ]; then
+            URL=$(ipsw download ipsw --device iPhone12,8 --version 17.4.1 --urls | grep -Eo 'https?://[^ "]+\.ipsw' | head -1)
+            case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*|http://updates-http.cdn-apple.com/*|http://*.apple.com/*) ;; *) echo "not an Apple URL: $URL"; exit 1;; esac
+            ipsw extract --dyld --dyld-arch arm64e --remote "$URL" -o out < /dev/null
+            D=$(find out -name dyld_shared_cache_arm64e | head -1)
           fi
-          curl -fsSL --retry 3 -o fw.ipsw "$URL"
-          DMG=$(unzip -l fw.ipsw | awk '$4 ~ /\.dmg$/ {print $1, $4}' | sort -n | tail -1 | awk '{print $2}')
-          unzip -q fw.ipsw "$DMG" -d fs && rm fw.ipsw
-          mkdir -p mnt
-          hdiutil attach "fs/$DMG" -mountpoint "$PWD/mnt" -nobrowse -readonly
-          MC=mnt/System/Library/PrivateFrameworks/MediaControls.framework
-          mkdir -p res; cp -R "$MC/AudioRoutingControl-Dark.ca" "$MC/AudioRoutingCorner.ca" res/ 2>/dev/null
-          ls -la $MC | head -80 > res/ls.txt
-          hdiutil detach "$PWD/mnt" || true
-          rm -rf fs
-      - name: MediaControls routing button bodies
-        run: |
-          set +e; set -u
-          cd w
-          D=$(find out -name dyld_shared_cache_arm64e | head -1)
-          test -n "$D" || exit 1
           D="$PWD/$D"
-          ipsw dyld disass "$D" --image /System/Library/PrivateFrameworks/MediaControls.framework/MediaControls < /dev/null 2> dis.err > mc.s
-          pick() { awk -v k="$1" '/^[-+][[].*\]:$/ {f=($0 ~ k)} f' mc.s; }
-          clean() { sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' | grep -Ev '^(stp|ldp|pacibsp|retab|ret$|adrp|mov fp|bl j__objc_(retain|release|autorelease))' | cut -c1-140; }
+          P=/System/Library/PrivateFrameworks
+          for n in SpringBoardHome SearchUI SpotlightUI SpotlightServices SearchUICardKitProviderSupport SpringBoardUI IconServices SpringBoardUIServices CoreSuggestionsUI AppPredictionUI ATXUI; do
+            ipsw class-dump "$D" "$P/$n.framework/$n" > "../h/$n.h" 2>/dev/null
+            echo "$n: $(wc -l < ../h/$n.h) lines"
+          done
           {
-            echo "### mc 13.4.1"; echo '~~~'
-            echo "lines: $(wc -l < mc.s)"; head -2 dis.err
-            echo "##### package states"
-            for f in res/AudioRoutingControl-Dark.ca res/AudioRoutingCorner.ca; do echo "== $f"; ls $f | head; grep -oE '(LKState|LKStateElement|LKStateTransition|LKStateTransitionElement)[^>]*(name|fromState|toState)="[^"]*"( [a-zA-Z]+="[^"]*")*' $f/main.caml | cut -c1-200 | head -80; grep -oE '<LKState name="[^"]*"' $f/main.caml; done
-            echo "##### routing classes"
-            grep -E '^[-+][[]MediaControls[A-Za-z]*(Rout|Endpoint|Device|Picker)[A-Za-z]* ' mc.s | sed -E 's/^[-+][[]([A-Za-z]+) .*/\1/' | sort | uniq -c | sort -rn | head -60
-            echo "##### RoutingButtonView labels"
-            grep -E '^[-+][[]MediaControlsRoutingButtonView ' mc.s | sed -E 's/\]:$/]/' | head -80
-            echo "##### RoutingButtonView bodies"
-            pick '^[-+][[]MediaControlsRoutingButtonView (_?updateGlyphState|_?update[A-Za-z:]*|setCurrentMode:|setPickedRouteStatus[A-Za-z:]*|_?updateRouteStatus[A-Za-z:]*|setRoutingContext[A-Za-z:]*|_?set[A-Za-z]*State[A-Za-z:]*|_?currentMode|layoutSubviews|initWithFrame:|setRouteStatus[A-Za-z:]*|setShowsPickedRoute[A-Za-z:]*)\]:' | clean | head -c 90000
-            echo "##### Route cell / device cell bodies"
-            pick '^[-+][[]MediaControls[A-Za-z]*(Rout|Endpoint|Device)[A-Za-z]*Cell (_?update[A-Za-z:]*|setRoute[A-Za-z:]*|layoutSubviews|initWith[A-Za-z:]*|setEndpoint[A-Za-z:]*|_?set[A-Za-z]*Icon[A-Za-z:]*|prepareForReuse|setPicked[A-Za-z:]*|setShowsPlaying[A-Za-z:]*|setPlaying[A-Za-z:]*)\]:' | clean | head -c 90000
-          } | head -c 450000 >> "$GITHUB_STEP_SUMMARY"
-          echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+            echo "### sizes"; echo '~~~'; wc -l ../h/*.h; echo '~~~'
+            echo "### interfaces"; echo '~~~'
+            grep -HE '^@interface [A-Za-z_]*(Calendar|AppSuggest|SiriSuggest|TopHit|SuggestedApp|ProactiveApp|AppIcon|AppsRow|AppShortcut|IconImage|IconView)[A-Za-z_]* ' ../h/*.h | cut -c1-230 | head -300
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
           true
