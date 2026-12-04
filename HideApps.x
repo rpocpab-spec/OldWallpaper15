@@ -299,7 +299,26 @@ static id OWHideProperty(id specifier, NSString *key) {
 // В iOS 17 их хранит PosterBoard, и открытого способа записи нет, поэтому здесь пробуются
 // известные точки входа; что именно нашлось на этой прошивке, показывается в окне.
 #include <objc/message.h>
+// Следы шагов пишутся в файл до каждого опасного вызова: если «Настройки» упадут, при следующем нажатии
+// окно покажет, на каком шаге оборвалась прошлая попытка.
+static void OWWallStep(NSString *step) {
+    NSString *path = OWHidePath(@"WallLog.txt");
+    NSString *old = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] ?: @"";
+    [[old stringByAppendingFormat:@"%@\n", step] writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+
 static NSString *OWHideSyncSystemWallpaper(void) {
+    NSString *previous = [NSString stringWithContentsOfFile:OWHidePath(@"WallLog.txt") encoding:NSUTF8StringEncoding error:nil];
+    [[NSFileManager defaultManager] removeItemAtPath:OWHidePath(@"WallLog.txt") error:nil];
+    BOOL crashed = previous.length && ![previous hasSuffix:@"end\n"] && ![previous hasSuffix:@"start\n"] && ![previous hasSuffix:@"frameworks loaded\n"];
+    if (crashed) {
+        UIPasteboard.generalPasteboard.string = previous;
+        return [NSString stringWithFormat:@"%@\n\n%@\n\n%@",
+            OWHideText(@"The previous attempt did not finish. Last steps:", @"Прошлая попытка не завершилась. Последние шаги:"),
+            previous,
+            OWHideText(@"Copied. Paste it into the chat.", @"Скопировано. Вставьте в чат.")];
+    }
+    OWWallStep(@"start");
     NSString *lock = OWHidePath(@"Lock.jpg"), *home = OWHidePath(@"Home.jpg");
     UIImage *lockImage = [UIImage imageWithContentsOfFile:lock];
     UIImage *homeImage = [UIImage imageWithContentsOfFile:home];
@@ -313,6 +332,7 @@ static NSString *OWHideSyncSystemWallpaper(void) {
     for (NSString *name in @[@"PBUIWallpaperServer", @"SBFWallpaperConfigurationManager", @"PBUIWallpaperConfigurationManager",
                              @"PRSWallpaperObserver", @"PRSPosterConfiguration", @"PFPosterUpdater"])
         if (NSClassFromString(name)) [found addObject:name];
+    OWWallStep(@"frameworks loaded");
     Class service = NSClassFromString(@"PBUIWallpaperService");
     Class optionsClass = NSClassFromString(@"PBUIWallpaperOptions");
     SEL send = NSSelectorFromString(@"setWallpaperImage:adjustedImage:thumbnailData:imageHashData:wallpaperOptions:forLocations:currentWallpaperMode:");
@@ -329,13 +349,16 @@ static NSString *OWHideSyncSystemWallpaper(void) {
         UIImage *image = pass ? homeImage : lockImage;
         if (!image) continue;
         NSInteger bit = pass ? 2 : 1;
+        OWWallStep([NSString stringWithFormat:@"pass %d: thumbnail", pass]);
         NSData *thumb = UIImageJPEGRepresentation(image, 0.7);
+        OWWallStep(@"hash");
         NSData *hash = [image respondsToSelector:hashSel] ? ((id (*)(id, SEL))objc_msgSend)(image, hashSel) : nil;
         if (!hash) hash = [NSData dataWithData:thumb];
         id options = [optionsClass respondsToSelector:optionsSel]
             ? ((id (*)(id, SEL, id, double, double, BOOL, CGRect, BOOL))objc_msgSend)(optionsClass, optionsSel, @"BackTo13", 0.0, 1.0, NO, CGRectZero, YES)
             : nil;
         // типы по дизассемблеру: «места» и режим передаются объектами NSNumber (а не множеством или массивом)
+        OWWallStep(@"calling service");
         NSString *done = nil, *failed = nil;
         @try {
             ((id (*)(id, SEL, id, id, id, id, id, id, id))objc_msgSend)(service, send, image, image, thumb, hash, options, @(bit), @0);
@@ -343,9 +366,11 @@ static NSString *OWHideSyncSystemWallpaper(void) {
         } @catch (NSException *exception) {
             failed = exception.reason;
         }
+        OWWallStep(@"returned");
         [report addObject:[NSString stringWithFormat:@"%@: %@", pass ? @"Home" : @"Lock",
                            done ? [@"sent via " stringByAppendingString:done] : (failed ?: @"failed")]];
     }
+    OWWallStep(@"end");
     return [NSString stringWithFormat:@"%@\n%@\n\n%@", OWHideText(@"Wallpapers sent to the system.", @"Обои отправлены системе."),
             [report componentsJoinedByString:@"\n"],
             OWHideText(@"Check the lock screen and home screen.", @"Проверьте экран блокировки и рабочий стол.")];
