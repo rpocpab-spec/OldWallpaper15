@@ -15,30 +15,17 @@ jobs:
           brew tap blacktop/tap
           brew trust --formula blacktop/tap/ipsw blacktop/tap/ipsw-frida || true
           brew install blacktop/tap/ipsw && ipsw version
-      - name: Spotlight and icon classes of 17.4.1
+      - name: Disassemble the search icon row methods of 17.4.1
         run: |
           set +e; set -u
-          mkdir -p w h && cd w
-          D=$(find out -name dyld_shared_cache_arm64e 2>/dev/null | head -1)
-          if [ -z "$D" ]; then
-            URL=$(ipsw download ipsw --device iPhone12,8 --version 17.4.1 --urls | grep -Eo 'https?://[^ "]+\.ipsw' | head -1)
-            case "$URL" in https://updates.cdn-apple.com/*|https://*.apple.com/*|http://updates-http.cdn-apple.com/*|http://*.apple.com/*) ;; *) echo "not an Apple URL: $URL"; exit 1;; esac
-            ipsw extract --dyld --dyld-arch arm64e --remote "$URL" -o out < /dev/null
-            D=$(find out -name dyld_shared_cache_arm64e | head -1)
-          fi
+          mkdir -p w && cd w
+          D=$(find out -name 'dyld_shared_cache_arm64e*' ! -name '*.map' ! -name '*.symbols' | head -1)
+          ls -la out/* | head -20
           D="$PWD/$D"
-          P=/System/Library/PrivateFrameworks
-          for n in SpringBoardHome SearchUI SpotlightUI SpotlightServices SearchUICardKitProviderSupport SpringBoardUI IconServices SpringBoardUIServices CoreSuggestionsUI AppPredictionUI ATXUI; do
-            ipsw class-dump "$D" "$P/$n.framework/$n" > "../h/$n.h" 2>/dev/null
-            echo "$n: $(wc -l < ../h/$n.h) lines"
+          IMG=/System/Library/PrivateFrameworks/SearchUI.framework/SearchUI
+          { echo "### disass help"; echo '~~~'; ipsw dyld disass --help 2>&1 | head -50; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
+          for sym in '+[SearchUIAppIconsRowView numberOfIcons]' '-[SearchUIAppIconsRowView updateWithResultsForRow:]' '-[SearchUIHomeScreenAppIconView updateWithRowModel:]' '-[SearchUIAppIconsRowView numberOfItemsInGridArrangement:]' '-[SearchUIAppIconsRowView gridArrangement:itemAtIndex:columns:rows:horizontalAlignment:verticalAlignment:]' '+[SearchUIAppIconUtilities numberOfAppIconsPerRow]'; do
+            perl -e 'alarm shift; exec @ARGV' 600 ipsw dyld disass "$D" --symbol "$sym" --image "$IMG" < /dev/null > out.s 2> out.err
+            { echo "### $sym (exit $?, $(wc -l < out.s) lines)"; echo '~~~'; head -3 out.err; sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' out.s | grep -Ev '^(pacibsp|autibsp|nop)' | cut -c1-170 | head -150; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
           done
-          blocks() { for c in "$@"; do awk -v c="$c" '$0 ~ "^@interface " c "[ :(]" {p=1} p {print} /^@end/ {p=0}' ../h/*.h; done; }
-          {
-            echo "### class bodies"; echo '~~~'
-            blocks SearchUICalendarIconImage SearchUIAppIconImage SearchUIHomeScreenAppIconView SearchUIAppIconsRowView SearchUIAppIconCardSectionView SearchUIAppIconUtilities SearchUIIconImageCache SBCalendarIconImageProvider SBHCalendarApplicationIcon SBHSiriSuggestionsElement | cut -c1-260 | head -c 150000
-            echo '~~~'
-            echo "### suggestion-ish interfaces"; echo '~~~'
-            grep -HE '^@interface [A-Za-z_]*(Predict|Suggest|ATX|Proactive|Siri)[A-Za-z_]* ' ../h/AppPredictionUI.h ../h/SearchUI.h ../h/SpotlightServices.h ../h/SpotlightUI.h ../h/CoreSuggestionsUI.h ../h/SpringBoardHome.h | cut -c1-200 | head -150
-            echo '~~~'
-          } >> "$GITHUB_STEP_SUMMARY"
           true
