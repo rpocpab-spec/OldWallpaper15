@@ -29,3 +29,23 @@ jobs:
             { echo "### $sym (exit $?, $(wc -l < out.s) lines)"; echo '~~~'; head -3 out.err; sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' out.s | grep -Ev '^(pacibsp|autibsp|nop)' | cut -c1-170 | head -150; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
           done
           true
+      - name: Wallpaper classes of 17.4.1
+        run: |
+          set +e; set -u
+          mkdir -p w h && cd w
+          D=$(find out -name 'dyld_shared_cache_arm64e*' ! -name '*.map' ! -name '*.symbols' | head -1)
+          D="$PWD/$D"
+          P=/System/Library/PrivateFrameworks
+          for n in SpringBoardFoundation PaperBoardUI PaperBoardServices PosterBoardServices PosterKit PosterBoard; do
+            ipsw class-dump "$D" "$P/$n.framework/$n" > "../h/$n.h" 2>/dev/null
+            echo "$n: $(wc -l < ../h/$n.h) lines"
+          done
+          {
+            echo "### wallpaper-ish interfaces"; echo '~~~'
+            grep -HE '^@interface [A-Za-z_]*(Wallpaper|Poster)[A-Za-z_]* ' ../h/*.h | cut -c1-200 | head -200
+            echo '~~~'
+            echo "### wallpaper class bodies"; echo '~~~'
+            awk '/^@interface (SBFWallpaperConfigurationManager|SBFWallpaperConfiguration|SBFWallpaperClient|PBUIWallpaperServer|PBUIWallpaperConfigurationManager|PBUIWallpaperClient|PBUIWallpaperViewController|PRSWallpaper[A-Za-z]*|PRSPosterConfiguration)[ :(]/ {p=1} p {print} /^@end/ {p=0}' ../h/*.h | cut -c1-260 | head -c 120000
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+          true
