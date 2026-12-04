@@ -15,33 +15,23 @@ jobs:
           brew tap blacktop/tap
           brew trust --formula blacktop/tap/ipsw blacktop/tap/ipsw-frida || true
           brew install blacktop/tap/ipsw && ipsw version
-      - name: SearchUI classes
+      - name: Poster classes
         run: |
           set +e; set -u
           mkdir -p w h && cd w
           D=$(find out -name dyld_shared_cache_arm64e | head -1)
           D="$PWD/$D"
           P=/System/Library/PrivateFrameworks
-          ipsw class-dump "$D" "$P/SearchUI.framework/SearchUI" > ../h/SearchUI.h 2>/dev/null
-          wc -l ../h/SearchUI.h
+          for f in PosterKit PosterBoardServices PosterUIFoundation PosterBoardUI PosterKitUI PersistentBoardUI PaperBoardUI; do
+            ipsw class-dump "$D" "$P/$f.framework/$f" > ../h/$f.h 2>/dev/null
+            echo "$f: $(wc -l < ../h/$f.h) lines" >> "$GITHUB_STEP_SUMMARY"
+          done
           {
-            echo "### x"; echo '~~~'
-            grep -hE '^@interface [A-Za-z_]*(MultiResult|AppIcon|CalendarIcon|IconImage|RowModel)[A-Za-z_]* ' ../h/SearchUI.h | cut -c1-200 | head -80
+            echo "### interfaces"; echo '~~~'
+            grep -hE '^@interface (PRS|PR|PBU|PUI|PFP|PBF)[A-Za-z_]*(Service|Client|Controller|Manager|Provider|Store|Editing|Editor|Update|Server|Gallery|Switcher|Active|Selection|Wallpaper|Configuration)[A-Za-z_]* ' ../h/*.h | cut -c1-170 | sort -u | head -150
             echo '~~~'
-            echo "### bodies"; echo '~~~'
-            awk '/^@interface (SearchUIMultiResultCollectionView|SearchUIMultiResultAppCollectionCell|SearchUIMultiResultRowModel|SearchUIMultiResultTableViewCell|SearchUIHomeScreenModel)[ :(]/ {p=1} p {print} /^@end/ {p=0}' ../h/SearchUI.h | cut -c1-240 | head -c 40000
+            echo "### methods"; echo '~~~'
+            grep -hE '^[-+] \(.*(setActive|activeConfiguration|selectConfiguration|updateConfiguration|createConfiguration|addConfiguration|setPoster|setLockScreen|setHomeScreen|setWallpaper|importWallpaper|setSelected|switchTo|updateSelected|saveConfiguration|commit)[A-Za-z:]*' ../h/*.h | cut -c1-230 | sort -u | head -150
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
-          true
-      - name: Disassemble
-        run: |
-          set +e; set -u
-          cd w
-          D=$(find out -name dyld_shared_cache_arm64e | head -1)
-          D="$PWD/$D"
-          IMG=/System/Library/PrivateFrameworks/SearchUI.framework/SearchUI
-          for sym in '-[SearchUIMultiResultCollectionView collectionView:cellForItemAtIndexPath:]' '-[SearchUIMultiResultCollectionView collectionView:numberOfItemsInSection:]' '-[SearchUIMultiResultCollectionViewCell updateWithRowModel:]' '-[SearchUIMultiResultAppCollectionCell updateWithResult:]' '-[SearchUIMultiResultAppCollectionCell updateWithRowModel:]' '-[SearchUIMultiResultAppCollectionCell initWithFrame:]'; do
-            perl -e 'alarm shift; exec @ARGV' 600 ipsw dyld disass "$D" --symbol "$sym" --symbol-image "$IMG" < /dev/null > out.s 2> out.err
-            { echo "### $sym (exit $?, $(wc -l < out.s) lines)"; echo '~~~'; head -3 out.err; sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' out.s | grep -Ev '^(pacibsp|autibsp|nop)' | grep -E 'objc_msgSend|^[-+]\[|; ' | cut -c1-190 | head -120; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
-          done
           true
