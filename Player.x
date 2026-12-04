@@ -785,6 +785,13 @@ static void OWSlideIn(UIView *view, UIView *host, CGRect window, CGFloat from) {
 
     _route = [self buttonWithImage:OWGlyph(@"airplayaudio", 23, 0, @"airplayaudio") action:@selector(route)];
     _route.layer.cornerRadius = 18;
+    // значок маршрута из прошивки 13.4.1 (один и тот же в плеере шторки и в Пункте управления)
+    OW13RouteGlyph *routeGlyph = [OW13RouteGlyph new];
+    if ([routeGlyph showList:false animated:false]) {
+        _airGlyph = routeGlyph;
+        [_route setImage:nil forState:UIControlStateNormal];
+        [_route addSubview:routeGlyph];
+    }
     _back = [self buttonWithImage:OWGlyph(@"backward.fill", 34, 0, @"backward.fill") action:@selector(back)];
     _play = [self buttonWithImage:OWGlyph(@"play.fill", 0, 34, @"play.fill") action:@selector(play)];
     _next = [self buttonWithImage:OWGlyph(@"forward.fill", 34, 0, @"forward.fill") action:@selector(next)];
@@ -836,7 +843,7 @@ static void OWSlideIn(UIView *view, UIView *host, CGRect window, CGFloat from) {
     _device.textColor = _elapsed.textColor = _remaining.textColor = [ink colorWithAlphaComponent:0.5];
     _artwork.backgroundColor = [ink colorWithAlphaComponent:0.12];
     _artwork.tintColor = [ink colorWithAlphaComponent:0.45];
-    _route.backgroundColor = [ink colorWithAlphaComponent:0.14];
+    _route.backgroundColor = _airGlyph ? UIColor.clearColor : [ink colorWithAlphaComponent:0.14];
     for (OW13Button *button in @[_route, _back, _play, _next]) button.tintColor = ink;
     _quiet.tintColor = _loud.tintColor = [ink colorWithAlphaComponent:0.6];
     [_time paint:[ink colorWithAlphaComponent:0.85] rest:[ink colorWithAlphaComponent:0.3] knob:ink shadow:NO];
@@ -862,8 +869,8 @@ static void OWSlideIn(UIView *view, UIView *host, CGRect window, CGFloat from) {
     _lineHead = [UIView new];
     [self addSubview:_lineHead];
     // без пакета остаётся системный значок
-    OW13RouteGlyph *glyph = [OW13RouteGlyph new];
-    if ([glyph showList:false animated:false]) {
+    OW13RouteGlyph *glyph = _airGlyph ? nil : [OW13RouteGlyph new];
+    if (glyph && [glyph showList:false animated:false]) {
         _airGlyph = glyph;
         [_route setImage:nil forState:UIControlStateNormal];
         [_route addSubview:glyph];
