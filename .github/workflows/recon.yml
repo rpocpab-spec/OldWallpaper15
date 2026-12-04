@@ -15,23 +15,29 @@ jobs:
           brew tap blacktop/tap
           brew trust --formula blacktop/tap/ipsw blacktop/tap/ipsw-frida || true
           brew install blacktop/tap/ipsw && ipsw version
-      - name: Poster classes
+      - name: Lock screen editing
         run: |
           set +e; set -u
           mkdir -p w h && cd w
           D=$(find out -name dyld_shared_cache_arm64e | head -1)
           D="$PWD/$D"
           P=/System/Library/PrivateFrameworks
-          for f in PosterKit PosterBoardServices PosterUIFoundation PosterBoardUI PosterKitUI PersistentBoardUI PaperBoardUI; do
+          for f in CoverSheet SpringBoardUIServices SpringBoardHome PosterBoardServices PosterKit; do
             ipsw class-dump "$D" "$P/$f.framework/$f" > ../h/$f.h 2>/dev/null
             echo "$f: $(wc -l < ../h/$f.h) lines" >> "$GITHUB_STEP_SUMMARY"
           done
           {
-            echo "### classes PosterBoardServices+PosterKit"; echo '~~~'
-            grep -hE '^@interface (PRS|PFS|PBF|PFC|PRU)[A-Za-z_]* ' ../h/PosterBoardServices.h ../h/PosterKit.h | cut -c1-130 | sort -u | head -200
+            echo "### sample method line"; echo '~~~'
+            grep -m3 -E '[-+] ?\(' ../h/CoverSheet.h | cat -A | cut -c1-160
             echo '~~~'
-            echo "### methods PosterBoardServices"; echo '~~~'
-            grep -hE '^[-+] ' ../h/PosterBoardServices.h | grep -iE 'configuration|wallpaper|photo|image|update|select|active|home|lock' | cut -c1-200 | sort -u | head -220
+            echo "### CoverSheet methods"; echo '~~~'
+            grep -hE '^\s*[-+] ?\(' ../h/CoverSheet.h | grep -iE 'poster|wallpaper|longpress|editing|customiz|gallery|switcher' | sed -E 's/^\s+//' | cut -c1-200 | sort -u | head -150
+            echo '~~~'
+            echo "### CoverSheet classes"; echo '~~~'
+            grep -hE '^@interface [A-Za-z_]*(Poster|Wallpaper|Edit|Customiz|Gallery|Switcher)[A-Za-z_]* ' ../h/CoverSheet.h ../h/SpringBoardUIServices.h ../h/SpringBoardHome.h | cut -c1-150 | sort -u | head -80
+            echo '~~~'
+            echo "### Other methods"; echo '~~~'
+            grep -hE '^\s*[-+] ?\(' ../h/SpringBoardUIServices.h ../h/SpringBoardHome.h ../h/PosterBoardServices.h | grep -iE 'present.*(gallery|editing|switcher)|(gallery|editing|switcher).*present|enterEditing|beginEditing|showGallery|openGallery' | sed -E 's/^\s+//' | cut -c1-200 | sort -u | head -80
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
           true
