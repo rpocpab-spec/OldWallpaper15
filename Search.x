@@ -793,6 +793,62 @@ static void OWPinsApply(UIView *row, NSArray *pins) {
     }
 }
 
+// ---------- Значок календаря в поиске ----------
+// На экране «Домой» значок рисует OWCalendarIcon (SpringBoard.x). В поиске поверх него оставался системный слой
+// с «FRI» и жирной «4»: слои значка с картинкой календаря перерисовываются тем же способом, текстовые слои скрываются.
+UIImage *OWCalendarIconPublic(UIImage *mask);
+static const void *kOWCalDone = &kOWCalDone;
+
+static void OWCalendarWalk(CALayer *layer, int depth) {
+    if (depth > 8) return;
+    id contents = layer.contents;
+    if (contents && CFGetTypeID((__bridge CFTypeRef)contents) == CGImageGetTypeID()) {
+        CGImageRef image = (__bridge CGImageRef)contents;
+        size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
+        // только квадратные картинки размером со значок: подпись «Calendar» шире и сюда не попадает
+        if (width >= 100 && height > 0 && fabs((double)width / height - 1) < 0.1
+            && objc_getAssociatedObject(layer, kOWCalDone) != contents) {
+            CGFloat scale = layer.contentsScale > 0 ? layer.contentsScale : UIScreen.mainScreen.scale;
+            UIImage *source = [UIImage imageWithCGImage:image scale:scale orientation:UIImageOrientationUp];
+            UIImage *mine = OWCalendarIconPublic(source);
+            if (mine.CGImage) {
+                layer.contents = (__bridge id)mine.CGImage;
+                objc_setAssociatedObject(layer, kOWCalDone, (__bridge id)mine.CGImage, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+        }
+    }
+    if ([layer isKindOfClass:CATextLayer.class]) layer.hidden = YES;
+    for (CALayer *sub in [layer.sublayers copy]) OWCalendarWalk(sub, depth + 1);
+}
+
+static void OWCalendarFix(UIView *view) {
+    @try {
+        id icon = [view respondsToSelector:NSSelectorFromString(@"icon")] ? [view valueForKey:@"icon"] : nil;
+        SEL bundle = NSSelectorFromString(@"applicationBundleID");
+        if (!icon || ![icon respondsToSelector:bundle]) return;
+        id name = ((id (*)(id, SEL))objc_msgSend)(icon, bundle);
+        if (![name isEqual:@"com.apple.mobilecal"]) return;
+        OWCalendarWalk(view.layer, 0);
+    } @catch (NSException *e) {}
+}
+
+%group OWSearchCalendar
+%hook SearchUIHomeScreenAppIconView
+- (void)layoutSubviews {
+    %orig;
+    OWCalendarFix((UIView *)(id)self);
+}
+- (void)updateWithRowModel:(id)model {
+    %orig;
+    OWCalendarFix((UIView *)(id)self);
+}
+- (void)iconImageViewDidEndAsynchronousImageLoadForIcon:(id)icon {
+    %orig;
+    OWCalendarFix((UIView *)(id)self);
+}
+%end
+%end
+
 %group OWSearchPins
 %hook SearchUIAppIconsRowView
 - (void)updateWithResultsForRow:(id)results {
@@ -867,6 +923,7 @@ static void OWPinsApply(UIView *row, NSArray *pins) {
         // в iOS 17 строка «Siri Suggestions» рисуется в самом SpringBoard
         dlopen("/System/Library/PrivateFrameworks/SearchUI.framework/SearchUI", RTLD_NOW);
         if (NSClassFromString(@"SearchUIAppIconsRowView")) %init(OWSearchPins);
+        if (NSClassFromString(@"SearchUIHomeScreenAppIconView")) %init(OWSearchCalendar);
         return;
     }
     if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.Spotlight"]) return;
