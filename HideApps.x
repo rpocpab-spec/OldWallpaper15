@@ -116,10 +116,56 @@ static void OWPinSync(void) {
 
 void OWPinLogPublic(NSString *line);
 
+// Открыть выбор обоев: пробуем адреса по очереди, пока один не сработает.
+static void OWHideOpenPicker(NSArray *urls, NSUInteger index) {
+    if (index >= urls.count) return;
+    [UIApplication.sharedApplication openURL:[NSURL URLWithString:urls[index]] options:@{}
+        completionHandler:^(BOOL success) {
+            if (!success) dispatch_async(dispatch_get_main_queue(), ^{ OWHideOpenPicker(urls, index + 1); });
+        }];
+}
+
+// Закрыть «Поиск» перед запуском: иначе система откладывает открытие приложения до выхода из поиска.
+static void OWHideDismissSearch(void) {
+    NSMutableArray *objects = [NSMutableArray array];
+    for (NSString *name in @[@"SBIconController", @"SBHomeScreenViewController", @"SBUIController"]) {
+        Class cls = NSClassFromString(name);
+        SEL shared = NSSelectorFromString(@"sharedInstance");
+        id object = [cls respondsToSelector:shared] ? ((id (*)(id, SEL))objc_msgSend)(cls, shared) : nil;
+        if (object) [objects addObject:object];
+    }
+    NSMutableArray *seen = [NSMutableArray array];
+    for (id object in objects) {
+        unsigned int count = 0;
+        Method *methods = class_copyMethodList([object class], &count);
+        for (unsigned int i = 0; i < count; i++) {
+            NSString *selName = NSStringFromSelector(method_getName(methods[i]));
+            if ([selName rangeOfString:@"potlight" options:NSCaseInsensitiveSearch].length ||
+                [selName rangeOfString:@"SearchView" options:NSCaseInsensitiveSearch].length)
+                [seen addObject:selName];
+        }
+        free(methods);
+    }
+    OWPinLogPublic([@"search methods: " stringByAppendingString:[[seen subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)40, seen.count))] componentsJoinedByString:@" "]]);
+    NSArray *candidates = @[@"dismissSpotlightAnimated:", @"dismissSearchViewAnimated:", @"dismissSearchView",
+                            @"dismissSpotlight", @"dismissSearchViewIfNecessary", @"dismissSpotlightIfNecessary"];
+    for (id object in objects) {
+        for (NSString *name in candidates) {
+            SEL sel = NSSelectorFromString(name);
+            if (![object respondsToSelector:sel]) continue;
+            if ([name hasSuffix:@":"]) ((void (*)(id, SEL, BOOL))objc_msgSend)(object, sel, NO);
+            else ((void (*)(id, SEL))objc_msgSend)(object, sel);
+            OWPinLogPublic([NSString stringWithFormat:@"dismiss via %@ %@", NSStringFromClass([object class]), name]);
+        }
+    }
+}
+
 static void OWHideLaunch(NSString *wanted) {
     if (!wanted.length) return;
     NSString *tag = [@": " stringByAppendingString:wanted];
     OWPinLogPublic([@"SB launch heard" stringByAppendingString:tag]);
+    OWHideDismissSearch();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
     // 1) значок на экранах «Домой»: штатный путь, сам закрывает «Поиск»
     SEL launch = NSSelectorFromString(@"launchFromLocation:context:");
     for (id icon in OWHideLeafIcons(OWHideModel())) {
@@ -138,6 +184,7 @@ static void OWHideLaunch(NSString *wanted) {
         return;
     }
     OWPinLogPublic([@"SB launch: no way" stringByAppendingString:tag]);
+    });
 }
 
 static void OWHideHeard(CFNotificationCenterRef center, void *observer, CFStringRef name,
@@ -580,22 +627,25 @@ static void OWPinReady(CFNotificationCenterRef center, void *observer, CFStringR
         [self.navigationController pushViewController:[OWPinnedController new] animated:YES];
         return;
     }
-    void (^openPicker)(void) = ^{
-        [UIApplication.sharedApplication openURL:[NSURL URLWithString:@"prefs:root=Wallpaper"] options:@{} completionHandler:nil];
+    void (^openPicker)(NSUInteger) = ^(NSUInteger index) {
+        OWHideOpenPicker(@[@"App-Prefs:Wallpaper", @"prefs:root=Wallpaper", @"App-Prefs:root=Wallpaper"], index);
     };
-    UIImage *lockImage = [UIImage imageWithContentsOfFile:OWHidePath(@"Lock.jpg")];
-    UIImage *homeImage = [UIImage imageWithContentsOfFile:OWHidePath(@"Home.jpg")];
+    BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    UIImage *lockImage = dark ? [UIImage imageWithContentsOfFile:OWHidePath(@"LockDark.jpg")] : nil;
+    UIImage *homeImage = dark ? [UIImage imageWithContentsOfFile:OWHidePath(@"HomeDark.jpg")] : nil;
+    if (!lockImage) lockImage = [UIImage imageWithContentsOfFile:OWHidePath(@"Lock.jpg")];
+    if (!homeImage) homeImage = [UIImage imageWithContentsOfFile:OWHidePath(@"Home.jpg")];
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:OWHideText(@"Wallpapers", @"Обои")
         message:OWHideText(@"Choose a wallpaper in the iOS 17 picker.", @"Выберите обои в стандартном выборе iOS 17.")
         preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:OWHideText(@"Open wallpaper picker", @"Открыть выбор обоев")
-        style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { openPicker(); }]];
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { openPicker(0); }]];
     if (lockImage || homeImage) {
         [alert addAction:[UIAlertAction actionWithTitle:OWHideText(@"Save tweak wallpapers to Photos and open picker", @"Сохранить обои твика в «Фото» и открыть выбор")
             style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             if (lockImage) UIImageWriteToSavedPhotosAlbum(lockImage, nil, NULL, NULL);
             if (homeImage) UIImageWriteToSavedPhotosAlbum(homeImage, nil, NULL, NULL);
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), openPicker);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ openPicker(0); });
         }]];
     }
     [alert addAction:[UIAlertAction actionWithTitle:OWHideText(@"Cancel", @"Отмена") style:UIAlertActionStyleCancel handler:nil]];
