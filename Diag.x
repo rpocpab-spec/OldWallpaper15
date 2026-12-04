@@ -45,7 +45,11 @@ static BOOL OWIsPage(UIViewController *vc) {
     return vc.navigationController && vc.parentViewController == vc.navigationController;
 }
 
+// Пока не истёк срок (его ставит кнопка «Обои» в BackTo13), экран «Обои» остаётся системным
+CFAbsoluteTime gOWNativeUntil = 0;
+
 static BOOL OWEmbed(UIViewController *vc) {
+    if (CFAbsoluteTimeGetCurrent() < gOWNativeUntil) return NO;
     UIViewController *old = objc_getAssociatedObject(vc, &kOWChildKey);
     if (old) {
         [vc.view bringSubviewToFront:old.view];
