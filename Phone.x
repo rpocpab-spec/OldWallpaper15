@@ -833,6 +833,33 @@ static void OWCallBackdrop(UIViewController *controller) {
         OWCallBackdropView(self.view);
 }
 %end
+// числовые коды действий нижней панели входящего вызова (PHBottomBarActionType) заранее неизвестны: берутся из самой
+// панели — у PHBottomBarButtonConfiguration с нужным действием заголовок «Remind Me» / «Message» / «Voicemail»
+static long long sOWActRemind = -1, sOWActMessage = -1, sOWActVoicemail = -1;
+static BOOL sOWActDone;
+
+static void OWResolveBarActions(void) {
+    if (sOWActDone) return;
+    sOWActDone = YES;
+    Class cfg = NSClassFromString(@"PHBottomBarButtonConfiguration");
+    if (!cfg) return;
+    NSBundle *bundle = NSBundle.mainBundle;
+    NSString *remind = [bundle localizedStringForKey:@"CALL_BACK_LATER" value:@"Remind Me" table:@"BottomBar"];
+    NSString *message = [bundle localizedStringForKey:@"SEND_MESSAGE" value:@"Message" table:@"BottomBar"];
+    NSString *voicemail = [bundle localizedStringForKey:@"VOICEMAIL" value:@"Voicemail" table:@"BottomBar"];
+    for (long long n = 0; n < 64; n++) {
+        @try {
+            id config = ((id (*)(id, SEL, long long))objc_msgSend)([cfg alloc], NSSelectorFromString(@"initWithAction:"), n);
+            id title = [config respondsToSelector:NSSelectorFromString(@"title")] ? [config valueForKey:@"title"] : nil;
+            if (![title isKindOfClass:NSString.class]) continue;
+            if (sOWActRemind < 0 && [title caseInsensitiveCompare:remind] == NSOrderedSame) sOWActRemind = n;
+            else if (sOWActMessage < 0 && [title caseInsensitiveCompare:message] == NSOrderedSame) sOWActMessage = n;
+            else if (sOWActVoicemail < 0 && [title caseInsensitiveCompare:voicemail] == NSOrderedSame) sOWActVoicemail = n;
+        } @catch (NSException *exception) {
+        }
+    }
+}
+
 // входящий вызов как в 13.4.1: всегда две кнопки «Remind Me» и «Message» над «Decline»/«Accept» (и над «slide to answer»
 // на заблокированном экране); в 17.4.1 вместо «Remind Me» подставляется «Voicemail», пока недоступно «declineAndRemind»
 %hook PHBottomBar
@@ -840,6 +867,18 @@ static void OWCallBackdrop(UIViewController *controller) {
 - (BOOL)declineAndMessageIsAvailable { return YES; }
 - (void)setDeclineAndRemindIsAvailable:(BOOL)available { %orig(YES); }
 - (void)setDeclineAndMessageIsAvailable:(BOOL)available { %orig(YES); }
+%end
+// верхний ряд: слева «Remind Me» (было «Message»), справа «Message» (было «Voicemail»); сама кнопка и действие
+// берутся от настоящих «Remind Me» и «Message», значит и работают как в 13.4.1
+%hook PHBottomBarSupplementalButton
+- (id)initWithAction:(long long)action {
+    OWResolveBarActions();
+    if (sOWActRemind >= 0 && sOWActMessage >= 0 && sOWActVoicemail >= 0) {
+        if (action == sOWActMessage) action = sOWActRemind;
+        else if (action == sOWActVoicemail) action = sOWActMessage;
+    }
+    return %orig(action);
+}
 %end
 // корневой вид экрана вызова: туда iOS 17.4.1 кладёт и градиент, и обои контакта
 %hook PHInCallRootView
