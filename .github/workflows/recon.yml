@@ -27,17 +27,11 @@ jobs:
             echo "$f: $(wc -l < ../h/$f.h) lines" >> "$GITHUB_STEP_SUMMARY"
           done
           {
-            echo "### sample method line"; echo '~~~'
-            grep -m3 -E '[-+] ?\(' ../h/CoverSheet.h | cat -A | cut -c1-160
+            echo "### switcher bodies"; echo '~~~'
+            awk '/^@interface (CSPosterSwitcherActivationManager|CSPosterSwitcherPresentationStatus|CSPosterSwitcherViewController)[ :(]/ {p=1} p {print} /^@end/ {p=0}' ../h/CoverSheet.h | cut -c1-220 | head -c 14000
             echo '~~~'
-            echo "### CoverSheet methods"; echo '~~~'
-            grep -hE '^\s*[-+] ?\(' ../h/CoverSheet.h | grep -iE 'poster|wallpaper|longpress|editing|customiz|gallery|switcher' | sed -E 's/^\s+//' | cut -c1-200 | sort -u | head -150
-            echo '~~~'
-            echo "### CoverSheet classes"; echo '~~~'
-            grep -hE '^@interface [A-Za-z_]*(Poster|Wallpaper|Edit|Customiz|Gallery|Switcher)[A-Za-z_]* ' ../h/CoverSheet.h ../h/SpringBoardUIServices.h ../h/SpringBoardHome.h | cut -c1-150 | sort -u | head -80
-            echo '~~~'
-            echo "### Other methods"; echo '~~~'
-            grep -hE '^\s*[-+] ?\(' ../h/SpringBoardUIServices.h ../h/SpringBoardHome.h ../h/PosterBoardServices.h | grep -iE 'present.*(gallery|editing|switcher)|(gallery|editing|switcher).*present|enterEditing|beginEditing|showGallery|openGallery' | sed -E 's/^\s+//' | cut -c1-200 | sort -u | head -80
+            echo "### who references activation manager"; echo '~~~'
+            grep -hn 'CSPosterSwitcherActivationManager\|CSPosterSwitcherViewController \*' ../h/CoverSheet.h | cut -c1-200 | head -30
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
           true
