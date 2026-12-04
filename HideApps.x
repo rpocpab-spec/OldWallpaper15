@@ -107,8 +107,14 @@ static void OWHideApply(void) {
     }
 }
 
-static void OWHideLaunch(void) {
-    NSString *wanted = [NSString stringWithContentsOfFile:OWHidePath(@"Launch") encoding:NSUTF8StringEncoding error:nil];
+// закреплённые приложения: Spotlight не читает /var/mobile/Library/OldWallpaper15, поэтому список кладётся в его настройки
+static void OWPinSync(void) {
+    NSArray *list = [NSArray arrayWithContentsOfFile:OWHidePath(@"Pinned.plist")];
+    CFPreferencesSetAppValue(CFSTR("OWPinned"), list.count ? (__bridge CFArrayRef)list : NULL, CFSTR("com.apple.Spotlight"));
+    CFPreferencesAppSynchronize(CFSTR("com.apple.Spotlight"));
+}
+
+static void OWHideLaunch(NSString *wanted) {
     SEL launch = NSSelectorFromString(@"launchFromLocation:context:");
     for (id icon in OWHideLeafIcons(OWHideModel())) {
         if (![OWHideAsk(icon, @"leafIdentifier") isEqual:wanted] || ![icon respondsToSelector:launch]) continue;
@@ -123,7 +129,14 @@ static void OWHideHeard(CFNotificationCenterRef center, void *observer, CFString
     dispatch_async(dispatch_get_main_queue(), ^{
         if ([what isEqualToString:@"apps"]) OWHideExport();
         else if ([what isEqualToString:@"hidden"]) OWHideApply();
-        else if ([what isEqualToString:@"launch"]) OWHideLaunch();
+        else if ([what isEqualToString:@"launch"])
+            OWHideLaunch([NSString stringWithContentsOfFile:OWHidePath(@"Launch") encoding:NSUTF8StringEncoding error:nil]);
+        else if ([what isEqualToString:@"pinned"]) OWPinSync();
+        else if ([what isEqualToString:@"spotlaunch"]) {
+            CFPreferencesAppSynchronize(CFSTR("com.apple.Spotlight"));
+            id wanted = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("OWLaunch"), CFSTR("com.apple.Spotlight")));
+            if ([wanted isKindOfClass:NSString.class]) OWHideLaunch(wanted);
+        }
     });
 }
 
@@ -568,7 +581,8 @@ static void OWHideInsert(NSMutableArray *list) {
     if ([bundle isEqualToString:@"com.apple.springboard"]) {
         OWHideLoad();
         %init(OWHideHome);
-        for (NSString *name in @[@"apps", @"hidden", @"launch"])
+        OWPinSync();
+        for (NSString *name in @[@"apps", @"hidden", @"launch", @"pinned", @"spotlaunch"])
             CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, OWHideHeard,
                 (__bridge CFStringRef)[@"com.local.oldwallpaper15/" stringByAppendingString:name], NULL,
                 CFNotificationSuspensionBehaviorDeliverImmediately);
