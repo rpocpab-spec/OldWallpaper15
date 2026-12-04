@@ -768,6 +768,11 @@ static UIImage *OWCalendarIcon(UIImage *mask) {
     }];
 }
 
+// то же для «Поиска» (Search.x): его слои с картинкой календаря перерисовываются так же, как значок на экране «Домой»
+UIImage *OWCalendarIconPublic(UIImage *mask) {
+    return OWCalendarIcon(mask);
+}
+
 // ---------- Значки системных приложений из iOS 13.4.1 ----------
 // Картинки лежат в /var/jb/Library/OldWallpaper15/Home/Icons/<bundle id>@2x.png (их достаёт scripts/wallpapers.sh
 // из прошивки). «Календарь» (число на значке) и «Часы» (живые стрелки) рисуются отдельно.
