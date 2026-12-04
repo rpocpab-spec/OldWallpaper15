@@ -687,6 +687,22 @@ static const void *kOWPinBundle = &kOWPinBundle;
 static const void *kOWPinExtras = &kOWPinExtras;
 static const void *kOWPinActive = &kOWPinActive;
 
+// Журнал закреплённых приложений и календаря: пишется в настройки Spotlight (ключ OWPinLog) и в текст отчёта
+static void OWPinLog(NSString *line) {
+    static NSMutableArray *lines;
+    static NSMutableSet *seen;
+    if (!lines) { lines = [NSMutableArray array]; seen = [NSMutableSet set]; }
+    if ([seen containsObject:line] || lines.count >= 60) return;
+    [seen addObject:line];
+    [lines addObject:line];
+    NSString *text = [lines componentsJoinedByString:@"\n"];
+    CFPreferencesSetAppValue(CFSTR("OWPinLog"), (__bridge CFStringRef)text, CFSTR("com.apple.Spotlight"));
+    id old = CFBridgingRelease(CFPreferencesCopyAppValue(kOWSearchText, CFSTR("com.apple.Spotlight")));
+    if (![old isKindOfClass:NSString.class] || ![(NSString *)old length] || [(NSString *)old hasPrefix:@"OW15 pins log"])
+        CFPreferencesSetAppValue(kOWSearchText, (__bridge CFStringRef)[@"OW15 pins log\n" stringByAppendingString:text], CFSTR("com.apple.Spotlight"));
+    CFPreferencesAppSynchronize(CFSTR("com.apple.Spotlight"));
+}
+
 static NSArray *OWPinsList(void) {
     CFPreferencesAppSynchronize(CFSTR("com.apple.Spotlight"));
     id value = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("OWPinned"), CFSTR("com.apple.Spotlight")));
@@ -821,13 +837,44 @@ static void OWCalendarWalk(CALayer *layer, int depth) {
     for (CALayer *sub in [layer.sublayers copy]) OWCalendarWalk(sub, depth + 1);
 }
 
+static void OWCalendarDescribeLayer(CALayer *layer, int depth, NSMutableString *out) {
+    if (depth > 6) return;
+    id contents = layer.contents;
+    size_t width = (contents && CFGetTypeID((__bridge CFTypeRef)contents) == CGImageGetTypeID()) ? CGImageGetWidth((__bridge CGImageRef)contents) : 0;
+    [out appendFormat:@"%*sL %@ %.0fx%.0f img=%zu%@\n", depth * 2, "", NSStringFromClass(layer.class),
+        layer.bounds.size.width, layer.bounds.size.height, width, layer.hidden ? @" hidden" : @""];
+    for (CALayer *sub in layer.sublayers) OWCalendarDescribeLayer(sub, depth + 1, out);
+}
+
+static void OWCalendarDescribeView(UIView *view, int depth, NSMutableString *out) {
+    if (depth > 6) return;
+    [out appendFormat:@"%*sV %@ %.0fx%.0f%@", depth * 2, "", NSStringFromClass(view.class), view.frame.size.width, view.frame.size.height,
+        view.hidden ? @" hidden" : @""];
+    if ([view isKindOfClass:UILabel.class]) [out appendFormat:@" text='%@'", [(UILabel *)view text]];
+    [out appendString:@"\n"];
+    for (UIView *sub in view.subviews) OWCalendarDescribeView(sub, depth + 1, out);
+}
+
 static void OWCalendarFix(UIView *view) {
     @try {
         id icon = [view respondsToSelector:NSSelectorFromString(@"icon")] ? [view valueForKey:@"icon"] : nil;
         SEL bundle = NSSelectorFromString(@"applicationBundleID");
-        if (!icon || ![icon respondsToSelector:bundle]) return;
+        if (!icon || ![icon respondsToSelector:bundle]) {
+            OWPinLog([@"icon view without icon: " stringByAppendingString:NSStringFromClass(view.class)]);
+            return;
+        }
         id name = ((id (*)(id, SEL))objc_msgSend)(icon, bundle);
+        OWPinLog([NSString stringWithFormat:@"icon view %@ bundle=%@", NSStringFromClass(view.class), name]);
         if (![name isEqual:@"com.apple.mobilecal"]) return;
+        static BOOL described;
+        if (!described) {
+            described = YES;
+            NSMutableString *tree = [NSMutableString stringWithString:@"calendar tree:\n"];
+            OWCalendarDescribeView(view, 0, tree);
+            [tree appendString:@"layers:\n"];
+            OWCalendarDescribeLayer(view.layer, 0, tree);
+            OWPinLog(tree);
+        }
         OWCalendarWalk(view.layer, 0);
     } @catch (NSException *e) {}
 }
@@ -854,12 +901,19 @@ static void OWCalendarFix(UIView *view) {
 - (void)updateWithResultsForRow:(id)results {
     UIView *row = (UIView *)(id)self;
     NSArray *pins = nil;
-    @try { if (OWPinsQueryEmpty(row)) pins = OWPinsList(); } @catch (NSException *e) { pins = nil; }
+    OWPinLog([NSString stringWithFormat:@"row hook: results=%@ count=%ld", NSStringFromClass([results class]),
+        (long)([results respondsToSelector:@selector(count)] ? [results count] : -1)]);
+    @try {
+        BOOL empty = OWPinsQueryEmpty(row);
+        pins = empty ? OWPinsList() : nil;
+        OWPinLog([NSString stringWithFormat:@"queryEmpty=%d pinsList=%lu", empty, (unsigned long)pins.count]);
+    } @catch (NSException *e) { pins = nil; OWPinLog([@"row exception: " stringByAppendingString:e.reason ?: @"?"]); }
     NSMutableArray *first = [NSMutableArray array];
     for (NSUInteger i = 0; i < MIN(pins.count, (NSUInteger)4); i++) {
         id one = OWPinResult(pins[i]);
         if (one) [first addObject:one];
     }
+    OWPinLog([NSString stringWithFormat:@"pins=%lu resolved=%lu", (unsigned long)pins.count, (unsigned long)first.count]);
     if (!pins.count || first.count != MIN(pins.count, (NSUInteger)4)) {
         %orig;
         @try { OWPinsApply(row, nil); } @catch (NSException *e) {}
@@ -926,6 +980,9 @@ static void OWInitPins(void) {
         %init(OWSearchSpringBoard);
         // в iOS 17 строка «Siri Suggestions» рисуется в самом SpringBoard
         dlopen("/System/Library/PrivateFrameworks/SearchUI.framework/SearchUI", RTLD_NOW);
+        OWPinLog([NSString stringWithFormat:@"springboard: rowView=%d iconView=%d calImage=%d cardSection=%d",
+            NSClassFromString(@"SearchUIAppIconsRowView") != nil, NSClassFromString(@"SearchUIHomeScreenAppIconView") != nil,
+            NSClassFromString(@"SearchUICalendarIconImage") != nil, NSClassFromString(@"SearchUIAppIconCardSectionView") != nil]);
         OWInitPins();
         if (NSClassFromString(@"SearchUIHomeScreenAppIconView")) %init(OWSearchCalendar);
         return;
