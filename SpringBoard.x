@@ -1304,32 +1304,7 @@ static void OWPullClamp(UIView *root) {
 %end
 %end
 
-// Поиск живёт в процессе Spotlight: картинка значка «Календаря» рисуется там тем же классом, что и на экране «Домой»,
-// поэтому в Spotlight нужен тот же перехват, иначе остаётся системная картинка с «FRI» и жирной цифрой
-%group OWSpotlightCalendar
-%hook SBHCalendarApplicationIcon
-- (id)unmaskedIconImageWithInfo:(OWIconInfo)info {
-    return OWCalendarIcon(%orig);
-}
-- (id)generateIconImageWithInfo:(OWIconInfo)info {
-    return OWCalendarIcon(%orig);
-}
-%end
-%hook SBCalendarIconImageProvider
-- (id)unmaskedIconImageWithInfo:(OWIconInfo)info {
-    return OWCalendarIcon(%orig);
-}
-- (id)iconImageWithInfo:(OWIconInfo)info {
-    return OWCalendarIcon(%orig);
-}
-%end
-%end
-
 %ctor {
-    if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.Spotlight"]) {
-        dlopen("/System/Library/PrivateFrameworks/SpringBoardHome.framework/SpringBoardHome", RTLD_NOW);
-        %init(OWSpotlightCalendar);
-    }
     if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) return;
     %init(OWSpringBoard);
     dispatch_async(dispatch_get_main_queue(), ^{
