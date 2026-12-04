@@ -621,6 +621,7 @@ static UIImage *CCCheckmark(void) {
     id _package, _states;
     CALayer *_root;
     int _shown;
+    BOOL _list;
 }
 - (instancetype)initWithFrame:(CGRect)frame {
     if (!(self = [super initWithFrame:CGRectMake(0, 0, 36, 36)])) return nil;
@@ -639,19 +640,37 @@ static UIImage *CCCheckmark(void) {
     [self.layer addSublayer:_root];
     _states = ((id (*)(id, SEL, CALayer *))objc_msgSend)([controllers alloc], NSSelectorFromString(@"initWithLayer:"), _root);
     _shown = -1;
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(routeChanged) name:AVAudioSessionRouteChangeNotification object:nil];
     return self;
 }
+- (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+// Как в 13.4.1: при смене выхода звука значок плавно переходит в состояние «active» (и обратно)
+- (void)routeChanged {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self showList:self->_list animated:YES];
+    });
+}
+// -[MediaControlsRoutingButtonView _updateGlyphState] iOS 13.4.1: режим 0 — состояние «null», 1 — «active» (звук идёт не
+// на встроенный динамик: наушники, AirPlay), 2 — «playpause» (открыт список устройств)
 // Answers whether the state could be set.
 - (bool)showList:(bool)list animated:(bool)animated {
-    if (_shown == (int)list) return true;
+    _list = list;
+    bool away = false;
+    for (AVAudioSessionPortDescription *port in AVAudioSession.sharedInstance.currentRoute.outputs)
+        if (![port.portType hasPrefix:@"BuiltIn"] && ![port.portType isEqualToString:AVAudioSessionPortBuiltInSpeaker])
+            away = true;
+    int mode = list ? 2 : (away ? 1 : 0);
+    if (_shown == mode) return true;
     SEL named = NSSelectorFromString(@"stateWithName:");
     SEL plain = NSSelectorFromString(@"setState:ofLayer:");
     SEL moving = NSSelectorFromString(@"setState:ofLayer:transitionSpeed:");
     if (![_root respondsToSelector:named] || ![_states respondsToSelector:plain]) return false;
-    id state = list ? ((id (*)(id, SEL, NSString *))objc_msgSend)(_root, named, @"playpause") : nil;
-    if (list && !state) return false;
+    id state = mode ? ((id (*)(id, SEL, NSString *))objc_msgSend)(_root, named, mode == 2 ? @"playpause" : @"active") : nil;
+    if (mode && !state) return false;
     bool first = _shown < 0;
-    _shown = list;
+    _shown = mode;
     if (animated && !first && [_states respondsToSelector:moving]) {
         ((void (*)(id, SEL, id, CALayer *, float))objc_msgSend)(_states, moving, state, _root, 1.0f);
     } else {
