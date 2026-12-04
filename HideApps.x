@@ -125,56 +125,11 @@ static void OWHideOpenPicker(NSArray *urls, NSUInteger index) {
         }];
 }
 
-// Закрыть «Поиск» перед запуском: иначе система откладывает открытие приложения до выхода из поиска.
-static void OWHideDismissSearch(void) {
-    NSMutableArray *objects = [NSMutableArray array];
-    for (NSString *name in @[@"SBIconController", @"SBHomeScreenViewController", @"SBUIController"]) {
-        Class cls = NSClassFromString(name);
-        SEL shared = NSSelectorFromString(@"sharedInstance");
-        id object = [cls respondsToSelector:shared] ? ((id (*)(id, SEL))objc_msgSend)(cls, shared) : nil;
-        if (object) [objects addObject:object];
-    }
-    NSMutableArray *seen = [NSMutableArray array];
-    for (id object in objects) {
-        unsigned int count = 0;
-        Method *methods = class_copyMethodList([object class], &count);
-        for (unsigned int i = 0; i < count; i++) {
-            NSString *selName = NSStringFromSelector(method_getName(methods[i]));
-            if ([selName rangeOfString:@"potlight" options:NSCaseInsensitiveSearch].length ||
-                [selName rangeOfString:@"SearchView" options:NSCaseInsensitiveSearch].length)
-                [seen addObject:selName];
-        }
-        free(methods);
-    }
-    OWPinLogPublic([@"search methods: " stringByAppendingString:[[seen subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)40, seen.count))] componentsJoinedByString:@" "]]);
-    NSArray *candidates = @[@"dismissSpotlightAnimated:", @"dismissSearchViewAnimated:", @"dismissSearchView",
-                            @"dismissSpotlight", @"dismissSearchViewIfNecessary", @"dismissSpotlightIfNecessary"];
-    for (id object in objects) {
-        for (NSString *name in candidates) {
-            SEL sel = NSSelectorFromString(name);
-            if (![object respondsToSelector:sel]) continue;
-            if ([name hasSuffix:@":"]) ((void (*)(id, SEL, BOOL))objc_msgSend)(object, sel, NO);
-            else ((void (*)(id, SEL))objc_msgSend)(object, sel);
-            OWPinLogPublic([NSString stringWithFormat:@"dismiss via %@ %@", NSStringFromClass([object class]), name]);
-        }
-    }
-}
-
 static void OWHideLaunch(NSString *wanted) {
     if (!wanted.length) return;
     NSString *tag = [@": " stringByAppendingString:wanted];
     OWPinLogPublic([@"SB launch heard" stringByAppendingString:tag]);
-    OWHideDismissSearch();
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-    // 1) значок на экранах «Домой»: штатный путь, сам закрывает «Поиск»
-    SEL launch = NSSelectorFromString(@"launchFromLocation:context:");
-    for (id icon in OWHideLeafIcons(OWHideModel())) {
-        if (![OWHideAsk(icon, @"leafIdentifier") isEqual:wanted] || ![icon respondsToSelector:launch]) continue;
-        ((void (*)(id, SEL, id, id))objc_msgSend)(icon, launch, @"SBIconLocationRoot", nil);
-        OWPinLogPublic([@"SB launched via icon" stringByAppendingString:tag]);
-        return;
-    }
-    // 2) FrontBoard (запасной путь)
+    // 1) FrontBoard: запрос открытия приложения
     Class serviceClass = NSClassFromString(@"FBSSystemService");
     SEL sharedSel = NSSelectorFromString(@"sharedService"), openApp = NSSelectorFromString(@"openApplication:options:withResult:");
     id service = [serviceClass respondsToSelector:sharedSel] ? ((id (*)(id, SEL))objc_msgSend)(serviceClass, sharedSel) : nil;
@@ -183,8 +138,15 @@ static void OWHideLaunch(NSString *wanted) {
         OWPinLogPublic([@"SB FBS open sent" stringByAppendingString:tag]);
         return;
     }
+    // 2) значок на экранах «Домой»
+    SEL launch = NSSelectorFromString(@"launchFromLocation:context:");
+    for (id icon in OWHideLeafIcons(OWHideModel())) {
+        if (![OWHideAsk(icon, @"leafIdentifier") isEqual:wanted] || ![icon respondsToSelector:launch]) continue;
+        ((void (*)(id, SEL, id, id))objc_msgSend)(icon, launch, @"SBIconLocationRoot", nil);
+        OWPinLogPublic([@"SB launched via icon" stringByAppendingString:tag]);
+        return;
+    }
     OWPinLogPublic([@"SB launch: no way" stringByAppendingString:tag]);
-    });
 }
 
 static void OWHideHeard(CFNotificationCenterRef center, void *observer, CFStringRef name,
