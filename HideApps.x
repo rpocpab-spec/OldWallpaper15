@@ -304,9 +304,34 @@ static NSString *OWHideSyncSystemWallpaper(void) {
     if (legacy && [legacy instancesRespondToSelector:setter])
         return OWHideText(@"This iOS still has the old wallpaper writer, but it is not wired yet.",
                           @"В этой iOS есть старый способ записи обоев, но он ещё не подключён.");
-    return [NSString stringWithFormat:@"%@\n%@", OWHideText(@"This iOS does not allow setting the system wallpaper from Settings yet.",
-        @"Эта iOS пока не позволяет поставить системные обои из «Настроек»."),
-        found.count ? [found componentsJoinedByString:@", "] : @"-"];
+    // способа записи пока нет: собирается список методов классов обоев, он копируется в буфер обмена
+    NSMutableString *dump = [NSMutableString stringWithFormat:@"iOS %@\n", UIDevice.currentDevice.systemVersion];
+    for (NSString *name in @[@"SBFWallpaperConfigurationManager", @"PBUIWallpaperConfigurationManager",
+                             @"PBUIWallpaperServer", @"PRSWallpaperObserver"]) {
+        Class cls = NSClassFromString(name);
+        if (!cls) continue;
+        for (int meta = 0; meta < 2; meta++) {
+            Class target = meta ? object_getClass(cls) : cls;
+            unsigned count = 0;
+            Method *methods = class_copyMethodList(target, &count);
+            for (unsigned i = 0; i < count; i++) {
+                NSString *selector = NSStringFromSelector(method_getName(methods[i]));
+                if ([selector rangeOfString:@"set" options:NSCaseInsensitiveSearch].location == NSNotFound &&
+                    [selector rangeOfString:@"wallpaper" options:NSCaseInsensitiveSearch].location == NSNotFound &&
+                    [selector rangeOfString:@"image" options:NSCaseInsensitiveSearch].location == NSNotFound) continue;
+                const char *types = method_getTypeEncoding(methods[i]);
+                [dump appendFormat:@"%@ %@ %@ %s\n", name, meta ? @"+" : @"-", selector, types ?: ""];
+            }
+            free(methods);
+        }
+    }
+    UIPasteboard.generalPasteboard.string = dump;
+    return [NSString stringWithFormat:@"%@\n%@\n\n%@",
+        OWHideText(@"This iOS does not allow setting the system wallpaper from Settings yet.",
+                   @"Эта iOS пока не позволяет поставить системные обои из «Настроек»."),
+        found.count ? [found componentsJoinedByString:@", "] : @"-",
+        OWHideText(@"A list of wallpaper methods was copied. Paste it into the chat.",
+                   @"Список методов обоев скопирован в буфер обмена. Вставьте его в чат.")];
 }
 
 @interface OWTweakController : UITableViewController
