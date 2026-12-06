@@ -5,6 +5,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import "OW.h"
+#import "OWFeatures.h"
 #import <AVFoundation/AVFoundation.h>
 #import <CoreText/CoreText.h>
 #include <dlfcn.h>
@@ -512,7 +513,7 @@ static void OWWatchStyle(void) {
     static dispatch_source_t timer;
     if (timer) return;
     timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-    dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC, NSEC_PER_SEC);
+    dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC, 2 * NSEC_PER_SEC);
     __block int last = -1;
     dispatch_source_set_event_handler(timer, ^{
         int dark = OWSystemDark();
@@ -523,8 +524,9 @@ static void OWWatchStyle(void) {
 
 static void OWReload(void) {
     OWCopyIcons(NO);
-    sOWLockTilt = [NSFileManager.defaultManager fileExistsAtPath:[kOWDir stringByAppendingPathComponent:@"Lock.perspective"]];
-    sOWHomeTilt = [NSFileManager.defaultManager fileExistsAtPath:[kOWDir stringByAppendingPathComponent:@"Home.perspective"]];
+    BOOL tiltOn = OWFeatureOn(@"tilt");
+    sOWLockTilt = tiltOn && [NSFileManager.defaultManager fileExistsAtPath:[kOWDir stringByAppendingPathComponent:@"Lock.perspective"]];
+    sOWHomeTilt = tiltOn && [NSFileManager.defaultManager fileExistsAtPath:[kOWDir stringByAppendingPathComponent:@"Home.perspective"]];
     sOWDim = [NSFileManager.defaultManager fileExistsAtPath:[kOWDir stringByAppendingPathComponent:@"Dim"]];
     sOWLockDark = [UIImage imageWithContentsOfFile:[kOWDir stringByAppendingPathComponent:@"LockDark.jpg"]];
     sOWHomeDark = [UIImage imageWithContentsOfFile:[kOWDir stringByAppendingPathComponent:@"HomeDark.jpg"]];
@@ -1307,12 +1309,12 @@ static void OWPullClamp(UIView *root) {
 %ctor {
     if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) return;
     %init(OWSpringBoard);
-    dispatch_async(dispatch_get_main_queue(), ^{
+    if (OWFeatureOn(@"home")) dispatch_async(dispatch_get_main_queue(), ^{
         %init(OWPullDown);
         if (NSClassFromString(@"SBSearchBackdropView")) %init(OWSearchMaterial);
     });
     // после загрузки всех твиков: этот перехват должен оказаться поверх чужого
-    dispatch_async(dispatch_get_main_queue(), ^{ %init(OWListInset); });
+    if (OWFeatureOn(@"home")) dispatch_async(dispatch_get_main_queue(), ^{ %init(OWListInset); });
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, OWChanged,
         CFSTR("com.local.oldwallpaper15/wallpaper"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, OWReportRequested,
@@ -1327,10 +1329,11 @@ static void OWPullClamp(UIView *root) {
     dispatch_async(dispatch_get_main_queue(), ^{
         OWReload();
         // следим за сменой светлого и тёмного оформления
-        [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) {
+        NSTimer *styleTimer = [NSTimer scheduledTimerWithTimeInterval:3 repeats:YES block:^(NSTimer *timer) {
             if (OWSystemDark() == sOWNight) return;
             sOWNight = OWSystemDark();
             OWChanged(NULL, NULL, NULL, NULL, NULL);
         }];
+        styleTimer.tolerance = 1.5;
     });
 }
