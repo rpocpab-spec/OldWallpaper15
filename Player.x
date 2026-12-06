@@ -2,6 +2,7 @@
 // В iOS 17 его показывает отдельный системный процесс MediaRemoteUI (MRULockscreenViewController):
 // поверх системного вида рисуется свой, а данные и команды идут через MediaRemote.
 #import <UIKit/UIKit.h>
+#import "OWFeatures.h"
 #import <MediaPlayer/MediaPlayer.h>
 #import <AVFoundation/AVFoundation.h>
 #import <objc/runtime.h>
@@ -1086,7 +1087,7 @@ static void OWSlideIn(UIView *view, UIView *host, CGRect window, CGFloat from) {
     _scrolled = nil;
     __weak OW13Player *weakSelf = self;
     _timer = [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *timer) {
-        [weakSelf refresh];
+        if (OWVisible(weakSelf)) [weakSelf refresh];
     }];
     [self refresh];
 }
@@ -1549,6 +1550,7 @@ static void OWRound(UIView *view) {
 %ctor {
     // в Spotlight твик нужен только для поиска, в «Камере» и «Телефоне» — только для их файлов
     if ([@[@"com.apple.Spotlight", @"com.apple.camera", @"com.apple.mobilephone", @"com.apple.InCallService"] containsObject:NSBundle.mainBundle.bundleIdentifier ?: @""]) return;
+    if (!OWFeatureOn(@"player")) return;
     notify_register_check("com.local.oldwallpaper15.player", &sPlayerToken);
     notify_register_check(kOWPickerSeen, &sPickerSeen);
     if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) {
