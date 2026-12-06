@@ -4,6 +4,7 @@
 // показывает значки, а Spotlight берёт их из этого списка. Сам поиск по буквам идёт по системному
 // индексу и этим не меняется.
 #import <UIKit/UIKit.h>
+#import "OWFeatures.h"
 #import <objc/message.h>
 #import <dlfcn.h>
 
@@ -82,6 +83,7 @@ static NSString *OWNamesFor(NSString *identifier) {
 %end
 
 %ctor {
+    if (!OWFeatureOn(@"search")) return;
     NSString *bundle = NSBundle.mainBundle.bundleIdentifier;
     if ([bundle isEqualToString:@"com.apple.springboard"]) {
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, OWNamesHeard,
