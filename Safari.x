@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import "OWFeatures.h"
 #import <CoreFoundation/CoreFoundation.h>
 
 // Фон Safari. В iOS 17 за вкладками и стартовой страницей — системные размытые обои.
@@ -110,6 +111,7 @@ static void OWSafariWalk(UIView *view, NSInteger depth, NSMutableString *out) {
 
 %ctor {
     if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.mobilesafari"]) return;
+    if (!OWFeatureOn(@"safari")) return;
     static OWSafariDump *target;
     target = [OWSafariDump new];
     [NSNotificationCenter.defaultCenter addObserverForName:UIWindowDidBecomeVisibleNotification object:nil
