@@ -1,6 +1,7 @@
 // «Камера» как в iOS 13.4.1. Выдвижная панель на SE 2020 там была и в 13.4.1 (в CameraUI она
 // включается для телефонов с QuickTake), отличаются её состав и порядок.
 #import <UIKit/UIKit.h>
+#import "OWFeatures.h"
 #import <dlfcn.h>
 #import <objc/message.h>
 #import <notify.h>
@@ -66,6 +67,7 @@ NSString *OWCameraReport(void) {
     dlopen("/System/Library/PrivateFrameworks/CameraUI.framework/CameraUI", RTLD_NOW);
     Class viewfinder = NSClassFromString(@"CAMViewfinderViewController");
     if (![viewfinder instancesRespondToSelector:NSSelectorFromString(@"_controlTypesForGraphConfiguration:")]) return;
+    if (!OWFeatureOn(@"camera")) return;
     OWCameraMark(2);
     %init(OWCamera);
 }
