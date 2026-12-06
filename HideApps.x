@@ -202,6 +202,26 @@ static void OWWallPickerOpen(void) {
     });
 }
 
+// Галерея обоев iOS 17 («Добавить новые обои») — тот же вход, что у нативного экрана «Обои», без самого экрана
+static id sOWGalleryController;
+
+static BOOL OWHideOpenGallery(UIWindowScene *scene) {
+    dlopen("/System/Library/PrivateFrameworks/PosterKit.framework/PosterKit", RTLD_NOW);
+    Class pointClass = NSClassFromString(@"PRUIModalEntryPointGallery");
+    Class controllerClass = NSClassFromString(@"PRUIModalController");
+    SEL initSel = NSSelectorFromString(@"initWithEntryPoint:");
+    SEL presentSel = NSSelectorFromString(@"presentFromWindowScene:");
+    if (!scene || !pointClass || !controllerClass) return NO;
+    id controller = [controllerClass alloc];
+    if (![controller respondsToSelector:initSel]) return NO;
+    id point = [[pointClass alloc] init];
+    controller = ((id (*)(id, SEL, id))objc_msgSend)(controller, initSel, point);
+    if (![controller respondsToSelector:presentSel]) return NO;
+    sOWGalleryController = controller;
+    ((void (*)(id, SEL, id))objc_msgSend)(controller, presentSel, scene);
+    return YES;
+}
+
 static void OWHideHeard(CFNotificationCenterRef center, void *observer, CFStringRef name,
                         const void *object, CFDictionaryRef userInfo) {
     NSString *what = [(__bridge NSString *)name lastPathComponent];
@@ -643,6 +663,7 @@ static void OWPinReady(CFNotificationCenterRef center, void *observer, CFStringR
         [self.navigationController pushViewController:[OWPinnedController new] animated:YES];
         return;
     }
+    UIWindowScene *scene = self.view.window.windowScene;
     BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
     UIImage *lockImage = dark ? [UIImage imageWithContentsOfFile:OWHidePath(@"LockDark.jpg")] : nil;
     UIImage *homeImage = dark ? [UIImage imageWithContentsOfFile:OWHidePath(@"HomeDark.jpg")] : nil;
@@ -651,14 +672,14 @@ static void OWPinReady(CFNotificationCenterRef center, void *observer, CFStringR
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:OWHideText(@"Wallpapers", @"Обои")
         message:OWHideText(@"Choose a wallpaper in the iOS 17 picker.", @"Выберите обои в стандартном выборе iOS 17.")
         preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:OWHideText(@"Open Lock Screen wallpaper gallery", @"Открыть меню обоев экрана блокировки")
-        style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { OWHidePost(CFSTR("com.local.oldwallpaper15/wallpicker")); }]];
+    [alert addAction:[UIAlertAction actionWithTitle:OWHideText(@"Open wallpaper gallery", @"Открыть галерею обоев")
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { OWHideOpenGallery(scene); }]];
     if (lockImage || homeImage) {
         [alert addAction:[UIAlertAction actionWithTitle:OWHideText(@"Save tweak wallpapers to Photos and open gallery", @"Сохранить обои твика в «Фото» и открыть выбор")
             style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             if (lockImage) UIImageWriteToSavedPhotosAlbum(lockImage, nil, NULL, NULL);
             if (homeImage) UIImageWriteToSavedPhotosAlbum(homeImage, nil, NULL, NULL);
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ OWHidePost(CFSTR("com.local.oldwallpaper15/wallpicker")); });
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ OWHideOpenGallery(scene); });
         }]];
     }
     [alert addAction:[UIAlertAction actionWithTitle:OWHideText(@"Cancel", @"Отмена") style:UIAlertActionStyleCancel handler:nil]];
