@@ -1,6 +1,7 @@
 // Уведомления в виде iOS 12/13. Размеры взяты из прошивки iOS 13.4.1 (NCNotificationContentView,
 // PLPlatterHeaderContentView) и сверены со снимками iPhone 5s.
 #import <UIKit/UIKit.h>
+#import "OWFeatures.h"
 #import <objc/runtime.h>
 #import <notify.h>
 #include <dlfcn.h>
@@ -792,6 +793,7 @@ NSString *OWNotificationsReport(void) {
 
 %ctor {
     if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) return;
+    if (!OWFeatureOn(@"notifications")) return;
     sCards = [NSHashTable weakObjectsHashTable];
     sHints = [NSHashTable weakObjectsHashTable];
     sCells = [NSHashTable weakObjectsHashTable];
