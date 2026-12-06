@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import "OWFeatures.h"
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <AVFoundation/AVFoundation.h>
@@ -1074,7 +1075,7 @@ static void CCSlide(UIView *view, UIView *host, CGRect window, CGFloat from, CGF
     self.timer = [NSTimer timerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *timer) {
         CC12Overlay *overlay = weakSelf;
         if (!overlay) [timer invalidate];
-        else if (!overlay.hidden) [overlay updateTime];
+        else if (!overlay.hidden && OWVisible(overlay)) [overlay updateTime];
     }];
     [[NSRunLoop mainRunLoop] addTimer:self.timer forMode:NSRunLoopCommonModes];
     [self updateTime];
@@ -3196,6 +3197,7 @@ static UIImage *CCBoltImage(void) {
 // ----------------------------------------------------------------
 
 %ctor {
+    if (!OWFeatureOn(@"cc13")) return;
     if ([[NSBundle mainBundle].bundleIdentifier isEqualToString:@"com.apple.springboard"]) {
         // Control Center sliders use the fluid interaction too; hooking it there made them jerky.
         dlopen("/System/Library/PrivateFrameworks/ControlCenterUIKit.framework/ControlCenterUIKit", RTLD_NOW);
