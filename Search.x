@@ -5,6 +5,7 @@
 // телефонах Apple не пользуется, и поиск оставался одним блюром. Теперь системный поиск работает
 // как есть, меняется только привязка поля, фон под ним, «Cancel» и отступы результатов.
 #import <UIKit/UIKit.h>
+#import "OWFeatures.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <dlfcn.h>
@@ -1071,6 +1072,7 @@ static void OWInitPins(void) {
 }
 
 %ctor {
+    if (!OWFeatureOn(@"search")) return;
     if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) {
         %init(OWSearchSpringBoard);
         // в iOS 17 строка «Siri Suggestions» рисуется в самом SpringBoard
