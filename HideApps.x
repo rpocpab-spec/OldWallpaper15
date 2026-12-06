@@ -232,6 +232,8 @@ static void OWHideHeard(CFNotificationCenterRef center, void *observer, CFString
             OWHideLaunch([NSString stringWithContentsOfFile:OWHidePath(@"Launch") encoding:NSUTF8StringEncoding error:nil]);
         else if ([what isEqualToString:@"pinned"]) OWPinSync();
         else if ([what isEqualToString:@"wallpicker"]) OWWallPickerOpen();
+        else if ([what isEqualToString:@"respring"])
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ exit(0); });
         else if ([what isEqualToString:@"spotlaunch"]) {
             CFPreferencesAppSynchronize(CFSTR("com.apple.Spotlight"));
             id wanted = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("OWLaunch"), CFSTR("com.apple.Spotlight")));
@@ -625,6 +627,111 @@ static void OWPinReady(CFNotificationCenterRef center, void *observer, CFStringR
 
 @end
 
+// ---- переключатели функций твика ----
+static NSArray *OWFeatureList(void) {
+    return @[
+        @[@"settings", @"Settings look (iOS 13 style)", @"Вид настроек как в iOS 13"],
+        @[@"cc13", @"Control Center from iOS 13", @"Пункт управления из iOS 13"],
+        @[@"camera", @"Camera icons", @"Значки камеры"],
+        @[@"safari", @"Safari background", @"Фон Safari"],
+        @[@"status", @"Status bar icons", @"Значки статус-бара"],
+        @[@"notifications", @"iOS 13 notifications", @"Уведомления как в iOS 13"],
+        @[@"shade", @"Notification shade", @"Шторка уведомлений"],
+        @[@"player", @"Music player", @"Плеер"],
+        @[@"phone", @"Phone app and call screen", @"Приложение «Телефон» и экран звонка"],
+        @[@"search", @"Search and app names", @"Поиск и названия приложений"],
+        @[@"home", @"Home screen tweaks", @"Экран «Домой»: свайп вниз, отступы"],
+        @[@"tilt", @"Wallpaper tilt (motion)", @"Наклон обоев (движение)"]
+    ];
+}
+
+// защита от повторных падений SpringBoard: если запуск трижды подряд не прожил 30 секунд,
+// все функции выключаются (остаётся только ядро), а на экране «Функции» появляется пометка.
+// Первое падение остановить нельзя: безопасный режим включает сам Dopamine.
+static void OWGuardStart(void) {
+    NSString *path = OWHidePath(@"Boot.plist");
+    NSDictionary *old = [NSDictionary dictionaryWithContentsOfFile:path];
+    NSInteger bad = [old[@"bad"] integerValue];
+    if (old && ![old[@"alive"] boolValue]) bad++; else bad = 0;
+    [NSFileManager.defaultManager createDirectoryAtPath:kOWHideDir withIntermediateDirectories:YES attributes:nil error:nil];
+    if (bad >= 3) {
+        NSMutableDictionary *off = [NSMutableDictionary dictionary];
+        for (NSArray *f in OWFeatureList()) off[f[0]] = @NO;
+        [off writeToFile:OWHidePath(@"Features.plist") atomically:YES];
+        [@"1" writeToFile:OWHidePath(@"AutoOff") atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        bad = 0;
+    }
+    [@{@"alive": @NO, @"bad": @(bad)} writeToFile:path atomically:YES];
+    NSDictionary *features = [NSDictionary dictionaryWithContentsOfFile:OWHidePath(@"Features.plist")];
+    if (features) {
+        CFPreferencesSetAppValue(CFSTR("OWFeatures"), (__bridge CFPropertyListRef)features, CFSTR("com.apple.Spotlight"));
+        CFPreferencesAppSynchronize(CFSTR("com.apple.Spotlight"));
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [@{@"alive": @YES, @"bad": @0} writeToFile:path atomically:YES];
+    });
+}
+
+@interface OWFeaturesController : UITableViewController
+@end
+
+@implementation OWFeaturesController {
+    NSMutableDictionary *_state;
+}
+- (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = OWHideText(@"Features", @"Функции");
+    NSDictionary *saved = [NSDictionary dictionaryWithContentsOfFile:OWHidePath(@"Features.plist")];
+    _state = [NSMutableDictionary dictionary];
+    for (NSArray *f in OWFeatureList()) {
+        id value = saved[f[0]];
+        _state[f[0]] = @(value ? [value boolValue] : YES);
+    }
+}
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return OWFeatureList().count + 1; }
+- (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
+    NSString *text = OWHideText(@"Changes apply after a respring. A function that is off is skipped completely and costs no battery.",
+                                @"Изменения применяются после респринга. Выключенная функция полностью пропускается и не расходует заряд.");
+    if ([NSFileManager.defaultManager fileExistsAtPath:OWHidePath(@"AutoOff")])
+        text = [text stringByAppendingString:OWHideText(@" SpringBoard crashed several times in a row, so all functions were switched off automatically.",
+                                                       @" SpringBoard несколько раз подряд падал, поэтому все функции выключены автоматически.")];
+    return text;
+}
+- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
+    UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    NSArray *list = OWFeatureList();
+    if (ip.row >= (NSInteger)list.count) {
+        c.textLabel.text = OWHideText(@"Apply (respring)", @"Применить (респринг)");
+        c.textLabel.textColor = self.view.tintColor;
+        return c;
+    }
+    NSArray *f = list[ip.row];
+    c.textLabel.text = OWHideText(f[1], f[2]);
+    c.textLabel.numberOfLines = 0;
+    c.selectionStyle = UITableViewCellSelectionStyleNone;
+    UISwitch *toggle = [UISwitch new];
+    toggle.on = [_state[f[0]] boolValue];
+    toggle.tag = ip.row;
+    [toggle addTarget:self action:@selector(toggled:) forControlEvents:UIControlEventValueChanged];
+    c.accessoryView = toggle;
+    return c;
+}
+- (void)toggled:(UISwitch *)toggle {
+    NSArray *f = OWFeatureList()[toggle.tag];
+    _state[f[0]] = @(toggle.isOn);
+    [NSFileManager.defaultManager createDirectoryAtPath:kOWHideDir withIntermediateDirectories:YES attributes:nil error:nil];
+    [_state writeToFile:OWHidePath(@"Features.plist") atomically:YES];
+    [NSFileManager.defaultManager removeItemAtPath:OWHidePath(@"AutoOff") error:nil];
+}
+- (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [t deselectRowAtIndexPath:ip animated:YES];
+    if (ip.row < (NSInteger)OWFeatureList().count) return;
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+        CFSTR("com.local.oldwallpaper15/respring"), NULL, NULL, YES);
+}
+@end
+
 @interface OWTweakController : UITableViewController
 @end
 
@@ -634,7 +741,7 @@ static void OWPinReady(CFNotificationCenterRef center, void *observer, CFStringR
     [super viewDidLoad];
     self.title = @"BackTo13";
 }
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return 3; }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return 4; }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
     return OWHideText(@"Opens the iOS 17 wallpaper picker. iOS 17 does not let tweaks set system wallpapers directly, so the tweak wallpapers can be saved to Photos and picked there.",
                       @"Открывает выбор обоев iOS 17. iOS 17 не даёт твикам ставить системные обои напрямую, поэтому обои твика можно сохранить в «Фото» и выбрать там.");
@@ -646,6 +753,9 @@ static void OWPinReady(CFNotificationCenterRef center, void *observer, CFStringR
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else if (ip.row == 1) {
         c.textLabel.text = OWHideText(@"Pinned Apps", @"Закреплённые приложения");
+        c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    } else if (ip.row == 3) {
+        c.textLabel.text = OWHideText(@"Features", @"Функции");
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else {
         c.textLabel.text = OWHideText(@"Wallpapers", @"Обои");
@@ -661,6 +771,10 @@ static void OWPinReady(CFNotificationCenterRef center, void *observer, CFStringR
     }
     if (ip.row == 1) {
         [self.navigationController pushViewController:[OWPinnedController new] animated:YES];
+        return;
+    }
+    if (ip.row == 3) {
+        [self.navigationController pushViewController:[OWFeaturesController new] animated:YES];
         return;
     }
     UIWindowScene *scene = self.view.window.windowScene;
@@ -755,6 +869,7 @@ static void OWHideInsert(NSMutableArray *list) {
 %ctor {
     NSString *bundle = NSBundle.mainBundle.bundleIdentifier;
     if ([bundle isEqualToString:@"com.apple.springboard"]) {
+        OWGuardStart();
         OWHideLoad();
         %init(OWHideHome);
         OWPinSync();
@@ -762,7 +877,7 @@ static void OWHideInsert(NSMutableArray *list) {
         %init(OWWallServerHook);
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, OWWallHeard,
             CFSTR("com.local.oldwallpaper15/wallsync"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
-        for (NSString *name in @[@"apps", @"hidden", @"launch", @"pinned", @"spotlaunch", @"wallpicker"])
+        for (NSString *name in @[@"apps", @"hidden", @"launch", @"pinned", @"spotlaunch", @"wallpicker", @"respring"])
             CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, OWHideHeard,
                 (__bridge CFStringRef)[@"com.local.oldwallpaper15/" stringByAppendingString:name], NULL,
                 CFNotificationSuspensionBehaviorDeliverImmediately);
