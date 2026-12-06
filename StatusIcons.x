@@ -130,8 +130,11 @@ static id OWMoonInward(id placements) {
 
 %end
 
+#import "OWFeatures.h"
+
 %ctor {
     if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) return;
+    if (!OWFeatureOn(@"status")) return;
     %init(OWStatus);
     dlopen("/System/Library/PrivateFrameworks/SystemStatusUI.framework/SystemStatusUI", RTLD_NOW);
     if (NSClassFromString(@"STUIStatusBarIndicatorQuietModeItem")) %init(OWStatusSystem);
