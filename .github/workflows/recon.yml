@@ -31,10 +31,10 @@ jobs:
           done
           {
             echo "### entry point classes"; echo '~~~'
-            grep -hE '^@(interface|protocol) PRUIModalEntryPoint[A-Za-z_]*' ../h/PosterKit.h | cut -c1-170 | sort -u
+            grep -hE '^@(interface|protocol) PRUIModalEntryPoint[A-Za-z_]*' ../h/*.h | cut -c1-170 | sort -u
             echo '~~~'
             echo "### entry point bodies"; echo '~~~'
-            awk '/^@(interface|protocol) PRUIModalEntryPoint[A-Za-z_]*[ :(<]/ {p=1} p {print} /^@end/ {p=0}' ../h/PosterKit.h | grep -vE '^@property|^$' | cut -c1-200 | head -c 9000
+            awk '/^@(interface|protocol) PRUIModalEntryPoint[A-Za-z_]*[ :(<]/ {p=1} p {print} /^@end/ {p=0}' ../h/*.h | grep -vE '^@property|^$' | cut -c1-200 | head -c 9000
             echo '~~~'
             echo "### PreferencesUI wallpaper/poster"; echo '~~~'
             grep -hE '^@interface [A-Za-z_]*(Wallpaper|Poster)[A-Za-z_]* ' ../h/PreferencesUI.h | cut -c1-170
