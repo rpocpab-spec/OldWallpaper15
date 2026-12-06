@@ -633,15 +633,13 @@ static NSArray *OWFeatureList(void) {
         @[@"settings", @"Settings look (iOS 13 style)", @"Вид настроек как в iOS 13"],
         @[@"cc13", @"Control Center from iOS 13", @"Пункт управления из iOS 13"],
         @[@"camera", @"Camera icons", @"Значки камеры"],
-        @[@"safari", @"Safari background", @"Фон Safari"],
         @[@"status", @"Status bar icons", @"Значки статус-бара"],
         @[@"notifications", @"iOS 13 notifications", @"Уведомления как в iOS 13"],
         @[@"shade", @"Notification shade", @"Шторка уведомлений"],
         @[@"player", @"Music player", @"Плеер"],
         @[@"phone", @"Phone app and call screen", @"Приложение «Телефон» и экран звонка"],
         @[@"search", @"Search and app names", @"Поиск и названия приложений"],
-        @[@"home", @"Home screen tweaks", @"Экран «Домой»: свайп вниз, отступы"],
-        @[@"tilt", @"Wallpaper tilt (motion)", @"Наклон обоев (движение)"]
+        @[@"home", @"Home screen tweaks", @"Экран «Домой»: свайп вниз, отступы"]
     ];
 }
 
