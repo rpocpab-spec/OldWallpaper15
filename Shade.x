@@ -1,6 +1,7 @@
 // Шторка уведомлений как в iOS 13: «Open», «View», «No Older Notifications» и карточка «Do Not Disturb».
 // Устройство классов проверено по прошивке iOS 17.4.1.
 #import <UIKit/UIKit.h>
+#import "OWFeatures.h"
 #import <objc/runtime.h>
 #import <dlfcn.h>
 
@@ -953,6 +954,7 @@ static NSInteger sOWRemoving;
 
 %ctor {
     if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.springboard"]) return;
+    if (!OWFeatureOn(@"shade")) return;
     dlopen("/System/Library/PrivateFrameworks/DoNotDisturb.framework/DoNotDisturb", RTLD_NOW);
     %init(OWShade);
     for (NSString *name in @[@"com.apple.springboard.lockstate", @"com.apple.springboard.hasBlankedScreen"])
