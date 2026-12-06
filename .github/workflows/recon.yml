@@ -30,15 +30,14 @@ jobs:
             echo "$f: $(wc -l < ../h/$f.h) lines" >> "$GITHUB_STEP_SUMMARY"
           done
           {
-            echo "### entry point classes"; echo '~~~'
-            grep -hE '^@(interface|protocol) PRUIModalEntryPoint[A-Za-z_]*' ../h/*.h | cut -c1-170 | sort -u
+            echo "### methods taking an entry point"; echo '~~~'
+            grep -hE '^[-+]\[[A-Za-z_]+ [A-Za-z:_]*(ntryPoint|ModalPresent|presentModal)[A-Za-z:_]*\];' ../h/*.h | grep -v 'PRUIModalEntryPoint' | cut -c1-220 | sort -u | head -80
             echo '~~~'
-            echo "### entry point bodies"; echo '~~~'
-            awk '/^@(interface|protocol) PRUIModalEntryPoint[A-Za-z_]*[ :(<]/ {p=1} p {print} /^@end/ {p=0}' ../h/*.h | grep -vE '^@property|^$' | cut -c1-200 | head -c 9000
+            echo "### modal classes"; echo '~~~'
+            grep -hE '^@interface [A-Za-z_]*(Modal|RemoteViewController|PosterBoardRemote)[A-Za-z_]* ' ../h/*.h | grep -E 'PRUI|PBUI|PRS|PRE|PR[A-Z]' | cut -c1-180 | sort -u | head -60
             echo '~~~'
-            echo "### PreferencesUI wallpaper/poster"; echo '~~~'
-            grep -hE '^@interface [A-Za-z_]*(Wallpaper|Poster)[A-Za-z_]* ' ../h/PreferencesUI.h | cut -c1-170
-            awk '/^@interface [A-Za-z_]*(Wallpaper|Poster)[A-Za-z_]*[ :(]/ {p=1} p {print} /^@end/ {p=0}' ../h/PreferencesUI.h | grep -E '^-\[|^\+\[' | cut -c1-200 | head -80
+            echo "### PRUISModal bodies"; echo '~~~'
+            awk '/^@interface PRUIS?Modal[A-Za-z_]*[ :(]/ {p=1} p {print} /^@end/ {p=0}' ../h/*.h | grep -vE '^@property|^$|encodeWith|copyWithZone|BSXPCCoder|^    @' | cut -c1-200 | head -c 9000
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
           true
