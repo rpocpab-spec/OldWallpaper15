@@ -2,6 +2,7 @@
 // строит их скруглёнными вставками (InsetGrouped), здесь они становятся обычными сгруппированными (Grouped);
 // сама CNContactView в 13.4.1 просит именно этот стиль.
 #import <UIKit/UIKit.h>
+#import "OWFeatures.h"
 #import <notify.h>
 #import <dlfcn.h>
 #import <objc/runtime.h>
@@ -1827,6 +1828,7 @@ static void OWInitCardGroups(void) {
 }
 
 %ctor {
+    if (!OWFeatureOn(@"phone")) return;
     NSString *bundle = NSBundle.mainBundle.bundleIdentifier;
     if ([bundle isEqualToString:@"com.apple.InCallService"]) {
         OWSnapshotStart();
