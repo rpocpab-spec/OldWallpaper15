@@ -1,5 +1,6 @@
 // «Экран и яркость» как в iOS 13: старые миниатюры оформления, без «Размер текста» и «Жирный шрифт»
 #import <UIKit/UIKit.h>
+#import "OWFeatures.h"
 #import <dlfcn.h>
 #import <objc/runtime.h>
 #import <CoreText/CoreText.h>
@@ -427,6 +428,7 @@ static UIImage *OWCellIcon(UITableViewCell *cell) {
 
 %ctor {
     if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.Preferences"]) return;
+    if (!OWFeatureOn(@"settings")) return;
     dlopen("/System/Library/PrivateFrameworks/Settings/PreferencesUI.framework/PreferencesUI", RTLD_NOW);
     dlopen("/System/Library/PrivateFrameworks/PreferencesUI.framework/PreferencesUI", RTLD_NOW);
     if (NSClassFromString(@"PSUIPrefsListController")) {
