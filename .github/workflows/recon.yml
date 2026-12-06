@@ -15,29 +15,26 @@ jobs:
           brew tap blacktop/tap
           brew trust --formula blacktop/tap/ipsw blacktop/tap/ipsw-frida || true
           brew install blacktop/tap/ipsw && ipsw version
-      - name: Lock screen editing
+      - name: Gallery entry points
         run: |
           set +e; set -u
           mkdir -p w h && cd w
           D=$(find out -name dyld_shared_cache_arm64e | head -1)
           D="$PWD/$D"
           P=/System/Library/PrivateFrameworks
-          for f in CoverSheet SpringBoardUIServices SpringBoardHome PosterBoardServices PosterKit; do
-            ipsw class-dump "$D" "$P/$f.framework/$f" > ../h/$f.h 2>/dev/null
+          for f in PosterKit PosterBoardServices PosterUIFoundation PreferencesUI PosterBoardUI PosterBoardSettings WallpaperSettings; do
+            for dir in "$P/$f.framework/$f" "$P/Settings/$f.framework/$f"; do
+              ipsw class-dump "$D" "$dir" > ../h/$f.h 2>/dev/null
+              [ -s ../h/$f.h ] && break
+            done
             echo "$f: $(wc -l < ../h/$f.h) lines" >> "$GITHUB_STEP_SUMMARY"
           done
           {
-            echo "### CSCoverSheetViewController poster methods"; echo '~~~'
-            awk '/^@interface CSCoverSheetViewController[ :(]/ {p=1} p {print} /^@end/ {p=0}' ../h/CoverSheet.h | grep -E '^-\[' | grep -iE 'poster|switcher|activat|customiz|longpress|editing' | cut -c1-200
+            echo "### interfaces"; echo '~~~'
+            grep -hE '^@interface [A-Za-z_]*(Gallery|AddPoster|AddWallpaper|PosterSettings|WallpaperSettings|PosterPicker|Wallpaper(Controller|Picker|Pane|Cell))[A-Za-z_]* ' ../h/*.h | grep -v '^@interface PRComplication' | cut -c1-170 | sort -u | head -120
             echo '~~~'
-            echo "### activateWithHandler disassembly"; echo '~~~'
-            IMG=/System/Library/PrivateFrameworks/CoverSheet.framework/CoverSheet
-            perl -e 'alarm shift; exec @ARGV' 600 ipsw dyld disass "$D" --symbol '-[CSPosterSwitcherActivationManager activateWithHandler:onFailure:]' --symbol-image "$IMG" < /dev/null > out.s 2> out.err
-            head -3 out.err
-            sed -E 's/^0x[0-9a-f]+: +([0-9a-f]{2} ){4} *//' out.s | grep -Ev '^(pacibsp|autibsp|nop)' | grep -E 'objc_msgSend|; |^-\[' | cut -c1-190 | head -90
-            echo '~~~'
-            echo "### categories / other classes calling activate"; echo '~~~'
-            grep -hn 'activateWithHandler' ../h/*.h | cut -c1-200 | head -20
+            echo "### methods"; echo '~~~'
+            grep -hE '^-\[[A-Za-z_]+ [A-Za-z:_]*(present|Present|show|Show|open|Open|add|Add|launch|Launch)[A-Za-z:_]*(Gallery|Poster|Editor|Wallpaper|Switcher)[A-Za-z:_]*\];' ../h/PosterKit.h ../h/PosterBoardServices.h ../h/PreferencesUI.h ../h/PosterBoardSettings.h ../h/WallpaperSettings.h | grep -v 'Complication' | cut -c1-200 | sort -u | head -150
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
           true
